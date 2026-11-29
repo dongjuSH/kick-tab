@@ -6,7 +6,7 @@
   uv run python -m app.moderation close-account <email> --confirm
 
 Each command prints what changed so the operator can send the notice mail from the
-contact mailbox (kicktab2026@gmail.com). Nothing is mailed automatically.
+contact mailbox (kicktab-auth@gmail.com). Nothing is mailed automatically.
 """
 
 import argparse

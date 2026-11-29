@@ -18,7 +18,7 @@ export function ReviewRestrictionNotice({ until }: { until: string }) {
   return (
     <p role="status" className="rounded-control bg-warning-bg p-3 text-small text-warning">
       운영 정책에 따라 {formatRestriction(until)}까지 경기 평가를 작성·수정할 수 없습니다.
-      문의는 kicktab2026@gmail.com으로 보내 주세요.
+      문의는 kicktab-auth@gmail.com으로 보내 주세요.
     </p>
   );
 }

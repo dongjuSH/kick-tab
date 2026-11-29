@@ -3,7 +3,7 @@ import { LegalLink } from "@/features/legal/LegalLink";
 import type { LegalDocumentId } from "@/features/legal/documents";
 import { siteOperator } from "@/lib/site";
 
-// Terms and privacy are drafts (P-12, docs/legal): LegalLink shows them as text marked
+// Terms and privacy are drafts (P-12, content/legal): LegalLink shows them as text marked
 // "준비 중" and turns them into links once `features/legal/documents.ts` publishes them.
 const POLICY_ITEMS: { label: string; document?: LegalDocumentId; emphasis?: boolean }[] = [
   { label: "이용약관", document: "terms" },

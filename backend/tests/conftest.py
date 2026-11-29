@@ -19,3 +19,9 @@ def block_real_http(monkeypatch):
 def no_feedback_webhook(monkeypatch):
     """Ignore a webhook configured in the local .env; tests pass one explicitly."""
     monkeypatch.setattr(settings, "feedback_discord_webhook_url", SecretStr(""))
+
+
+@pytest.fixture(autouse=True)
+def no_turnstile_secret(monkeypatch):
+    """Ignore a Turnstile secret in the local .env (the human check is tested explicitly)."""
+    monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr(""))

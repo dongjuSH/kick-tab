@@ -618,7 +618,8 @@ export interface paths {
          * @description LEAG-004: goals / assists / yellow / red are the provider's top lists in its order (not
          *     a full ranking); red counts direct red cards only. Saves are aggregated from every
          *     player line: goalkeepers with a missing value are excluded (`excluded`), ties share a
-         *     rank. UEFA competitions (06 개선 2026-11-20): the whole competition and season,
+         *     rank. A value of 0 is left out of every list, and each list is at most 20 long
+         *     (2026-11-25). UEFA competitions (06 개선 2026-11-20): the whole competition and season,
          *     qualifiers included — never re-counted by stage.
          */
         get: operations["read_player_rankings_api_v1_player_rankings_get"];
@@ -1016,6 +1017,8 @@ export interface components {
              * @enum {string}
              */
             purpose: "signup" | "password_reset";
+            /** Turnstiletoken */
+            turnstileToken?: string | null;
         };
         /** EmailCodeSent */
         EmailCodeSent: {

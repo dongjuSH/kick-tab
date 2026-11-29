@@ -40,7 +40,7 @@ def test_environment_loads_from_backend_directory_and_masks_secrets(tmp_path, mo
         == "test-feedback_discord_webhook_url"
     )
     for value in loaded.model_dump().values():
-        if hasattr(value, "get_secret_value"):
+        if hasattr(value, "get_secret_value") and value.get_secret_value():  # unset = ""
             assert value.get_secret_value() not in repr(loaded)
             assert value.get_secret_value() not in loaded.model_dump_json()
 

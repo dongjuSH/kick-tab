@@ -141,15 +141,126 @@ def test_tokens_and_codes_are_stored_as_hashes():
     assert not sec.codes_match(stored, "c@b.co", "signup", code)
 
 
-def test_smtp_password_spaces_are_removed(monkeypatch):
+def test_smtp_sender_uses_settings(monkeypatch):
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
-    monkeypatch.setattr(settings, "smtp_username", "sender@example.com")
-    monkeypatch.setattr(settings, "smtp_password", SecretStr("abcd efgh ijkl mnop"))
-    monkeypatch.setattr(settings, "email_from", "")
+    monkeypatch.setattr(settings, "smtp_username", "resend")
+    monkeypatch.setattr(settings, "smtp_password", SecretStr(" re_test_key \n"))
+    monkeypatch.setattr(settings, "email_from", "no-reply@example.com")
     sender = mailer.get_email_sender()
     assert isinstance(sender, mailer.SmtpSender)
-    assert sender.password == "abcdefghijklmnop"
-    assert sender.port == 587 and sender.sender == "sender@example.com"
+    assert sender.password == "re_test_key"  # pasted surrounding whitespace only
+    assert sender.port == 587 and sender.sender == "no-reply@example.com"
+    message = mailer.code_message(sender.sender, "to@example.com", "signup", "123456")
+    assert message["From"] == "KickTab <no-reply@example.com>"
+
+
+def test_mail_quota_stays_under_provider_quota():
+    from app.api.routes import auth as auth_routes
+
+    windows = {limit.window_seconds: limit.max_requests for limit in auth_routes.mail_quota._limits}
+    assert windows[24 * 60 * 60] == settings.email_daily_limit < 100
+    assert windows[60 * 60] == settings.email_hourly_limit
+    # Requests are limited per client only; the service-wide cap counts sent mails.
+    assert auth_routes.code_send_limit.global_limiter is None
+
+
+def test_ipv6_clients_are_limited_per_64_network():
+    from app.core.rate_limit import rate_key
+
+    same_line = rate_key("2001:db8:1:2:aaaa::1")
+    assert same_line == rate_key("2001:db8:1:2:ffff::9") == "2001:db8:1:2::/64"
+    assert rate_key("2001:db8:1:3::1") != rate_key("2001:db8:1:2::1")
+    assert rate_key("::ffff:203.0.113.7") == "203.0.113.7"
+    assert rate_key("203.0.113.7") == "203.0.113.7"
+    assert rate_key("unknown") == "unknown"
+
+
+def _siteverify(answer, seen=None, status=200):
+    import httpx
+
+    def handler(request):
+        if seen is not None:
+            seen.append(request)
+        return httpx.Response(status, json=answer)
+
+    return httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def test_turnstile_token_is_checked_with_siteverify(monkeypatch):
+    from urllib.parse import parse_qs
+
+    from app.api.errors import ApiError
+    from app.services.turnstile import SITEVERIFY_URL, verify_human
+
+    monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr("secret-x"))
+    seen = []
+    ok = _siteverify({"success": True, "action": "code_signup"}, seen)
+    verify_human("token-a", "203.0.113.7", "code_signup", client=ok)
+    assert str(seen[0].url) == SITEVERIFY_URL
+    form = parse_qs(seen[0].content.decode())
+    assert form == {"secret": ["secret-x"], "response": ["token-a"], "remoteip": ["203.0.113.7"]}
+
+    for token, answer in (
+        (None, {"success": True}),  # no token at all
+        ("t", {"success": False, "error-codes": ["timeout-or-duplicate"]}),
+        ("t", {"success": True, "action": "code_password_reset"}),  # token from another form
+    ):
+        with pytest.raises(ApiError) as failed:
+            verify_human(token, "203.0.113.7", "code_signup", client=_siteverify(answer))
+        assert failed.value.status_code == 400 and failed.value.code == "HUMAN_CHECK_FAILED"
+
+
+def test_turnstile_provider_trouble_is_503_not_the_visitors_fault(monkeypatch):
+    """Codex 10 N3: provider errors and odd answers are 503; only token problems are 400."""
+    from app.api.errors import ApiError
+    from app.services.turnstile import verify_human
+
+    monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr("secret-x"))
+    for answer, status in (
+        ({"success": False, "error-codes": ["internal-error"]}, 200),
+        ({"success": False, "error-codes": ["invalid-input-secret"]}, 200),
+        ({"success": False, "error-codes": ["timeout-or-duplicate"]}, 503),
+        ([], 200),
+        ({}, 200),
+        ({"success": "true"}, 200),
+        ({"success": False}, 200),
+    ):
+        with pytest.raises(ApiError) as failed:
+            verify = _siteverify(answer, status=status)
+            verify_human("t", "203.0.113.7", "code_signup", client=verify)
+        assert failed.value.status_code == 503, answer
+
+
+def test_turnstile_action_is_required_in_production(monkeypatch):
+    from app.api.errors import ApiError
+    from app.services.turnstile import verify_human
+
+    monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr("secret-x"))
+    no_action = {"success": True}  # what Cloudflare's test secrets answer
+    verify_human("t", "203.0.113.7", "code_signup", client=_siteverify(no_action))
+    monkeypatch.setattr(settings, "app_env", "production")
+    with pytest.raises(ApiError) as failed:
+        verify_human("t", "203.0.113.7", "code_signup", client=_siteverify(no_action))
+    assert failed.value.code == "HUMAN_CHECK_FAILED"
+    verify_human(
+        "t",
+        "203.0.113.7",
+        "code_signup",
+        client=_siteverify({"success": True, "action": "code_signup"}),
+    )
+
+
+def test_turnstile_without_secret_is_off_locally_and_refuses_elsewhere(monkeypatch):
+    from app.api.errors import ApiError
+    from app.services.turnstile import verify_human
+
+    monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr(""))
+    monkeypatch.setattr(settings, "app_env", "local")
+    verify_human(None, "203.0.113.7", "code_signup")  # skipped
+    monkeypatch.setattr(settings, "app_env", "production")
+    with pytest.raises(ApiError) as refused:
+        verify_human("t", "203.0.113.7", "code_signup")
+    assert refused.value.status_code == 503
 
 
 def test_without_smtp_nothing_is_sent_or_logged(monkeypatch, caplog):
@@ -258,8 +369,9 @@ def test_feedback_service_ceiling_is_shared_by_members_and_guests():
 
     def request(ip: str, cookie: str = "") -> Request:
         headers = [(b"cookie", cookie.encode())] if cookie else []
-        return Request({"type": "http", "method": "POST", "path": "/", "headers": headers,
-                        "client": (ip, 1)})
+        return Request(
+            {"type": "http", "method": "POST", "path": "/", "headers": headers, "client": (ip, 1)}
+        )
 
     allowed = 0
     for i in range(10):
@@ -297,3 +409,186 @@ def test_close_account_command_needs_confirm(capsys):
     assert "--confirm" in capsys.readouterr().err
     with pytest.raises(SystemExit):
         main(["restrict", "someone@example.com", "--days", "3"])
+
+
+def test_concurrent_code_requests_never_pass_the_mail_quota(monkeypatch):
+    """Codex 10 N1: the last free slots cannot be taken twice by overlapping requests, and a
+    request that ends without a mail gives its slot back."""
+    import threading
+    import time as real_time
+    from datetime import timedelta
+
+    from app.api.routes import auth as auth_routes
+    from app.core.rate_limit import Limit, RateLimiter
+    from app.db.session import get_db
+
+    quota = RateLimiter([Limit(5, 24 * 60 * 60)])
+    for _ in range(3):
+        quota.record(auth_routes.MAIL_QUOTA_KEY)  # 2 slots left
+    monkeypatch.setattr(auth_routes, "mail_quota", quota)
+    auth_routes.code_email_limiter.reset()
+
+    def slow_send(db, email, purpose, sender, now):
+        real_time.sleep(0.05)  # every request is inside the send at the same time
+        if email.startswith("taken"):
+            raise auth_routes.ApiError(409, "EMAIL_TAKEN", "taken")
+        return now + timedelta(minutes=10)
+
+    monkeypatch.setattr(auth_routes.accounts, "request_code", slow_send)
+    app.dependency_overrides[get_db] = lambda: None
+    app.dependency_overrides[auth_routes.code_send_limit] = lambda: None
+    statuses: list[int] = []
+    try:
+        client = TestClient(app)
+        headers = {"X-KickTab-Client": "web"}
+
+        def call(address):
+            body = {"email": address, "purpose": "signup"}
+            response = client.post("/api/v1/auth/email-codes", json=body, headers=headers)
+            statuses.append(response.status_code)
+
+        call("taken@example.com")  # ends without a mail: slot returned
+        assert statuses == [409]
+        threads = [threading.Thread(target=call, args=(f"user{i}@example.com",)) for i in range(20)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        app.dependency_overrides.clear()
+        auth_routes.code_email_limiter.reset()
+    assert statuses.count(200) == 2
+    assert statuses.count(429) == 18
+    assert quota.check(auth_routes.MAIL_QUOTA_KEY) is not None  # exactly full (5 of 5)
+
+
+def test_mail_accepted_before_a_db_failure_keeps_its_quota_slot(monkeypatch):
+    """Codex 10 N8: request_code commits after the mail server accepted the message. If that
+    commit fails the mail is already out, so its slot must stay used; a failure before the
+    mail server accepted anything still gives the slot back."""
+    from app.api.routes import auth as auth_routes
+    from app.core.rate_limit import Limit, RateLimiter
+    from app.db.session import get_db
+    from app.services.mailer import get_email_sender
+
+    quota = RateLimiter([Limit(1, 24 * 60 * 60)])
+    monkeypatch.setattr(auth_routes, "mail_quota", quota)
+    accepted: list[str] = []
+
+    class Recorder:
+        def send_code(self, to, purpose, code):
+            accepted.append(to)
+
+    def commit_fails_after_send(db, email, purpose, sender, now):
+        if email.startswith("early"):
+            raise RuntimeError("DB failed before the mail")
+        sender.send_code(email, purpose, "123456")
+        raise RuntimeError("DB commit failed after the mail")
+
+    monkeypatch.setattr(auth_routes.accounts, "request_code", commit_fails_after_send)
+    app.dependency_overrides[get_db] = lambda: None
+    app.dependency_overrides[auth_routes.code_send_limit] = lambda: None
+    app.dependency_overrides[get_email_sender] = Recorder
+    auth_routes.code_email_limiter.reset()
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+        headers = {"X-KickTab-Client": "web"}
+
+        def send(address):
+            body = {"email": address, "purpose": "signup"}
+            return client.post("/api/v1/auth/email-codes", json=body, headers=headers)
+
+        assert send("early@example.com").status_code == 500  # nothing sent: slot returned
+        assert quota.check(auth_routes.MAIL_QUOTA_KEY) is None
+        assert send("first@example.com").status_code == 500  # mail accepted, then DB failed
+        second = send("second@example.com")
+    finally:
+        app.dependency_overrides.clear()
+        auth_routes.code_email_limiter.reset()
+    assert accepted == ["first@example.com"]
+    assert second.status_code == 429
+    assert second.json()["error"]["message"] == auth_routes.MAIL_QUOTA_FULL
+
+
+@pytest.mark.parametrize(("failure", "status"), [("data", 503), ("quit", 200), ("commit", 500)])
+def test_smtp_acceptance_survives_close_and_later_commit_failures(monkeypatch, failure, status):
+    """Use the real SMTP sender and request_code: a failed QUIT after DATA cannot refund
+    quota, including when the next DB commit also fails. Nothing connects to SMTP or DB."""
+    import smtplib
+
+    from app.api.routes import auth as routes
+    from app.core.rate_limit import Limit, RateLimiter
+    from app.db.session import get_db
+    from app.services.mailer import get_email_sender
+
+    accepted = []
+
+    class Smtp:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def starttls(self, **kwargs):
+            pass
+
+        def login(self, *args):
+            pass
+
+        def send_message(self, message):
+            if failure == "data":
+                raise smtplib.SMTPDataError(451, b"mock DATA refusal")
+            accepted.append(message["To"])
+            return {}
+
+        def __exit__(self, kind, value, traceback):
+            if kind is None:
+                raise smtplib.SMTPResponseException(451, b"mock QUIT failure")
+
+    class Db:
+        def scalar(self, *args, **kwargs):
+            return None
+
+        def execute(self, *args, **kwargs):
+            pass
+
+        def add(self, *args):
+            pass
+
+        def flush(self):
+            pass
+
+        def commit(self):
+            if failure == "commit":
+                raise RuntimeError("mock DB commit failure")
+
+        def rollback(self):
+            pass
+
+    quota = RateLimiter([Limit(1, 86400)])
+    monkeypatch.setattr(routes, "mail_quota", quota)
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Smtp)
+    sender = mailer.SmtpSender("mock.invalid", 587, "mock", "mock", "no-reply@example.invalid")
+    app.dependency_overrides[get_db] = Db
+    app.dependency_overrides[get_email_sender] = lambda: sender
+    app.dependency_overrides[routes.code_send_limit] = lambda: None
+    routes.code_email_limiter.reset()
+    try:
+        client = TestClient(app, raise_server_exceptions=False)
+
+        def send(address):
+            return client.post(
+                "/api/v1/auth/email-codes",
+                json={"email": address, "purpose": "signup"},
+                headers={"X-KickTab-Client": "web"},
+            )
+
+        assert send("first@example.invalid").status_code == status
+        assert (quota.check(routes.MAIL_QUOTA_KEY) is None) == (failure == "data")
+        assert send("second@example.invalid").status_code == (503 if failure == "data" else 429)
+        assert accepted == ([] if failure == "data" else ["first@example.invalid"])
+    finally:
+        for dependency in (get_db, get_email_sender, routes.code_send_limit):
+            app.dependency_overrides.pop(dependency, None)
+        routes.code_email_limiter.reset()

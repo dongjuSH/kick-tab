@@ -73,6 +73,34 @@ class RateLimiter:
                 self._record_locked(key, now)
             return retry_after
 
+    def reserve(self, key: str) -> tuple[float | None, float | None]:
+        """Like `hit`, but also return the recorded slot so only that slot can be given back.
+
+        Returns (retry_after, slot): slot is None when the request was refused.
+        """
+        now = self._clock()
+        with self._lock:
+            retry_after = self._check_locked(key, now)
+            if retry_after is not None:
+                return retry_after, None
+            self._record_locked(key, now)
+            return None, now
+
+    def release(self, key: str, slot: float) -> None:
+        """Give back one reserved slot (its work failed). Other requests' slots are kept, so a
+        failure that finishes after a later success cannot free the later slot (Codex 10 N1).
+        Slots with the same time are interchangeable for every window."""
+        with self._lock:
+            hits = self._hits.get(key)
+            if not hits:
+                return
+            try:
+                hits.remove(slot)
+            except ValueError:
+                return  # already trimmed as too old to matter
+            if not hits:
+                del self._hits[key]
+
     def reset(self) -> None:
         with self._lock:
             self._hits.clear()
@@ -136,6 +164,24 @@ def client_ip(request: Request, trusted_proxies: Sequence[str]) -> str:
         if candidate not in trusted:
             return candidate
     return peer
+
+
+def rate_key(ip: str) -> str:
+    """Limiter key for a client IP: an IPv6 client counts as its /64 network.
+
+    One home or mobile line gets a whole /64 and can rotate addresses inside it freely, so
+    counting single IPv6 addresses would make per-client limits meaningless (10 deploy).
+    IPv4-mapped addresses count as the IPv4 address.
+    """
+    try:
+        address = ipaddress.ip_address(ip)
+    except ValueError:
+        return ip
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.IPv6Network((address, 64), strict=False))
+    return ip
 
 
 def _is_ip(value: str) -> bool:

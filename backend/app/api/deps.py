@@ -8,7 +8,7 @@ from fastapi import Request
 
 from app.api.errors import ApiError
 from app.config import settings
-from app.core.rate_limit import Limit, RateLimiter, client_ip, retry_after_header
+from app.core.rate_limit import Limit, RateLimiter, client_ip, rate_key, retry_after_header
 
 CSRF_HEADER = "X-KickTab-Client"
 CSRF_HEADER_VALUE = "web"
@@ -72,7 +72,9 @@ class RateLimit:
             self.global_key = scope
             self.global_limiter = RateLimiter(global_limits) if global_limits else None
             self._lock = threading.Lock()
-        self.key_func = key_func or (lambda request: client_ip(request, settings.trusted_proxies))
+        self.key_func = key_func or (
+            lambda request: rate_key(client_ip(request, settings.trusted_proxies))
+        )
 
     def reset(self) -> None:
         self.limiter.reset()
