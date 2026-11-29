@@ -1,7 +1,8 @@
 """Verification mail (guide §6.2, P-01): an `EmailSender` with an SMTP implementation.
 
 With SMTP settings (host + username) every environment, local included, sends real mail
-through STARTTLS (Gmail: smtp.gmail.com:587 with an app password). Without them nothing is
+through STARTTLS (Resend: smtp.resend.com:587, user "resend", API key as the password,
+from an address on the verified kicktab.app domain). Without them nothing is
 sent and the request fails (503): no code is ever written to a log. Automatic tests inject
 their own recording sender instead.
 """
@@ -58,12 +59,19 @@ class SmtpSender:
 
     def send_code(self, to: str, purpose: str, code: str) -> None:
         message = code_message(self.sender, to, purpose, code)
+        accepted = False
         try:
             with smtplib.SMTP(self.host, self.port, timeout=self.timeout) as smtp:
                 smtp.starttls(context=ssl.create_default_context())
                 smtp.login(self.username, self.password)
                 smtp.send_message(message)
+                accepted = True
         except (smtplib.SMTPException, OSError) as exc:
+            if accepted:
+                # DATA was accepted already. A failed QUIT/close must not invalidate the
+                # code or refund the provider quota for a message that was sent.
+                logger.warning("SMTP close failed after mail acceptance: %s", type(exc).__name__)
+                return
             # The exception text may echo server replies; log its type only.
             logger.warning("Verification mail failed: %s", type(exc).__name__)
             raise EmailSendError from None
@@ -85,12 +93,10 @@ def get_email_sender() -> EmailSender:
     """FastAPI dependency. Tests override it with a recording sender."""
     if not smtp_configured():
         return UnconfiguredSender()
-    # An app password pasted as "abcd efgh ijkl mnop" still works (spaces removed).
-    password = "".join(settings.smtp_password.get_secret_value().split())
     return SmtpSender(
         host=settings.smtp_host,
         port=settings.smtp_port,
         username=settings.smtp_username,
-        password=password,
+        password=settings.smtp_password.get_secret_value().strip(),
         sender=settings.email_from or settings.smtp_username,
     )

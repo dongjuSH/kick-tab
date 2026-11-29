@@ -31,9 +31,9 @@ apps/
 │  ├─ src/features/   기능별 화면과 상태(기능 하나 = 폴더 하나)
 │  ├─ src/lib/        API 호출·표기 형식·공용 훅
 │  ├─ public/         아이콘·로고·대체 이미지
+│  ├─ content/legal/  사이트에 공개하는 이용약관·처리방침·동의 문구 원문(문서 페이지가 빌드 때 읽음)
 │  └─ tests/          프런트 테스트(Node 테스트 실행기)
-└─ docs/           작업 문서(가이드·일별 작업 내역·이 문서)
-   └─ legal/       약관 관련 문서(이용약관·처리방침·동의 문구·개인정보 처리 목록)
+└─ docs/           작업 문서(가이드·일별 작업 내역·이 문서·개인정보 처리 목록) — 배포 서버에 올리지 않음
 ```
 
 ## 화면별 빠른 찾기
@@ -75,7 +75,7 @@ apps/
 | --- | --- |
 | `kst.py` | 한국 시간(KST) 오늘·날짜 계산 |
 | `locks.py` | 같은 보충 조회를 한 번으로 합치는 잠금(`single_flight`) |
-| `rate_limit.py` | 요청 횟수 제한기(분·일 단위), 신뢰 프록시 기준 클라이언트 IP |
+| `rate_limit.py` | 요청 횟수 제한기(분·일 단위), 신뢰 프록시 기준 클라이언트 IP, 제한 키(IPv6는 /64 회선 단위로 묶음) |
 
 ### `app/db/` DB 연결
 
@@ -159,7 +159,8 @@ apps/
 | `reviews.py` | 평가 목록·작성 가능 판정·작성·반응 |
 | `accounts.py` | 인증번호, 가입, 로그인·세션 회전, 비밀번호 찾기·변경, 탈퇴 |
 | `auth_security.py` | 비밀번호 해시, 접근 토큰, 인증번호 해시, 닉네임·비밀번호 규칙·금칙어 |
-| `mailer.py` | 인증번호 메일 발송(Gmail SMTP) |
+| `mailer.py` | 인증번호 메일 발송(Resend SMTP) |
+| `turnstile.py` | 인증번호 요청 전 Cloudflare Turnstile 토큰 확인(Siteverify, 비밀 키가 없으면 로컬은 건너뛰고 운영은 거절) |
 | `member_favorites.py` | 회원 관심 팀 조회·등록(10팀)·해제 |
 | `moderation.py` | 평가 작성 제한 설정·해제 |
 | `retention.py` | 보관 기간이 지난 인증·세션·의견 기록 정리 |
@@ -260,6 +261,7 @@ apps/
 | `mypage/page.tsx` | `/mypage` 마이페이지 |
 | `login`·`signup`·`password-reset/page.tsx` | 로그인·회원가입·비밀번호 찾기 |
 | `news/original/page.tsx` | 뉴스 원문 확인 후 이동 |
+| `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
 | `not-found.tsx`, `favicon.ico` | 없는 주소 안내, 파비콘 |
 
 ### `src/components/ui/` 기본 부품
@@ -317,12 +319,12 @@ apps/
 | `teams/` | `TeamsSection.tsx`, `useTeamsParams.ts`, `queries.ts` | 팀 탐색 화면, URL 조건, 조회 |
 | `team-detail/` | `TeamDetail.tsx`, `TeamMatches.tsx`, `SquadTable.tsx`, `SeasonRecords.tsx`, `TeamNews.tsx` | 팀 상세 조립, 경기, 선수단 표, 시즌 기록·이적, 팀 뉴스 |
 | | `model.ts`, `queries.ts` | 정렬·표기 규칙, 조회 |
-| `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |
+| `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |
 | | `session.ts`, `AuthSync.tsx`, `returnTo.ts`, `rules.ts` | 로그인 상태·자동 갱신, 로그인 후 돌아갈 곳, 입력 규칙·닉네임 금칙어 |
 | `mypage/` | `MyPage.tsx`, `FavoriteTeams.tsx`, `MyReviews.tsx`, `AccountPanel.tsx` | 마이페이지 조립, 관심 팀·팀별 다음 경기, 내 평가, 계정 관리 |
 | | `PasswordDialog.tsx`, `WithdrawDialog.tsx`, `MyCard.tsx`, `model.ts`, `queries.ts` | 비밀번호 변경 창, 탈퇴 확인 창, 영역 카드, 화면 규칙, 조회 |
 | `feedback/` | `FeedbackProvider.tsx`, `FeedbackButton.tsx`, `FeedbackDialog.tsx`, `draft.ts` | 의견 보내기 창과 임시 저장 |
-| `legal/` | `documents.ts`, `LegalLink.tsx` | 약관·개인정보 문서 목록과 링크(공개 전 '준비 중') |
+| `legal/` | `documents.ts`, `LegalLink.tsx`, `LegalPage.tsx`, `markdown.ts` | 약관·개인정보 문서 목록(`published`·원문 파일)과 링크(공개 전 '준비 중'), 문서 페이지(빌드 때 `frontend/content/legal/*.md`를 읽어 표시 — 실행 중인 `next dev`는 읽은 내용을 캐시하므로 원문을 고친 뒤에는 개발 서버를 다시 시작해야 화면에 반영됨), 문서가 쓰는 마크다운 일부(제목·목록·표·굵게·코드·링크) 해석 |
 
 ### `src/lib/` 공용 도구
 
@@ -351,6 +353,8 @@ apps/
 | `match-regressions.test.mjs` | 경기 상세·평가·타임라인 |
 | `results.test.mjs`, `standings.test.mjs`, `teams.test.mjs`, `team-detail.test.mjs` | 지난 경기·리그 순위·팀 탐색·팀 상세 |
 | `auth.test.mjs`, `auth-session.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 마이페이지 |
+| `legal.test.mjs` | 실제 `content/legal` 문서를 문서 페이지 해석기로 읽어 조항·표·중첩 목록 확인 |
+| `human-check.test.mjs` | 인증번호 요청의 Turnstile 확인 흐름(스크립트 재시도, 화면 이탈 정리, 늦은 응답 무시) |
 
 ## 문서 `docs/`
 
@@ -359,9 +363,6 @@ apps/
 | `guide.md` | 작업할 때 지킬 규칙과 공통 설계, 진행 상태, 배포 확인 목록 |
 | `daily-work-log.md` | 날짜별 작업 내역 |
 | `file-feature-map.md` | 이 문서 — 폴더·파일별 기능 |
-| `legal/terms-of-service.md` | 서비스 이용약관 |
-| `legal/privacy-policy.md` | 개인정보 처리방침 |
-| `legal/privacy-consent.md` | 가입 화면 '[필수] 개인정보 수집·이용 동의' 문구 |
-| `legal/personal-data-inventory.md` | 코드 기준 개인정보 처리 목록(무엇을 어느 표에 얼마나 보관하는지) — 처리방침의 근거 |
+| `personal-data-inventory.md` | 코드 기준 개인정보 처리 목록(무엇을 어느 표에 얼마나 보관하는지, 외부 업체에 무엇을 보내는지) — 처리방침의 근거 |
 
-`legal/`은 약관 관련 문서를 관리하는 폴더다. 지금은 공개 전 초안이며, 배포 준비 때 확정해 사이트 문서 페이지와 내용을 맞춘다(`guide.md` §10.5).
+`docs/`에는 문서 파일만 두고 하위 폴더를 만들지 않는다(2026-11-28 사용자 결정, `legal/` 폴더 삭제). 사이트에 공개되는 이용약관·처리방침·동의 문구는 `frontend/content/legal/`에 있다. `docs/`는 Git에는 올리지만 배포 서버에는 올리지 않는다.

@@ -7,6 +7,9 @@ import { isApiError } from "@/lib/api/errors";
 import type { EmailCodeSent, EmailCodeVerified, VerificationPurpose } from "@/lib/api/types";
 import { Field } from "./AuthForm";
 import { emailValid } from "./rules";
+import { useHumanCheck } from "./useHumanCheck";
+
+const HUMAN_CHECK_FAILED = "자동 입력 방지 확인을 마치지 못했습니다. 잠시 후 다시 눌러 주세요.";
 
 export interface Verified {
   email: string;
@@ -39,6 +42,8 @@ function mmss(ms: number): string {
  *   address after a send starts over, and once confirmed the address is locked.
  * - password_reset: separate steps (Figma 134:4077 → 134:4344). After the send the address
  *   is no longer editable; '이메일 다시 입력' goes back to step 1.
+ * Every send first runs a Cloudflare Turnstile check (`useHumanCheck`, 10 deploy) — only
+ * after the button is pressed — and carries its single-use token.
  */
 export function EmailCodeStep({
   purpose,
@@ -59,9 +64,10 @@ export function EmailCodeStep({
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
   const [sent, setSent] = useState<{ email: string; sentAt: number; expiresAt: number; resendAt: number } | null>(null);
-  const [pending, setPending] = useState<"send" | "verify" | null>(null);
+  const [pending, setPending] = useState<"check" | "send" | "verify" | null>(null);
   const [error, setError] = useState<{ field: "email" | "code"; text: string } | null>(null);
   const clock = useSecondClock(sent !== null && verified === null);
+  const { enabled: humanCheck, attach: attachHumanCheck, getToken } = useHumanCheck(`code_${purpose}`);
   const now = Math.max(clock, sent?.sentAt ?? 0);
 
   if (verified) {
@@ -81,21 +87,34 @@ export function EmailCodeStep({
       setError({ field: "email", text: "이메일 주소 형식을 확인해 주세요." });
       return;
     }
-    setPending("send");
+    // The address is fixed for this request; the field is read-only until it ends (Codex 10 N7).
+    const address = email.trim();
     setError(null);
+    let turnstileToken: string | undefined;
+    if (humanCheck) {
+      setPending("check");
+      try {
+        turnstileToken = await getToken();
+      } catch {
+        setError({ field: sent ? "code" : "email", text: HUMAN_CHECK_FAILED });
+        setPending(null);
+        return;
+      }
+    }
+    setPending("send");
     try {
       const { data } = await apiFetch<EmailCodeSent>("/auth/email-codes", {
         method: "POST",
-        body: { email: email.trim(), purpose },
+        body: { email: address, purpose, turnstileToken },
       });
       setSent({
-        email: email.trim(),
+        email: address,
         sentAt: Date.now(),
         expiresAt: Date.parse(data.expiresAt),
         resendAt: Date.parse(data.resendAt),
       });
       setCode("");
-      onSent?.(email.trim());
+      onSent?.(address);
     } catch (caught) {
       const text = isApiError(caught) ? caught.message : "인증번호를 보내지 못했습니다. 다시 시도해 주세요.";
       setError({ field: sent ? "code" : "email", text });
@@ -149,6 +168,9 @@ export function EmailCodeStep({
           autoComplete="email"
           placeholder={steps ? "you@example.com" : "이메일 주소 입력"}
           value={email}
+          // Locked while a check or send runs, so the code cannot go to an address that is
+          // no longer on screen (Codex 10 N7).
+          readOnly={pending !== null}
           // Signup: changing the address after a send starts over.
           onChange={(event) => {
             setEmail(event.target.value);
@@ -159,7 +181,7 @@ export function EmailCodeStep({
       )}
       {!sent ? (
         <Button variant="primary" fullWidth disabled={pending !== null} onClick={send}>
-          {pending === "send" ? "보내는 중…" : "인증번호 받기"}
+          {pending === "check" ? "보안 확인 중…" : pending === "send" ? "보내는 중…" : "인증번호 받기"}
         </Button>
       ) : (
         <>
@@ -177,8 +199,13 @@ export function EmailCodeStep({
           <Button variant="primary" fullWidth disabled={pending !== null || expired} onClick={verify}>
             {pending === "verify" ? "확인 중…" : "인증번호 확인"}
           </Button>
-          <Button variant="secondary" fullWidth disabled={pending !== null || !canResend} onClick={send}>
-            {pending === "send" ? "보내는 중…" : "인증번호 다시 받기"}
+          <Button
+            variant="secondary"
+            fullWidth
+            disabled={pending !== null || !canResend}
+            onClick={send}
+          >
+            {pending === "check" ? "보안 확인 중…" : pending === "send" ? "보내는 중…" : "인증번호 다시 받기"}
           </Button>
           {steps && (
             <Button variant="secondary" fullWidth disabled={pending !== null} onClick={editEmail}>
@@ -190,6 +217,8 @@ export function EmailCodeStep({
           </p>
         </>
       )}
+      {/* Turnstile appears here only when Cloudflare needs an interaction. */}
+      {humanCheck ? <div ref={attachHumanCheck} className="empty:hidden" /> : null}
     </div>
   );
 }

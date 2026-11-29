@@ -137,3 +137,32 @@ def test_concurrent_requests_through_rate_limit_allow_only_the_limit():
 
     results = _run_concurrently(8, call)
     assert results.count(True) == 1
+
+
+def test_release_gives_back_only_the_failed_requests_slot():
+    """Codex 10 N1: A reserves, B reserves and succeeds, then A fails. Releasing must free
+    A's slot, not B's, or A's old slot expires early and lets the window overflow."""
+    clock = FakeClock()
+    limiter = RateLimiter([Limit(2, 3600)], clock=clock)
+    _, slot_a = limiter.reserve("mail")  # t=1000
+    clock.now += 10
+    _, slot_b = limiter.reserve("mail")  # t=1010, B succeeds and keeps it
+    clock.now += 10
+    limiter.release("mail", slot_a)  # A fails at t=1020
+    wait, slot_c = limiter.reserve("mail")
+    assert wait is None and slot_c is not None  # back to 2 of 2 (B and C)
+    assert limiter.reserve("mail") == (limiter.check("mail"), None)
+    clock.now = 1000 + 3600 + 5  # A's original slot would have expired by now
+    wait, slot_d = limiter.reserve("mail")
+    assert slot_d is None and wait is not None  # B (t=1010) and C (t=1020) still count
+    assert slot_b == 1010.0
+
+
+def test_release_of_an_unknown_slot_changes_nothing():
+    clock = FakeClock()
+    limiter = RateLimiter([Limit(1, 60)], clock=clock)
+    _, slot = limiter.reserve("k")
+    limiter.release("k", slot + 5)
+    assert limiter.check("k") is not None
+    limiter.release("k", slot)
+    assert limiter.check("k") is None

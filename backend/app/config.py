@@ -68,13 +68,20 @@ class Settings(BaseSettings):
     # Member auth (chat 02, guide §6.2). The JWT secret signs access tokens and keys the
     # verification-code hashes; empty = member features answer 503 instead of signing.
     auth_jwt_secret: SecretStr = SecretStr("")
-    # Mail for verification codes (P-01): Gmail SMTP with STARTTLS. Without a host and
-    # username the console sender is used (automatic tests only — not a real signup).
+    # Mail for verification codes (P-01): Resend SMTP (smtp.resend.com:587, STARTTLS, user
+    # "resend", password = API key). Without a host and username nothing is sent (503).
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: SecretStr = SecretStr("")
     email_from: str = ""
+    # Service-wide verification mails, kept under the provider quota (Resend free tier:
+    # 100/day). Raise both when the plan changes; per-IP and per-address limits stay.
+    email_daily_limit: int = 90
+    email_hourly_limit: int = 30
+    # Cloudflare Turnstile secret for the human check before a code is mailed (10 deploy).
+    # Empty = no check in local/test; outside local the request is refused instead (503).
+    turnstile_secret_key: SecretStr = SecretStr("")
     # Version recorded in terms_agreements (P-12). "draft" until the documents are final;
     # changing this value is the only step when they are published.
     terms_version: str = "draft"

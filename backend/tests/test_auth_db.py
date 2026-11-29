@@ -62,6 +62,7 @@ def env(monkeypatch):
         auth_routes.login_limit,
         auth_routes.account_limit,
         auth_routes.code_email_limiter,
+        auth_routes.mail_quota,
         auth_routes.login_email_limiter,
         me_routes.password_limit,
         feedback_routes.feedback_rate_limit,
@@ -1124,3 +1125,30 @@ def test_operator_removes_a_review_and_closes_an_account(env):
     session.expire_all()
     assert session.scalar(select(User).where(User.email == address)) is None
     assert client.get("/api/v1/auth/me").json()["data"] is None
+
+
+def test_mail_quota_counts_only_mails_that_were_sent(env, monkeypatch):
+    """10 deploy: refused requests (resend wait, taken address) never use the daily quota."""
+    from app.api.routes import auth as auth_routes
+    from app.core.rate_limit import Limit, RateLimiter
+
+    app, _, sender, _ = env
+    monkeypatch.setattr(auth_routes, "mail_quota", RateLimiter([Limit(3, 24 * 60 * 60)]))
+
+    def send(client, address):
+        body = {"email": address, "purpose": "signup"}
+        return client.post("/api/v1/auth/email-codes", json=body, headers=WEB)
+
+    first, taken, _ = signup(new_client(app), sender)  # mail 1
+    assert first.status_code == 201
+    assert send(new_client(app), taken).status_code == 409  # taken: not counted
+    client, address = new_client(app), email()
+    assert send(client, address).status_code == 200  # mail 2
+    early = send(client, address)  # resend wait: not counted
+    assert early.status_code == 429
+    assert early.json()["error"]["message"] != auth_routes.MAIL_QUOTA_FULL
+    assert send(new_client(app), email()).status_code == 200  # mail 3
+    auth_routes.code_send_limit.reset()  # test clients share one IP; isolate the quota
+    full = send(new_client(app), email())
+    assert full.status_code == 429
+    assert full.json()["error"]["message"] == auth_routes.MAIL_QUOTA_FULL

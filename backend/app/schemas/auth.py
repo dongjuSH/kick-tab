@@ -19,6 +19,8 @@ Secret = Field(min_length=1, max_length=256)
 class EmailCodeRequest(ApiModel):
     email: str = Email
     purpose: VerificationPurpose
+    # Cloudflare Turnstile token from the widget (single use, 5 minutes).
+    turnstile_token: str | None = Field(default=None, max_length=2048)
 
 
 class EmailCodeSent(ApiModel):
