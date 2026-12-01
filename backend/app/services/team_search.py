@@ -23,7 +23,9 @@ from app.services.reference import normalize_name, team_detail_lookup, team_ref
 SEARCH_LIMIT = 10
 
 
-def _rank(query: str, name: str) -> int | None:
+def match_rank(query: str, name: str) -> int | None:
+    """0 exact, 1 prefix, 2 contained, None no match (both already `normalize_name`d). Shared
+    with the '이미지 출처' player search so both searches order alike."""
     if name == query:
         return 0
     if name.startswith(query):
@@ -44,7 +46,7 @@ def match_teams(session: Session, raw_query: str, teams: Mapping[int, Team]) -> 
     best: dict[int, int] = {}
 
     def consider(team_id: int, name: str) -> None:
-        rank = _rank(query, name)
+        rank = match_rank(query, name)
         if rank is not None and team_id in teams:
             best[team_id] = min(rank, best.get(team_id, rank))
 

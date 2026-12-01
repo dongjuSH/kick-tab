@@ -4,6 +4,8 @@ from app.api.deps import require_csrf
 from app.api.routes import (
     auth,
     feedback,
+    image_credits,
+    images,
     matches,
     me,
     results,
@@ -33,5 +35,7 @@ api_router.include_router(schedule.router)
 api_router.include_router(results.router)
 api_router.include_router(standings.router)
 api_router.include_router(teams.router)
+api_router.include_router(images.router)
+api_router.include_router(image_credits.router)
 # After schedule: /fixtures/next and /fixtures/team must not be read as a match id.
 api_router.include_router(matches.router)

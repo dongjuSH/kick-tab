@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { FeedbackButton } from "@/features/feedback/FeedbackButton";
 import { LegalLink } from "@/features/legal/LegalLink";
 import type { LegalDocumentId } from "@/features/legal/documents";
@@ -5,15 +6,20 @@ import { siteOperator } from "@/lib/site";
 
 // Terms and privacy are drafts (P-12, content/legal): LegalLink shows them as text marked
 // "준비 중" and turns them into links once `features/legal/documents.ts` publishes them.
-const POLICY_ITEMS: { label: string; document?: LegalDocumentId; emphasis?: boolean }[] = [
+const POLICY_ITEMS: { label: string; document?: LegalDocumentId; href?: string; emphasis?: boolean }[] = [
   { label: "이용약관", document: "terms" },
   { label: "개인정보처리방침", document: "privacy", emphasis: true },
+  // Rights notice and the credit of every shown photo (image decision 2026-12-01).
+  { label: "이미지 출처", href: "/image-credits" },
   { label: "문의" },
 ];
 
-// Image sources and rights notice are still being checked (user, 2026-11-10): keep the Figma
-// line as is until they are confirmed.
+// Data and news sources stay as the Figma line (the news line changes with the news source).
 const SOURCES = "데이터 API-Football · 뉴스 NAVER";
+// Unofficial-service notice (image decision 2026-12-01, Figma proposal 815:20938). It does not
+// claim a license or a waiver; the details are on '이미지 출처'.
+const RIGHTS_NOTICE =
+  "KickTab은 각 구단·리그와 관계없는 비공식 서비스이며, 구단 엠블럼과 상표의 권리는 각 권리자에게 있습니다.";
 
 /**
  * Operator line. Until the service is public the design's notice is shown; real details come
@@ -40,6 +46,10 @@ export function SiteFooter() {
               <li key={item.label} className={item.emphasis ? "font-bold" : undefined}>
                 {item.document ? (
                   <LegalLink document={item.document} label={item.label} />
+                ) : item.href ? (
+                  <Link href={item.href} className="hover:underline">
+                    {item.label}
+                  </Link>
                 ) : siteOperator.email ? (
                   // 문의 opens a mail to the operator once the address is set (SITE_OPERATOR_EMAIL).
                   <a href={`mailto:${siteOperator.email}`} className="hover:underline">
@@ -58,6 +68,7 @@ export function SiteFooter() {
           <div className="flex flex-col gap-1 lg:flex-1">
             <p className="text-fg-secondary">{operatorText()}</p>
             <p className="text-fg-muted">{SOURCES}</p>
+            <p className="text-fg-muted">{RIGHTS_NOTICE}</p>
           </div>
           <p className="text-fg-muted lg:text-right">© 2026 KickTab. All rights reserved.</p>
         </div>

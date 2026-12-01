@@ -22,6 +22,7 @@ from app.models.reference import (
 )
 from app.schemas.match import CompetitionRef, TeamRef
 from app.seed.competitions import COMPETITIONS, LEAGUE_IDS
+from app.services.images import crest_image
 
 ALIAS_SEED_PATH = Path(__file__).resolve().parents[1] / "seed" / "team_aliases.json"
 UEFA_NAMES_PATH = ALIAS_SEED_PATH.with_name("uefa_team_names.json")
@@ -190,12 +191,6 @@ def apply_alias_seed(session: Session, seed: dict[str, Any]) -> AliasSeedResult:
     return AliasSeedResult(named, len(rows), tuple(missing))
 
 
-def crest(url: str | None) -> str | None:
-    """Only rights-cleared images are sent when IMAGE_RIGHTS_ENFORCED (guide §6.5, V-10).
-    No asset is cleared yet, so enforcement means the placeholder everywhere."""
-    return None if settings.image_rights_enforced else url
-
-
 DetailLookup = Callable[[int], bool | None]
 
 
@@ -234,7 +229,7 @@ def team_ref(team: Team, lookup: DetailLookup) -> TeamRef:
         id=team.id,
         name_ko=team.name_ko,
         name_en=team.name_en,
-        crest_url=crest(team.logo_url),
+        crest_url=crest_image(team.id),
         detail_available=lookup(team.id),
     )
 

@@ -25,3 +25,12 @@ def no_feedback_webhook(monkeypatch):
 def no_turnstile_secret(monkeypatch):
     """Ignore a Turnstile secret in the local .env (the human check is tested explicitly)."""
     monkeypatch.setattr(settings, "turnstile_secret_key", SecretStr(""))
+
+
+@pytest.fixture(autouse=True)
+def no_image_assets(monkeypatch):
+    """API responses look images up in an in-memory index; tests start with none kept (no
+    DB read). A test that needs some patches `images.assets` itself."""
+    from app.services import images
+
+    monkeypatch.setattr(images, "assets", images.AssetIndex(dict, ttl=3600))

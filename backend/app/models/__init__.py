@@ -2,8 +2,10 @@
 
 from app.models.feedback import Feedback
 from app.models.fixture import Fixture
+from app.models.image_asset import ImageAsset
 from app.models.match_detail import FixtureDetail, FixtureEvent, HeadToHead, TeamForm
 from app.models.news import NewsArticle, NewsArticleTeam
+from app.models.player_photo import PlayerNameAlias, PlayerPhoto
 from app.models.reference import (
     Competition,
     CompetitionSeason,
@@ -52,10 +54,13 @@ __all__ = [
     "FixtureDetail",
     "FixtureEvent",
     "HeadToHead",
+    "ImageAsset",
     "LeagueSync",
     "NewsArticle",
     "NewsArticleTeam",
     "Player",
+    "PlayerNameAlias",
+    "PlayerPhoto",
     "PlayerRanking",
     "PlayerSeasonStat",
     "Review",

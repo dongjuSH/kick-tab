@@ -99,16 +99,21 @@ def _country_key(name: str) -> str:
 
 
 @cache
-def _flags() -> dict[str, str]:
-    """Country name -> flag image from API-Football /countries (one request, 2026-11-18,
-    stored as a seed). Names are compared without case, spaces or hyphens."""
-    data = json.loads(COUNTRIES_PATH.read_text(encoding="utf-8"))
-    return {_country_key(name): url for name, url in data.items()}
+def flag_sources() -> dict[str, str]:
+    """Country name -> provider flag image URL from API-Football /countries (one request,
+    2026-11-18, stored as a seed). Only the image job reads the URLs; screens get our copy."""
+    return json.loads(COUNTRIES_PATH.read_text(encoding="utf-8"))
 
 
-def flag_url(nationality: str | None) -> str | None:
-    """The flag of a player's nationality; None when unknown (the name is shown alone)."""
-    return _flags().get(_country_key(nationality)) if nationality else None
+@cache
+def _countries() -> dict[str, str]:
+    return {_country_key(name): name for name in flag_sources()}
+
+
+def flag_country(nationality: str | None) -> str | None:
+    """The seed's country name for a player's nationality, compared without case, spaces or
+    hyphens; None when unknown (the name is shown alone)."""
+    return _countries().get(_country_key(nationality)) if nationality else None
 
 
 def display_text(value: str | None) -> str | None:

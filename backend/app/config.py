@@ -34,9 +34,15 @@ class Settings(BaseSettings):
     # First season kept for past results and standings (2025 = 2025-26, HIST-003). Every
     # season from here to current_season is managed; a new season adds a row, never removes.
     first_season: int = 2025
-    # true: crest/logo URLs are sent only for rights-cleared assets (V-10). None is cleared
-    # yet, so every image falls back to the placeholder. false (local default): API URLs.
-    image_rights_enforced: bool = False
+    # Public images (chat 01, image decision 2026-12-01): files are kept in a private Supabase
+    # Storage bucket and served from our own address through a disk cache on each server, so
+    # browsers never load provider or Wikimedia URLs. The key stays on the backend only.
+    supabase_url: str = ""
+    supabase_storage_key: SecretStr = SecretStr("")
+    image_bucket: str = "kicktab-images"
+    image_cache_dir: Path = BACKEND_DIR / "media"
+    # How long a server reuses its list of chosen assets before reading it again.
+    image_index_ttl_seconds: int = 60
     # How long collected news metadata is kept and shown (V-09 decides the final value).
     news_retention_hours: int = 72
     naver_news_base_url: str = "https://naverapihub.apigw.ntruss.com"

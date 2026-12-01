@@ -38,6 +38,7 @@ from app.schemas.standings import (
 from app.schemas.standings import RecentMatch as RecentMatchItem
 from app.seed.competitions import UEFA_IDS
 from app.services.fixtures import _score
+from app.services.images import player_image
 from app.services.knockouts import Slot, Tie, build_stage
 from app.services.match_status import map_status
 from app.services.reference import DetailLookup, competition_ref, team_detail_lookup, team_ref
@@ -49,7 +50,6 @@ from app.services.standings import (
     StandingGroupData,
     league_available,
     league_competitions,
-    player_photo,
     read_saves,
     read_standings,
     read_top_list,
@@ -216,7 +216,7 @@ def _item(entry: RankedPlayer, lookup: DetailLookup) -> PlayerRankItem:
             id=entry.player.id,
             # Provider names may carry HTML entities ("O&apos;Reilly"): shown decoded.
             name=display_text(entry.player.name) or entry.player.name,
-            photo_url=player_photo(entry.player),
+            photo_url=player_image(entry.player.id),
         ),
         team=team_ref(entry.team, lookup) if entry.team is not None else None,
         value=entry.value,
