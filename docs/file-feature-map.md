@@ -52,6 +52,7 @@ apps/
 | 로그인·회원가입·비밀번호 찾기 | `features/auth/` | `routes/auth.py`, `api/auth.py` | `services/accounts.py`, `auth_security.py`, `mailer.py` | `sync/retention.py`(보관 기간 정리) |
 | 마이페이지 `/mypage` | `features/mypage/` | `routes/me.py`, `routes/reviews.py` | `services/accounts.py`, `member_favorites.py`, `reviews.py` | — |
 | 의견 보내기(푸터) | `features/feedback/` | `routes/feedback.py` | `services/feedback.py`, `notifications/discord.py` | — |
+| 이미지 출처 `/image-credits`(푸터) | `features/image-credits/` | `routes/image_credits.py`, `routes/images.py` | `services/image_credits.py`, `images.py`, `player_photos.py` | `sync/images.py`, `player_photos.py` |
 | 헤더·푸터·공통 UI | `components/layout/`, `components/ui/`, `components/common/` | — | — | — |
 
 ## 백엔드 `backend/`
@@ -102,6 +103,8 @@ apps/
 | `results.py` | 지난 경기(시즌·대회·팀·페이지) |
 | `standings.py` | 리그 순위, 메인 간소 순위, 선수 순위, UEFA 토너먼트 대진 |
 | `teams.py` | 팀 탐색 목록, 팀 상세(개요·경기·선수단·시즌 기록·이적) |
+| `images.py` | 엠블럼·국기·선수 사진 파일 제공(우리 주소, 디스크 캐시, 내린 파일 거부) |
+| `image_credits.py` | 이미지 출처 목록·선수 검색 후보 |
 | `top_matches.py` | 이번 주 TOP 5 공개 결과·공개 버전 |
 | `auth.py` | 인증번호 발송·확인, 가입, 로그인·갱신·로그아웃, 비밀번호 찾기, 세션 확인 |
 | `me.py` | 회원 관심 팀, 내 평가, 비밀번호 변경, 회원 탈퇴 |
@@ -123,6 +126,8 @@ apps/
 | `top_matches.py` | TOP 5 주간 상태·선정 시도·공개 버전·주간 결과 |
 | `feedback.py` | 의견 |
 | `sync_run.py` | 수집 작업 실행 기록 |
+| `image_asset.py` | 화면용 이미지 자산(엠블럼·국기·선수 사진, 해시·내림 상태) |
+| `player_photo.py` | 선수 사진 대조·출처(Wikidata·Commons·라이선스), 선수 검색 이름(한글·영문·별칭) |
 | `__init__.py` | 모든 모델 import(마이그레이션 인식용) |
 
 ### `app/schemas/` API 형식
@@ -167,6 +172,9 @@ apps/
 | `feedback.py` | 의견 저장, 중복 확인 |
 | `top_matches.py` | TOP 5 공개 결과 선택, 공개 버전 |
 | `top5_selection.py` | TOP 5 주간 선정(후보·근거 수집, Gemini 요청, 검증, 게시) |
+| `images.py` | 이미지 자산 저장(Supabase Storage 비공개 버킷, 교체·내림 경합에도 원자적)·디스크 캐시·내리기, 이미지 내려받기(형식 먼저 확인, 2MB 넘으면 즉시 중단 `fetch_image`), 응답용 주소 목록(`crest_image`·`flag_image`·`player_image`) |
+| `player_photos.py` | Wikidata 대조, Commons 라이선스 판정, 썸네일·이름(한글·영문·위키백과 넘겨주기) 조회 클라이언트 |
+| `image_credits.py` | 화면에 나오는 사진 목록, 선수 이름 검색(팀 검색과 같은 순서) |
 
 ### `app/sync/` 정기 수집
 
@@ -182,6 +190,8 @@ apps/
 | `news.py` | 네이버 뉴스(매시간), 원문 주소 정규화 |
 | `top5.py` | TOP 5 월요일 자동 선정·수동 복구·중단 정리 |
 | `retention.py` | 보관 기간 정리 작업 |
+| `images.py` | 엠블럼·국기 복사(매일, 공급사 대체 그림 내리기), 이미지 내리기·되돌리기(수동) |
+| `player_photos.py` | 선수 사진 대조·저장과 검색 이름 조회(매일) |
 
 ### `app/providers/`, `app/notifications/` 외부 연동
 
@@ -218,6 +228,7 @@ apps/
 | `versions/0017` | 대회 그룹(21개 대회) |
 | `versions/0018`, `0021` | 이적 판정용 이전 팀 확인 표 추가 → 삭제 |
 | `versions/0019`~`0020` | 회원·인증·관심 팀, 평가 작성 제한 |
+| `versions/0022`~`0024` | 이미지 자산, 선수 사진 출처, 선수 검색 이름 |
 
 ### `tests/` 백엔드 테스트
 
@@ -235,6 +246,7 @@ apps/
 | `test_team_detail.py`, `test_team_detail_db.py` | 팀 상세·이적 |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
+| `test_images.py`, `test_images_db.py`, `test_player_photos.py` | 이미지 저장·제공·내리기, 출처 목록·검색, 사진 대조·라이선스 판정 |
 
 ## 프런트엔드 `frontend/`
 
@@ -262,6 +274,7 @@ apps/
 | `login`·`signup`·`password-reset/page.tsx` | 로그인·회원가입·비밀번호 찾기 |
 | `news/original/page.tsx` | 뉴스 원문 확인 후 이동 |
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
+| `image-credits/page.tsx` | `/image-credits` 이미지 출처(권리 안내·선수 사진 출처·검색) |
 | `not-found.tsx`, `favicon.ico` | 없는 주소 안내, 파비콘 |
 
 ### `src/components/ui/` 기본 부품
@@ -281,8 +294,9 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `MatchCard.tsx`, `MatchStatusBadge.tsx` | 경기 카드, 경기 상태 배지 |
-| `TeamCrest.tsx` | 팀 엠블럼·선수 사진(없으면 대체 이미지) |
+| `TeamCrest.tsx` | 팀 엠블럼(없으면 회색 원)·선수 사진(없으면 실루엣, 위쪽 기준 원형 자르기) |
 | `RecentForm.tsx` | 최근 5경기 승무패 |
+| `SearchCombobox.tsx` | 공용 검색 입력·후보 목록(팀 검색·선수 검색이 같이 씀) |
 | `TeamSearch.tsx` | 팀 검색 입력(별칭·후보) |
 | `CompetitionFilter.tsx`, `SeasonSelect.tsx` | 대회 선택창, 시즌 선택 |
 | `NewsCard.tsx` | 뉴스 카드 |
@@ -296,7 +310,7 @@ apps/
 | `HeaderAuth.tsx` | 헤더 로그인·회원가입 / 마이페이지·로그아웃 |
 | `HeaderHeight.tsx` | 실제 헤더 높이를 CSS 변수로 동기화 |
 | `StickyPanel.tsx` | PC 오른쪽 패널 스크롤 고정 |
-| `SiteFooter.tsx` | 푸터(정책 링크·운영자 안내·의견 보내기) |
+| `SiteFooter.tsx` | 푸터(정책·이미지 출처 링크·운영자 안내·비공식 서비스 안내·의견 보내기) |
 
 ### `src/features/` 기능별 화면
 
@@ -317,6 +331,7 @@ apps/
 | | `MainStandings.tsx`, `ChipRow.tsx`, `StageTabs.tsx` | 메인 간소 순위, 대회 칩 줄, UEFA 단계 탭 |
 | | `model.ts`, `useStandingsParams.ts`, `useCompetitionLabel.ts`, `queries.ts` | 구간·표기 규칙, URL 조건, 대회명, 조회 |
 | `teams/` | `TeamsSection.tsx`, `useTeamsParams.ts`, `queries.ts` | 팀 탐색 화면, URL 조건, 조회 |
+| `image-credits/` | `ImageCreditsSection.tsx`, `useImageCreditsParams.ts`, `queries.ts` | 이미지 출처 화면(안내 카드·선수 검색·출처 표/목록), URL 조건, 조회 |
 | `team-detail/` | `TeamDetail.tsx`, `TeamMatches.tsx`, `SquadTable.tsx`, `SeasonRecords.tsx`, `TeamNews.tsx` | 팀 상세 조립, 경기, 선수단 표, 시즌 기록·이적, 팀 뉴스 |
 | | `model.ts`, `queries.ts` | 정렬·표기 규칙, 조회 |
 | `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |

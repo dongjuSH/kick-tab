@@ -39,8 +39,8 @@ from app.schemas.match_detail import (
     TeamLineup,
 )
 from app.services.fixtures import upsert_fixture_items
+from app.services.images import player_image
 from app.services.match_status import map_status
-from app.services.reference import crest
 
 logger = logging.getLogger(__name__)
 
@@ -349,7 +349,7 @@ def _ratings(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[PlayerRatin
                 PlayerRating(
                     player_id=player.get("id"),
                     name=name,
-                    photo_url=crest(player.get("photo")),
+                    photo_url=player_image(player.get("id")),
                     side=side,
                     rating=rating,
                 )

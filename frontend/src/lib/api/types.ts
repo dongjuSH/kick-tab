@@ -79,6 +79,10 @@ export type FeedbackCreate = Schemas["FeedbackCreate"];
 export type FeedbackType = NonNullable<FeedbackCreate["type"]>;
 export type FeedbackReceipt = Schemas["FeedbackReceipt"];
 
+export type PhotoCredit = Schemas["PhotoCredit"];
+export type ImageCreditsMeta = Schemas["ImageCreditsMeta"];
+export type CreditPlayer = Schemas["CreditPlayer"];
+
 export type ErrorResponse = Schemas["ErrorResponse"];
 
 export type Member = Schemas["Member"];

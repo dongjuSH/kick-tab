@@ -51,7 +51,7 @@ from app.models.standings import (
     Standing,
 )
 from app.seed.competitions import LEAGUE_IDS, UEFA_IDS
-from app.services.reference import crest, upsert_teams
+from app.services.reference import upsert_teams
 
 # Provider endpoint and the statistics value of each top list.
 TOP_LISTS: dict[str, tuple[str, tuple[str, str]]] = {
@@ -908,8 +908,3 @@ def read_saves(session: Session, league: int, season: int) -> RankingData:
         ],
         len(excluded),
     )
-
-
-def player_photo(player: Player) -> str | None:
-    """Same rights rule as crests (guide §6.5, V-10)."""
-    return crest(player.photo_url)

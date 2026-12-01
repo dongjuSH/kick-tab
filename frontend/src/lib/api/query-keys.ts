@@ -58,6 +58,12 @@ export const queryKeys = {
     seasonStats: (id: number, season: number) => ["teams", "season-stats", { id, season }] as const,
     transfers: (id: number, season: number) => ["teams", "transfers", { id, season }] as const,
   },
+  imageCredits: {
+    /** '이미지 출처' (chat 01): q null = no search, player = a picked candidate. */
+    list: (params: { q: string | null; player: number | null; page: number }) =>
+      ["image-credits", "list", params] as const,
+    search: (q: string) => ["image-credits", "search", { q }] as const,
+  },
   news: {
     list: (badge: string | null) => ["news", "list", { badge }] as const,
     team: (teamId: number) => ["news", "team", { teamId }] as const,

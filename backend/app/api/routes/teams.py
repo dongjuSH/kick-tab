@@ -53,10 +53,11 @@ from app.schemas.teams import BrowseTeam, TeamsMeta, TeamsResponse
 from app.seed.competitions import LEAGUE_IDS
 from app.services import team_detail as detail
 from app.services.head_to_head import competition_names, ensure_form, result_for, team_names
-from app.services.reference import competition_ref, crest, team_detail_lookup, team_ref
+from app.services.images import flag_image, player_image
+from app.services.reference import competition_ref, team_detail_lookup, team_ref
 from app.services.results import season_item
 from app.services.team_browse import PAGE_SIZE, MembershipUnknown, browse_teams
-from app.services.team_detail import flag_url
+from app.services.team_detail import flag_country
 
 router = APIRouter(tags=["teams"])
 Db = Annotated[Session, Depends(get_db)]
@@ -276,12 +277,12 @@ def read_team_squad(db: Db, team_id: TeamId) -> TeamSquadResponse:
             player=SquadPlayerRef(
                 id=row.player.id,
                 name=detail.display_text(row.player.name),
-                photo_url=crest(row.player.photo_url),
+                photo_url=player_image(row.player.id),
             ),
             number=row.member.number,
             position=row.member.position,
             nationality=row.player.nationality,
-            flag_url=crest(flag_url(row.player.nationality)),
+            flag_url=flag_image(flag_country(row.player.nationality)),
             totals=_totals([line for line, _ in row.lines]) if row.lines else None,
             competitions=[
                 SquadCompetitionLine(

@@ -794,6 +794,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/images/{sha256}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Image */
+        get: operations["read_image_api_v1_images__sha256__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/image-credits/players": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Credit Players
+         * @description Search candidates (autocomplete): players with a shown photo, best first, at most 10.
+         */
+        get: operations["search_credit_players_api_v1_image_credits_players_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/image-credits": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Image Credits
+         * @description Author, original page, license (name, version, link) and changes of each shown player
+         *     photo, 50 per page: every photo by player name, the players matching `q` (best first), or
+         *     only `player` (a picked candidate; `q` is then not used). A page past the end is empty.
+         */
+        get: operations["read_image_credits_api_v1_image_credits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fixtures/{fixture_id}": {
         parameters: {
             query?: never;
@@ -968,6 +1027,27 @@ export interface components {
         CompetitionsResponse: {
             /** Data */
             data: components["schemas"]["CompetitionItem"][];
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * CreditPlayer
+         * @description A search candidate: a player with a shown photo.
+         */
+        CreditPlayer: {
+            /** Playerid */
+            playerId: number;
+            /** Name */
+            name: string;
+            /** Nameko */
+            nameKo: string | null;
+        };
+        /** CreditPlayersResponse */
+        CreditPlayersResponse: {
+            /** Data */
+            data: components["schemas"]["CreditPlayer"][];
             /** Meta */
             meta?: {
                 [key: string]: unknown;
@@ -1224,6 +1304,21 @@ export interface components {
             away: number | null;
             /** Total */
             total: number | null;
+        };
+        /** ImageCreditsMeta */
+        ImageCreditsMeta: {
+            /** Page */
+            page: number;
+            /** Size */
+            size: number;
+            /** Total */
+            total: number;
+        };
+        /** ImageCreditsResponse */
+        ImageCreditsResponse: {
+            /** Data */
+            data: components["schemas"]["PhotoCredit"][];
+            meta: components["schemas"]["ImageCreditsMeta"];
         };
         /** KnockoutLeg */
         KnockoutLeg: {
@@ -1631,6 +1726,39 @@ export interface components {
             penaltyHome: number | null;
             /** Penaltyaway */
             penaltyAway: number | null;
+        };
+        /**
+         * PhotoCredit
+         * @description One shown player photo and what its license asks us to state. The photo itself is not
+         *     repeated here: it is shown only next to the player's own records.
+         */
+        PhotoCredit: {
+            /** Playerid */
+            playerId: number;
+            /** Playername */
+            playerName: string;
+            /** Playernameko */
+            playerNameKo: string | null;
+            /** File */
+            file: string;
+            /** Sourcepage */
+            sourcePage: string;
+            /** Author */
+            author: string;
+            /** Uploader */
+            uploader: string | null;
+            license: components["schemas"]["PhotoLicense"];
+            /** Changes */
+            changes: string;
+        };
+        /** PhotoLicense */
+        PhotoLicense: {
+            /** Name */
+            name: string;
+            /** Version */
+            version: string;
+            /** Url */
+            url: string;
         };
         /** PlayerRankItem */
         PlayerRankItem: {
@@ -4066,6 +4194,130 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TeamTransfersResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_image_api_v1_images__sha256__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sha256: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search_credit_players_api_v1_image_credits_players_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditPlayersResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_image_credits_api_v1_image_credits_get: {
+        parameters: {
+            query?: {
+                /** @description Player name */
+                q?: string | null;
+                /** @description Picked player */
+                player?: number | null;
+                page?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImageCreditsResponse"];
                 };
             };
             /** @description Client error */

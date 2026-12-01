@@ -2,7 +2,9 @@
 
 from app.sync import (  # noqa: F401
     fixtures,
+    images,
     news,
+    player_photos,
     reference,
     retention,
     standings,
