@@ -63,7 +63,27 @@ test("page views and events carry no query string, and the tag loads once", () =
     page_location: "https://kicktab.app/standings", page_referrer: "https://kicktab.app/login", page_title: "리그 순위 | KickTab",
     menu_label: "리그 순위", menu_location: "mobile",
   }]);
+  // The tag's own automatic events (user_engagement) read the global default (Codex 10 N13).
+  const sets = sent.filter((c) => c[0] === "set").map((c) => c[1]);
+  assert.equal(JSON.stringify(sets), JSON.stringify(views));
   assert.ok(!JSON.stringify(sent).includes("?"), "no query string reaches Google");
+});
+
+test("an event while the next view waits for its title names the page on screen", () => {
+  const b = browser({ href: "https://kicktab.app/teams" });
+  // Before the first page view nothing is configured: the event is not sent.
+  b.analytics.trackMenuClick("팀 탐색", "header");
+  assert.equal(b.window.dataLayer, undefined);
+
+  b.document.title = "팀 탐색 | KickTab";
+  b.analytics.trackPageView(null);
+  b.location.href = "https://kicktab.app/teams/50?tab=matches";
+  b.document.title = "";
+  b.analytics.trackMenuClick("리그 순위", "header");
+  assert.deepEqual(b.sent().at(-1), ["event", "menu_click", {
+    page_location: "https://kicktab.app/teams/50", page_referrer: "https://kicktab.app/teams", page_title: "",
+    menu_label: "리그 순위", menu_location: "header",
+  }]);
 });
 
 test("Global Privacy Control or no measurement ID: nothing is loaded or sent", () => {
