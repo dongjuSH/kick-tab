@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { cx } from "@/components/ui/cx";
+import { trackMenuClick } from "@/lib/analytics";
 import { MAIN_NAV, isNavActive } from "./nav";
 
 /** Desktop menu: 32px from the logo, 32px between items, 2px underline on the current page. */
@@ -28,6 +29,7 @@ function NavList({ pathname }: { pathname: string | null }) {
             <li key={item.href}>
               <Link
                 href={item.href}
+                onClick={() => trackMenuClick(item.label, "header")}
                 aria-current={active ? "page" : undefined}
                 className={cx(
                   "group flex h-11 w-24 items-center justify-center rounded-control text-body font-medium",
