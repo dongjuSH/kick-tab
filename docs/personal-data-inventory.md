@@ -35,6 +35,7 @@
 | `kt-review-draft:<회원ID>:<경기ID>` | sessionStorage | 작성 중 평가 본문(그 회원에게만 복원) | 평가 등록·수정 취소, 직접 로그아웃 성공 시 삭제. 세션 만료로 끊긴 경우는 같은 회원이 다시 로그인할 때까지 보존(탭을 닫으면 삭제) | 세션 만료·로그인 복귀 시 입력 보존 |
 | `kt-review-intent` | sessionStorage | 경기 ID | 탭을 닫을 때까지(사용 즉시 삭제) | 로그인 후 평가 위치 복귀 |
 | `kt-feedback-draft` | sessionStorage | 보내기 전 의견 초안 | 탭을 닫을 때까지 | 의견 입력 보존 |
+| `_ga`, `_ga_<측정 ID>` | 쿠키(분석, Google Analytics가 설정, 2026-12-02 도입) | 임의의 방문자 식별값·방문(세션) 상태 | 최대 2년 | 방문 통계. `NEXT_PUBLIC_GA_MEASUREMENT_ID`가 있을 때만(운영) |
 
 분석·광고 쿠키는 없다.
 
@@ -51,9 +52,10 @@
 | Google LLC (Gmail 메일함) | 미국 등 Google 데이터센터 | 운영자 메일함의 문의·이의 제기·운영 통지 메일(주소·내용) | 메일을 주고받을 때 | 문의 답변·이의 제기·운영 통지 |
 | Cloudflare, Inc. (Turnstile 자동 입력 방지, privacyquestions@cloudflare.com, 2026-11-28 도입) | 미국 | '인증번호 받기'를 누른 순간부터 그 요청 동안의 IP·브라우저·기기 신호(브라우저가 Cloudflare로 직접 보냄 — 화면 진입만으로는 스크립트를 불러오지 않음), 서버가 확인할 때 토큰과 접속 IP(`remoteip`) | 인증번호 요청 시 HTTPS(Siteverify) | 자동화된 인증번호 대량 요청 차단 — 서버는 성공 여부만 쓰고 저장하지 않음 |
 | Discord Inc. (웹후크 알림, privacy@discord.com) | 미국 | 의견 유형·본문·작성 화면 경로·회원/비회원 구분·의견 번호·시각(이메일·닉네임은 보내지 않음) | 의견 접수 직후, HTTPS 웹후크 | 운영자 의견 확인 |
+| Google LLC (Google Analytics 4, 2026-12-02 도입 — 무료, 이후 광고 배너와 같은 Google 계열) | 미국 등 Google 데이터센터 | 방문한 화면 주소·제목, 이전 페이지(유입 경로), 메뉴 클릭 이벤트(`menu_click`: 메뉴 이름·위치), 머문 시간, 브라우저·기기·화면·언어, IP로 추정한 국가·도시(GA4는 IP를 저장하지 않음), `_ga` 식별값. 회원 ID·이메일·닉네임은 보내지 않음 | 모든 화면에서 페이지가 상호작용 가능해진 뒤 브라우저가 직접 전송(HTTPS) | 방문 통계 분석. 데이터 보관 14개월(GA 설정), Google 신호·광고 개인 최적화 끔 |
 | Amazon Web Services, Inc. (Amazon Lightsail, 배포 호스팅 — 2026-11-26 결정) | 대한민국 서울(ap-northeast-2) — 국내 처리 위탁 | 요청 처리 중의 모든 항목, 접속 로그(IP 포함 가능) | 서비스 이용 시, HTTPS | 웹 서비스 서버 운영(Caddy·Next.js·FastAPI 한 대) |
 
-Cloudflare의 도메인 등록·DNS는 DNS only로 쓰므로 이용자 요청이 거치지 않는다. Cloudflare가 이용자 정보를 받는 것은 위 Turnstile(인증번호 요청 화면)뿐이다.
+Cloudflare의 도메인 등록·DNS는 DNS only로 쓰므로 이용자 요청이 거치지 않는다. Cloudflare가 이용자 정보를 받는 것은 위 Turnstile(인증번호 요청 화면)뿐이다. Google Analytics는 Turnstile과 달리 모든 화면에서 불러온다(처리방침 제2·6·9조에 반영, 거부는 쿠키 차단·차단 부가 기능).
 
 경기·뉴스 데이터 공급자(API-Football, 네이버)와 TOP 5 선정용 Gemini API에는 이용자 개인정보를 보내지 않는다. 구단 엠블럼·국기(API-Football 원본)와 선수 사진(Wikimedia Commons)은 우리 쪽(Supabase Storage)에 저장해 `kicktab.app`에서 제공하므로 방문자 브라우저가 API-Sports·Wikimedia·Supabase에 직접 접속하지 않는다(01 이미지 작업, 2026-12-01). Supabase Storage에는 이미지 파일만 있고 이용자 개인정보는 없다. '이미지 출처' 페이지의 원본·라이선스 링크는 이용자가 누를 때만 외부 사이트를 연다. 뉴스는 Brave Search API로 바꿀 예정이며 서버가 검색어만 보내고 이용자 정보는 보내지 않는다.
 

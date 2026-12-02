@@ -6,6 +6,7 @@ import { useState } from "react";
 import { IconButton } from "@/components/ui/Button";
 import { BottomSheet } from "@/components/ui/Dialog";
 import { cx } from "@/components/ui/cx";
+import { trackMenuClick } from "@/lib/analytics";
 import { HeaderAuth } from "./HeaderAuth";
 import { MAIN_NAV, isNavActive } from "./nav";
 
@@ -33,7 +34,10 @@ export function MobileMenu() {
                 <li key={item.href} className="border-b border-line pb-4">
                   <Link
                     href={item.href}
-                    onClick={close}
+                    onClick={() => {
+                      trackMenuClick(item.label, "mobile");
+                      close();
+                    }}
                     aria-current={active ? "page" : undefined}
                     className={cx(
                       "flex min-h-11 items-center justify-center rounded-control text-body hover:bg-subtle",
