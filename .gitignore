@@ -22,3 +22,7 @@ node_modules/
 Thumbs.db
 desktop.ini
 *.log
+
+# SSH keys and certificates are never committed
+*.pem
+*.key
