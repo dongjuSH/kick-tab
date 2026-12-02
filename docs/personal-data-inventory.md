@@ -32,12 +32,13 @@
 | `kt_access` | 쿠키(필수, httpOnly, SameSite=Lax, 운영 Secure) | 회원 ID·세션 버전이 든 서명 토큰(JWT) | 토큰 15분, 쿠키 14일 | 로그인 상태 확인 |
 | `kt_refresh` | 쿠키(필수, httpOnly, 경로 `/api/v1/auth`) | 임의 값(서버에는 해시만) | 14일 | 로그인 유지·자동 갱신 |
 | `kt-fav-guest` | localStorage | 비회원 관심 팀 ID(최대 5개) | 사용자가 지울 때까지 | 비회원 관심 팀 |
+| `kt-analytics-off` | localStorage | `1`(방문 통계 거부) | '쿠키 설정'에서 다시 켜거나 사용자가 지울 때까지 | 통계 거부 유지 |
 | `kt-review-draft:<회원ID>:<경기ID>` | sessionStorage | 작성 중 평가 본문(그 회원에게만 복원) | 평가 등록·수정 취소, 직접 로그아웃 성공 시 삭제. 세션 만료로 끊긴 경우는 같은 회원이 다시 로그인할 때까지 보존(탭을 닫으면 삭제) | 세션 만료·로그인 복귀 시 입력 보존 |
 | `kt-review-intent` | sessionStorage | 경기 ID | 탭을 닫을 때까지(사용 즉시 삭제) | 로그인 후 평가 위치 복귀 |
 | `kt-feedback-draft` | sessionStorage | 보내기 전 의견 초안 | 탭을 닫을 때까지 | 의견 입력 보존 |
 | `_ga`, `_ga_<측정 ID>` | 쿠키(분석, Google Analytics가 설정, 2026-12-02 도입) | 임의의 방문자 식별값·방문(세션) 상태 | 최대 2년 | 방문 통계. `NEXT_PUBLIC_GA_MEASUREMENT_ID`가 있을 때만(운영) |
 
-분석 쿠키는 GA4(`_ga`·`_ga_<측정 ID>`)뿐이고 광고 쿠키는 없다. 브라우저가 GPC를 보내면 GA를 불러오지 않는다. GPC·Google 차단 부가 기능을 모두 못 쓰는 브라우저(모바일 Chrome·Safari 기본)는 통계만 따로 거부할 수단이 아직 없다 — 사이트 안 거부 기능은 화면 설계가 필요해 보류.
+분석 쿠키는 GA4(`_ga`·`_ga_<측정 ID>`)뿐이고 광고 쿠키는 없다. 브라우저가 GPC를 보내면 GA를 불러오지 않는다. 모든 화면 푸터의 '쿠키 설정'(2026-12-02, 사용자 결정: 기본 수집·언제든 거부, 광고 배너 전에 미리)에서 통계를 끄면 `kt-analytics-off`를 저장하고, 이미 불러온 태그는 `ga-disable-<측정 ID>`로 즉시 멈추며 `_ga`·`_ga_*` 쿠키를 호스트와 상위 도메인에서 지운다. 다른 탭도 storage 이벤트로 멈춘다. 다시 켜면 다음 화면부터 수집.
 
 ## 3. 회원 탈퇴 시 처리(P-03, `DELETE /api/v1/me`)
 

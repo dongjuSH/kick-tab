@@ -1,14 +1,17 @@
 import Link from "next/link";
 import { FeedbackButton } from "@/features/feedback/FeedbackButton";
+import { CookieSettingsButton } from "@/features/legal/CookieSettings";
 import { LegalLink } from "@/features/legal/LegalLink";
 import type { LegalDocumentId } from "@/features/legal/documents";
 import { siteOperator } from "@/lib/site";
 
 // Terms and privacy are drafts (P-12, content/legal): LegalLink shows them as text marked
 // "준비 중" and turns them into links once `features/legal/documents.ts` publishes them.
-const POLICY_ITEMS: { label: string; document?: LegalDocumentId; href?: string; emphasis?: boolean }[] = [
+const POLICY_ITEMS: { label: string; document?: LegalDocumentId; href?: string; emphasis?: boolean; cookies?: boolean }[] = [
   { label: "이용약관", document: "terms" },
   { label: "개인정보처리방침", document: "privacy", emphasis: true },
+  // Statistics refusal on every device (user decision 2026-12-02; no Figma screen yet).
+  { label: "쿠키 설정", cookies: true },
   // Rights notice and the credit of every shown photo (image decision 2026-12-01).
   { label: "이미지 출처", href: "/image-credits" },
   { label: "문의" },
@@ -41,10 +44,12 @@ export function SiteFooter() {
     <footer className="border-t border-line bg-surface">
       <div className="kt-container flex flex-col gap-3 py-5 text-small">
         <div className="flex flex-col items-start gap-3 lg:flex-row lg:items-center">
-          <ul aria-label="서비스 정책과 문의" className="flex items-center gap-4 whitespace-nowrap text-fg-secondary lg:flex-1">
+          <ul aria-label="서비스 정책과 문의" className="flex flex-wrap items-center gap-x-4 gap-y-1 whitespace-nowrap text-fg-secondary lg:flex-1">
             {POLICY_ITEMS.map((item) => (
               <li key={item.label} className={item.emphasis ? "font-bold" : undefined}>
-                {item.document ? (
+                {item.cookies ? (
+                  <CookieSettingsButton />
+                ) : item.document ? (
                   <LegalLink document={item.document} label={item.label} />
                 ) : item.href ? (
                   <Link href={item.href} className="hover:underline">

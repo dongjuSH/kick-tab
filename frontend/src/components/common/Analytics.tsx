@@ -2,7 +2,7 @@
 
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
-import { trackPageView } from "@/lib/analytics";
+import { beginPageView, trackPageView } from "@/lib/analytics";
 
 /** A page whose title never arrives is still counted, with whatever title it has by then. */
 const TITLE_LIMIT_MS = 3000;
@@ -20,13 +20,13 @@ export function Analytics() {
   const previous = useRef<string | null>(null);
 
   useEffect(() => {
+    const view = beginPageView();
     let done = false;
     const send = () => {
       if (done) return;
       done = true;
       cleanup();
-      trackPageView(previous.current);
-      previous.current = pathname;
+      if (trackPageView(previous.current, view)) previous.current = pathname;
     };
     const observer = new MutationObserver(() => {
       if (document.title) send();

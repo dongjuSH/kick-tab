@@ -301,6 +301,7 @@ apps/
 | `CompetitionFilter.tsx`, `SeasonSelect.tsx` | 대회 선택창, 시즌 선택 |
 | `NewsCard.tsx` | 뉴스 카드 |
 | `Logo.tsx` | 헤더 로고 |
+| `Analytics.tsx` | 경로가 바뀔 때마다 제목을 기다려(최대 3초) GA 페이지 조회를 한 번 보냄(루트 레이아웃의 Suspense 안) |
 
 ### `src/components/layout/` 헤더·푸터
 
@@ -310,7 +311,7 @@ apps/
 | `HeaderAuth.tsx` | 헤더 로그인·회원가입 / 마이페이지·로그아웃 |
 | `HeaderHeight.tsx` | 실제 헤더 높이를 CSS 변수로 동기화 |
 | `StickyPanel.tsx` | PC 오른쪽 패널 스크롤 고정 |
-| `SiteFooter.tsx` | 푸터(정책·이미지 출처 링크·운영자 안내·비공식 서비스 안내·의견 보내기) |
+| `SiteFooter.tsx` | 푸터(정책·'쿠키 설정'·이미지 출처 링크·운영자 안내·비공식 서비스 안내·의견 보내기) |
 
 ### `src/features/` 기능별 화면
 
@@ -339,7 +340,7 @@ apps/
 | `mypage/` | `MyPage.tsx`, `FavoriteTeams.tsx`, `MyReviews.tsx`, `AccountPanel.tsx` | 마이페이지 조립, 관심 팀·팀별 다음 경기, 내 평가, 계정 관리 |
 | | `PasswordDialog.tsx`, `WithdrawDialog.tsx`, `MyCard.tsx`, `model.ts`, `queries.ts` | 비밀번호 변경 창, 탈퇴 확인 창, 영역 카드, 화면 규칙, 조회 |
 | `feedback/` | `FeedbackProvider.tsx`, `FeedbackButton.tsx`, `FeedbackDialog.tsx`, `draft.ts` | 의견 보내기 창과 임시 저장 |
-| `legal/` | `documents.ts`, `LegalLink.tsx`, `LegalPage.tsx`, `markdown.ts` | 약관·개인정보 문서 목록(`published`·원문 파일)과 링크(공개 전 '준비 중'), 문서 페이지(빌드 때 `frontend/content/legal/*.md`를 읽어 표시 — 실행 중인 `next dev`는 읽은 내용을 캐시하므로 원문을 고친 뒤에는 개발 서버를 다시 시작해야 화면에 반영됨), 문서가 쓰는 마크다운 일부(제목·목록·표·굵게·코드·링크) 해석 |
+| `legal/` | `documents.ts`, `LegalLink.tsx`, `LegalPage.tsx`, `markdown.ts`, `CookieSettings.tsx` | 약관·개인정보 문서 목록(`published`·원문 파일)과 링크(공개 전 '준비 중'), 문서 페이지(빌드 때 `frontend/content/legal/*.md`를 읽어 표시 — 실행 중인 `next dev`는 읽은 내용을 캐시하므로 원문을 고친 뒤에는 개발 서버를 다시 시작해야 화면에 반영됨), 문서가 쓰는 마크다운 일부(제목·목록·표·굵게·코드·링크) 해석, 푸터 '쿠키 설정' 대화상자(필수 쿠키·방문 통계 켜고 끄기) |
 
 ### `src/lib/` 공용 도구
 
@@ -351,6 +352,7 @@ apps/
 | `format/kst.ts`, `format/match.ts` | 한국 시간 표기, 경기 표기(팀명·대회명·스코어·상태) |
 | `hooks/useMediaQuery.ts`, `useHydrated.ts`, `useNow.ts`, `useScrollRow.ts` | PC/모바일 판정, 하이드레이션 완료, 현재 시각, 가로 스크롤 줄 |
 | `site.ts` | 푸터 운영자 정보 설정값 |
+| `analytics.ts` | GA4 불러오기·페이지 조회·메뉴 클릭 이벤트(주소는 쿼리 없이), GPC·'쿠키 설정' 거부 처리(즉시 중지·수집 요청 차단·`_ga` 삭제, 다시 켜면 다음 화면부터) |
 
 ### `public/` 정적 파일
 
@@ -369,6 +371,7 @@ apps/
 | `results.test.mjs`, `standings.test.mjs`, `teams.test.mjs`, `team-detail.test.mjs` | 지난 경기·리그 순위·팀 탐색·팀 상세 |
 | `auth.test.mjs`, `auth-session.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 마이페이지 |
 | `legal.test.mjs` | 실제 `content/legal` 문서를 문서 페이지 해석기로 읽어 조항·표·중첩 목록 확인 |
+| `analytics.test.mjs` | GA 주소 정제·페이지 조회와 이벤트 주소, GPC·거부·재허용·다른 탭·제목 대기 중 설정 변경, 수집 요청 차단 |
 | `human-check.test.mjs` | 인증번호 요청의 Turnstile 확인 흐름(스크립트 재시도, 화면 이탈 정리, 늦은 응답 무시) |
 
 ## 문서 `docs/`
