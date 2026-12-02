@@ -73,9 +73,12 @@ export function trackPageView(previous: string | null): void {
     page_referrer: previous === null ? cleanUrl(document.referrer) : cleanUrl(new URL(previous, location.origin).href),
     page_title: document.title,
   };
-  // Config-level page values win over `set` (Codex 10 N8), so the tag's config carries the page:
-  // later events (menu clicks, engagement time) use it. After the first page
-  // it is updated in place (`update: true`, Google's single-page-app form), not configured anew.
+  // The page goes in twice. `set` is the global default the tag's own automatic events read
+  // (user_engagement would otherwise carry the full address with its query, Codex 10 N13).
+  // Config-level page values win over `set` (Codex 10 N8), so the config carries it as well.
+  // After the first page the config is updated in place (`update: true`, Google's single-page-app
+  // form), not configured anew.
+  window.gtag!("set", page);
   window.gtag!("config", GA_MEASUREMENT_ID, { send_page_view: false, ...page, ...(configured ? { update: true } : {}) });
   configured = true;
   currentPage = page;
@@ -86,10 +89,19 @@ export function trackPageView(previous: string | null): void {
  * Events also name their page themselves: the Google tag's own settings can win over the
  * on-page config (seen on the server, 2026-12-02), and then an event without page values would
  * fall back to the full address with its query.
+ *
+ * The page is the one on screen when the event happens (Codex 10 N14). While a new page's view
+ * still waits for its title, the event takes the new path and the title it has so far, with
+ * the last counted page as its referrer. Before the first page view nothing is configured yet,
+ * so such an event is not sent.
  */
 export function trackEvent(name: string, params: Record<string, string>): void {
   if (!analyticsEnabled() || !started || !currentPage) return;
-  window.gtag?.("event", name, { ...currentPage, ...params });
+  const here = cleanUrl(location.href);
+  const page = here === currentPage.page_location
+    ? currentPage
+    : { page_location: here, page_referrer: currentPage.page_location, page_title: document.title };
+  window.gtag?.("event", name, { ...page, ...params });
 }
 
 /** A main-menu press: which item and from which menu (desktop bar or mobile sheet). */
