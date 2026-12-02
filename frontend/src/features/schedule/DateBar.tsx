@@ -62,7 +62,9 @@ export function DateBar({
     const count = matchMedia("(min-width: 1024px)").matches
       ? Math.max(1, Math.floor((width + gap) / (DESKTOP_DAY_MIN + gap)))
       : width <= 240 ? 4 : 5;
-    const day = (width - (count - 1) * gap) / count;
+    // Whole pixels: a fractional width (e.g. 64.3px) puts a scrolled-to date a fraction of a
+    // pixel past the row's clipping edge, cutting the selected date's border (2026-12-02).
+    const day = Math.floor((width - (count - 1) * gap) / count);
     const previous = cell.current.step;
     cell.current = { step: day + gap, count };
     if (Math.abs(previous - (day + gap)) < 0.01) return;
