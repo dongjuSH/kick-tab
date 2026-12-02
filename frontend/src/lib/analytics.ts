@@ -9,7 +9,9 @@
  * history-based page views must stay off so they are not counted twice with full URLs.
  *
  * Refusal (Codex 10 N3): a browser that sends Global Privacy Control loads nothing at all, and
- * Google's opt-out add-on blocks the tag itself (privacy policy, article 9).
+ * Google's opt-out add-on blocks the tag itself (privacy policy, article 9). The footer's
+ * '쿠키 설정' turns statistics off for this browser on every device (user decision 2026-12-02:
+ * collected by default, refusable at any time, ahead of the ad banners).
  */
 export const GA_MEASUREMENT_ID = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID ?? "";
 
@@ -35,8 +37,127 @@ export function cleanUrl(href: string): string {
   }
 }
 
+/** This browser's refusal from '쿠키 설정' (privacy policy, article 9). */
+const OPT_OUT_KEY = "kt-analytics-off";
+
+/** The browser asks not to be tracked (GPC): statistics stay off and the setting cannot turn them on. */
+export function privacySignal(): boolean {
+  return typeof navigator !== "undefined" && navigator.globalPrivacyControl === true;
+}
+
+/** Whether the visitor refused statistics in '쿠키 설정'. Storage that cannot be read counts as not refused. */
+export function analyticsRefused(): boolean {
+  try {
+    return window.localStorage.getItem(OPT_OUT_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function analyticsEnabled(): boolean {
-  return GA_MEASUREMENT_ID !== "" && typeof window !== "undefined" && navigator.globalPrivacyControl !== true;
+  return GA_MEASUREMENT_ID !== "" && typeof window !== "undefined" && !privacySignal() && !analyticsRefused();
+}
+
+/**
+ * Paused after a refusal until the next page view (Codex 10 N16): allowing again in this tab or
+ * another one resumes only when the visitor opens the next page, as '쿠키 설정' says.
+ */
+let paused = false;
+let privacyVersion = 0;
+let resumeAfterPage: string | null = null;
+let listeningForPrivacy = false;
+
+/** Google's documented switch: while true, a loaded tag handles no new command. */
+function pauseTag(pause: boolean): void {
+  paused = pause;
+  resumeAfterPage = pause ? cleanUrl(location.href) : null;
+  (window as unknown as Record<string, unknown>)[`ga-disable-${GA_MEASUREMENT_ID}`] = pause;
+}
+
+/** Capture a navigation before its title wait (N17), including before the tag's first load. */
+export function beginPageView() {
+  if (typeof window === "undefined") return { privacyVersion, page: "" };
+  if (!listeningForPrivacy) {
+    listeningForPrivacy = true;
+    window.addEventListener("storage", (event) => {
+      if (event.key !== OPT_OUT_KEY && event.key !== null) return;
+      privacyVersion += 1;
+      if (GA_MEASUREMENT_ID !== "") pauseTag(true);
+    });
+  }
+  const page = cleanUrl(location.href);
+  // A later navigation qualifies, even if its own title arrives late or it returns to this path.
+  if (paused && analyticsEnabled() && page !== resumeAfterPage) resumeAfterPage = null;
+  return { privacyVersion, page };
+}
+
+/** A GA collection request (any region of google-analytics.com, or analytics.google.com). */
+function isCollect(target: unknown): boolean {
+  try {
+    const href = typeof Request !== "undefined" && target instanceof Request ? target.url : String(target);
+    const { hostname } = new URL(href, location.href);
+    return /(^|\.)google-analytics\.com$/.test(hostname) || /(^|\.)analytics\.google\.com$/.test(hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * ga-disable stops new commands, but the tag still sends what it had already batched (seen
+ * about 300ms after a refusal, Codex 10 N15). So the page itself drops every collection request
+ * while statistics are refused or paused: nothing at all leaves after a refusal.
+ */
+function guardTransport(): void {
+  const blocked = (target: unknown) => (paused || analyticsRefused()) && isCollect(target);
+  if (typeof window.fetch === "function") {
+    const send = window.fetch;
+    window.fetch = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      return blocked(input) ? Promise.resolve(new Response(null, { status: 204 })) : send.call(this, input, init);
+    } as typeof window.fetch;
+  }
+  if (typeof navigator.sendBeacon === "function") {
+    const beacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = (url, data) => (blocked(url) ? true : beacon(url, data));
+  }
+}
+
+/** Expire the GA cookies (`_ga`, `_ga_<ID>`) on this host and every parent domain the tag may have used. */
+function clearAnalyticsCookies(): void {
+  const names = document.cookie
+    .split(";")
+    .map((part) => part.split("=")[0].trim())
+    .filter((name) => name === "_ga" || name.startsWith("_ga_"));
+  const labels = location.hostname.split(".");
+  const domains = [""];
+  for (let i = 0; i < labels.length - 1; i += 1) domains.push(`; domain=.${labels.slice(i).join(".")}`);
+  for (const name of names) {
+    for (const domain of domains) document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${domain}`;
+  }
+}
+
+/**
+ * Save the visitor's choice. Refusing stops a tag that is already running at once (new commands
+ * and anything it had batched) and removes its cookies. Allowing again counts from the next page
+ * the visitor opens: the tag stays paused until then (the page on screen may already have been
+ * counted before the refusal). Returns false when the browser cannot store the choice, and then
+ * nothing changes.
+ */
+export function setAnalyticsAllowed(allowed: boolean): boolean {
+  let changed = false;
+  try {
+    const wasRefused = window.localStorage.getItem(OPT_OUT_KEY) === "1";
+    if (allowed) window.localStorage.removeItem(OPT_OUT_KEY);
+    else window.localStorage.setItem(OPT_OUT_KEY, "1");
+    changed = wasRefused === allowed;
+  } catch {
+    return false;
+  }
+  if (changed) privacyVersion += 1;
+  if (GA_MEASUREMENT_ID !== "") {
+    if (changed || !allowed) pauseTag(true);
+    if (!allowed) clearAnalyticsCookies();
+  }
+  return true;
 }
 
 let started = false;
@@ -57,6 +178,7 @@ function start(): void {
     window.dataLayer!.push(arguments);
   };
   window.gtag = gtag;
+  guardTransport();
   gtag("js", new Date());
   const script = document.createElement("script");
   script.async = true;
@@ -64,10 +186,12 @@ function start(): void {
   document.head.appendChild(script);
 }
 
-/** One page view for the current path; `previous` is the path the visitor came from in the app. */
-export function trackPageView(previous: string | null): void {
-  if (!analyticsEnabled()) return;
+/** Count a current view only if its navigation still has the same privacy choice. */
+export function trackPageView(previous: string | null, view = beginPageView()): boolean {
+  if (!analyticsEnabled() || view.privacyVersion !== privacyVersion || view.page !== cleanUrl(location.href)) return false;
+  if (paused && resumeAfterPage !== null) return false;
   start();
+  if (paused) pauseTag(false);
   const page = {
     page_location: cleanUrl(location.href),
     page_referrer: previous === null ? cleanUrl(document.referrer) : cleanUrl(new URL(previous, location.origin).href),
@@ -83,6 +207,7 @@ export function trackPageView(previous: string | null): void {
   configured = true;
   currentPage = page;
   window.gtag!("event", "page_view", { ...page });
+  return true;
 }
 
 /**
@@ -96,7 +221,7 @@ export function trackPageView(previous: string | null): void {
  * so such an event is not sent.
  */
 export function trackEvent(name: string, params: Record<string, string>): void {
-  if (!analyticsEnabled() || !started || !currentPage) return;
+  if (!analyticsEnabled() || !started || !currentPage || paused) return;
   const here = cleanUrl(location.href);
   const page = here === currentPage.page_location
     ? currentPage
