@@ -59,7 +59,10 @@ test("page views and events carry no query string, and the tag loads once", () =
     { page_location: "https://kicktab.app/login", page_referrer: "https://search.example/s", page_title: "KickTab" },
     { page_location: "https://kicktab.app/standings", page_referrer: "https://kicktab.app/login", page_title: "리그 순위 | KickTab" },
   ]);
-  assert.deepEqual(sent.at(-1), ["event", "menu_click", { menu_label: "리그 순위", menu_location: "mobile" }]);
+  assert.deepEqual(JSON.parse(JSON.stringify(sent.at(-1))), ["event", "menu_click", {
+    page_location: "https://kicktab.app/standings", page_referrer: "https://kicktab.app/login", page_title: "리그 순위 | KickTab",
+    menu_label: "리그 순위", menu_location: "mobile",
+  }]);
   assert.ok(!JSON.stringify(sent).includes("?"), "no query string reaches Google");
 });
 
