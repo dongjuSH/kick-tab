@@ -57,7 +57,8 @@ export function DateBar({
     const el = scroller.current;
     const inner = row.current;
     if (!el || !inner || el.clientWidth === 0) return;
-    const width = el.clientWidth;
+    // The room the row has, including the end margin set below (so the margin never feeds back).
+    const width = el.clientWidth + (parseFloat(el.style.marginInlineEnd) || 0);
     const gap = parseFloat(getComputedStyle(inner).columnGap) || 0;
     const count = matchMedia("(min-width: 1024px)").matches
       ? Math.max(1, Math.floor((width + gap) / (DESKTOP_DAY_MIN + gap)))
@@ -65,6 +66,10 @@ export function DateBar({
     // Whole pixels: a fractional width (e.g. 64.3px) puts a scrolled-to date a fraction of a
     // pixel past the row's clipping edge, cutting the selected date's border (2026-12-02).
     const day = Math.floor((width - (count - 1) * gap) / count);
+    // The few pixels left over move outside the scrolling area, so it is exactly as wide as the
+    // whole dates it shows: every stop (start, middle, end) shows no sliver of a neighbour
+    // (Codex 10 N5).
+    el.style.marginInlineEnd = `${width - count * day - (count - 1) * gap}px`;
     const previous = cell.current.step;
     cell.current = { step: day + gap, count };
     if (Math.abs(previous - (day + gap)) < 0.01) return;

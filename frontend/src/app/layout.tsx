@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Inter, Noto_Sans_KR } from "next/font/google";
 import { Analytics } from "@/components/common/Analytics";
 import { SiteFooter } from "@/components/layout/SiteFooter";
@@ -44,7 +45,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <SiteFooter />
           </FeedbackProvider>
         </Providers>
-        <Analytics />
+        <Suspense fallback={null}>
+          <Analytics />
+        </Suspense>
       </body>
     </html>
   );
