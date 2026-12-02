@@ -41,6 +41,7 @@ export function analyticsEnabled(): boolean {
 
 let started = false;
 let configured = false;
+let currentPage: { page_location: string; page_referrer: string; page_title: string } | null = null;
 
 /**
  * Define gtag once and load gtag.js; commands wait in dataLayer until it arrives. The tag is
@@ -73,16 +74,22 @@ export function trackPageView(previous: string | null): void {
     page_title: document.title,
   };
   // Config-level page values win over `set` (Codex 10 N8), so the tag's config carries the page:
-  // later events (menu clicks, engagement, scroll, outbound clicks) use it. After the first page
+  // later events (menu clicks, engagement time) use it. After the first page
   // it is updated in place (`update: true`, Google's single-page-app form), not configured anew.
   window.gtag!("config", GA_MEASUREMENT_ID, { send_page_view: false, ...page, ...(configured ? { update: true } : {}) });
   configured = true;
+  currentPage = page;
   window.gtag!("event", "page_view", { ...page });
 }
 
+/**
+ * Events also name their page themselves: the Google tag's own settings can win over the
+ * on-page config (seen on the server, 2026-12-02), and then an event without page values would
+ * fall back to the full address with its query.
+ */
 export function trackEvent(name: string, params: Record<string, string>): void {
-  if (!analyticsEnabled() || !started) return;
-  window.gtag?.("event", name, params);
+  if (!analyticsEnabled() || !started || !currentPage) return;
+  window.gtag?.("event", name, { ...currentPage, ...params });
 }
 
 /** A main-menu press: which item and from which menu (desktop bar or mobile sheet). */
