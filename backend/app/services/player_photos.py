@@ -22,6 +22,7 @@ personal contact), paced by the caller; thumbnails only at a standard width.
 
 import html
 import re
+import time
 import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -47,6 +48,7 @@ THUMB_HOSTS = frozenset({"thumb.wikimedia.org", "upload.wikimedia.org"})
 # 20-48px, so 120px also covers high-density screens.
 THUMB_WIDTH = 120
 DATES_PER_QUERY = 100
+RETRY_PAUSE = 10.0  # seconds before asking once more for a body that is not JSON
 FILES_PER_QUERY = 50
 # Names in Latin-script languages, where API-Football's spellings are found.
 NAME_LANGUAGES = ("en", "es", "pt", "fr", "de", "it", "nl", "mul")
@@ -465,12 +467,23 @@ class Wikimedia:
             raise WikimediaError(f"{urlsplit(url).hostname}: HTTP {response.status_code}")
         return response
 
+    def _json(self, method: str, url: str, **kwargs: Any) -> Any:
+        """Send and read JSON. A cut-off or HTML body (WDQS answers a timed-out query with 200)
+        is asked once more after a pause, then ends the run as a WikimediaError (progress kept)."""
+        for attempt in range(2):
+            response = self._send(method, url, **kwargs)
+            try:
+                return response.json()
+            except ValueError:
+                if attempt == 0:
+                    time.sleep(RETRY_PAUSE)
+        raise WikimediaError(f"{urlsplit(url).hostname}: response is not JSON")
+
     def candidates(self, dates: Iterable[date]) -> dict[date, dict[str, Candidate]]:
-        response = self._send(
+        return parse_candidates(self._json(
             "POST", SPARQL_URL, data={"query": sparql_for(dates)},
             headers={"Accept": "application/sparql-results+json"},
-        )
-        return parse_candidates(response.json())
+        ))
 
     def files(self, names: Iterable[str]) -> dict[str, dict[str, Any]]:
         """File name -> page (imageinfo + every category), following continuation and file
@@ -488,7 +501,7 @@ class Wikimedia:
         moved: dict[str, str] = {}
         cont: dict[str, str] = {}
         while True:
-            data = self._send("GET", COMMONS_API, params={**params, **cont}).json()
+            data = self._json("GET", COMMONS_API, params={**params, **cont})
             if "error" in data:
                 raise WikimediaError(f"commons: {data['error'].get('code', 'error')}")
             query = data.get("query", {})
@@ -519,11 +532,11 @@ class Wikimedia:
         """Crop file name -> the original its page names with {{Extracted from|…}} (at most
         FILES_PER_QUERY names per call)."""
         requested = sorted(set(names))
-        data = self._send("GET", COMMONS_API, params={
+        data = self._json("GET", COMMONS_API, params={
             "action": "query", "format": "json", "formatversion": "2", "maxlag": "5",
             "prop": "revisions", "rvprop": "content", "rvslots": "main",
             "titles": "|".join(f"File:{name}" for name in requested),
-        }).json()
+        })
         if "error" in data:
             raise WikimediaError(f"commons: {data['error'].get('code', 'error')}")
         query = data.get("query", {})
@@ -544,10 +557,10 @@ class Wikimedia:
         requested = sorted(set(names))
         if not requested:
             return {}
-        data = self._send("GET", COMMONS_API, params={
+        data = self._json("GET", COMMONS_API, params={
             "action": "wbgetentities", "format": "json", "maxlag": "5", "sites": "commonswiki",
             "titles": "|".join(f"File:{name}" for name in requested),
-        }).json()
+        })
         if "error" in data:
             raise WikimediaError(f"commons: {data['error'].get('code', 'error')}")
         wanted = {name.replace("_", " "): name for name in requested}
@@ -565,11 +578,11 @@ class Wikimedia:
         found: dict[str, set[str]] = {}
         wanted = sorted({q for q in qids if _QID.fullmatch(q)})
         for start in range(0, len(wanted), FILES_PER_QUERY):
-            data = self._send("GET", WIKIDATA_API, params={
+            data = self._json("GET", WIKIDATA_API, params={
                 "action": "wbgetentities", "format": "json", "maxlag": "5",
                 "props": "claims|labels", "languages": "|".join(NAME_LANGUAGES),
                 "ids": "|".join(wanted[start:start + FILES_PER_QUERY]),
-            }).json()
+            })
             if "error" in data:
                 raise WikimediaError(f"wikidata: {data['error'].get('code', 'error')}")
             for qid, entity in (data.get("entities") or {}).items():
@@ -584,11 +597,11 @@ class Wikimedia:
 
     def item_names(self, qids: Iterable[str]) -> dict[str, ItemNames]:
         """Korean and English labels and aliases and the Korean Wikipedia article (one query)."""
-        response = self._send(
+        data = self._json(
             "POST", SPARQL_URL, data={"query": names_sparql(qids)},
             headers={"Accept": "application/sparql-results+json"},
         )
-        return parse_names(response.json())
+        return parse_names(data)
 
     def redirects(self, titles: Iterable[str]) -> dict[str, list[str]]:
         """Korean Wikipedia article title -> titles that redirect to it, following continuation
@@ -602,7 +615,7 @@ class Wikimedia:
         aliases: dict[str, str] = {}
         cont: dict[str, str] = {}
         while True:
-            data = self._send("GET", KOWIKI_API, params={**params, **cont}).json()
+            data = self._json("GET", KOWIKI_API, params={**params, **cont})
             if "error" in data:
                 raise WikimediaError(f"kowiki: {data['error'].get('code', 'error')}")
             query = data.get("query", {})

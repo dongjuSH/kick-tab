@@ -196,6 +196,23 @@ def test_wikimedia_refusals_stop_without_retrying():
     assert wiki.requests == 1
 
 
+def test_a_body_that_is_not_json_is_asked_once_more_then_stops_the_run(monkeypatch):
+    # 2026-12-04 server run: WDQS answered a timed-out query with 200 and a cut-off body.
+    from app.services import player_photos as service
+
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    bodies = iter([b"<html>timeout</html>", b'{"results": {"bindings": []}}'])
+    reply = lambda r: httpx.Response(200, content=next(bodies))  # noqa: E731
+    wiki = Wikimedia(transport=httpx.MockTransport(reply))
+    assert wiki.candidates([date(2000, 1, 1)]) == {}
+    assert wiki.requests == 2
+
+    wiki = Wikimedia(transport=httpx.MockTransport(lambda r: httpx.Response(200, content=b'{"cut')))
+    with pytest.raises(WikimediaError, match="not JSON"):
+        wiki.candidates([date(2000, 1, 1)])
+    assert wiki.requests == 2
+
+
 def test_job_matches_checks_licenses_and_keeps_one_photo(monkeypatch):
     from app.sync import player_photos as job
     from app.sync.registry import JobContext
