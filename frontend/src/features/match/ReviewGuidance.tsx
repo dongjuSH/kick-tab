@@ -7,17 +7,18 @@ import { NoticeIcon } from "./icons";
 
 const GUTTER = 16;
 const GAP = 4;
-type Mode = "hover" | "pinned";
 type Placement = { left: number; width: number; top?: number; bottom?: number; maxHeight: number };
 
+/**
+ * '평가 작성 주의사항' popover (D-04-2). Opens on a click (PC and mobile alike, no hover) and
+ * closes only with its X — or Escape for keyboard users; an outside click or the cursor
+ * leaving does not close it (2026-12-04 사용자 결정).
+ */
 export function ReviewGuidance() {
   const id = useId();
-  const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const hoverClose = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [open, setOpen] = useState(false);
   const [placement, setPlacement] = useState<Placement>();
-  const open = mode !== null;
 
   function updatePlacement() {
     const anchor = trigger.current?.getBoundingClientRect();
@@ -34,58 +35,30 @@ export function ReviewGuidance() {
     });
   }
 
-  function close(restoreFocus: boolean) {
-    clearTimeout(hoverClose.current);
-    setMode(null);
-    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  function close() {
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
   }
 
   useEffect(() => {
     if (!open) return;
-    const outside = (event: MouseEvent) => {
-      if (!(event.target instanceof Node) || root.current?.contains(event.target)) return;
-      close(document.activeElement === document.body || (root.current?.contains(document.activeElement) ?? false));
-    };
     const escape = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
-      close(root.current?.contains(document.activeElement) ?? false);
+      close();
     };
     window.addEventListener("resize", updatePlacement);
     window.addEventListener("scroll", updatePlacement, true);
-    document.addEventListener("click", outside);
     document.addEventListener("keydown", escape);
     return () => {
-      clearTimeout(hoverClose.current);
       window.removeEventListener("resize", updatePlacement);
       window.removeEventListener("scroll", updatePlacement, true);
-      document.removeEventListener("click", outside);
       document.removeEventListener("keydown", escape);
     };
   }, [open]);
 
   return (
-    <div
-      ref={root}
-      className="shrink-0"
-      onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
-        clearTimeout(hoverClose.current);
-        if (open) return;
-        updatePlacement();
-        setMode("hover");
-      }}
-      onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse" || mode !== "hover") return;
-        hoverClose.current = setTimeout(() => {
-          if (!root.current?.contains(document.activeElement)) setMode(null);
-        }, 140);
-      }}
-      onBlur={(event) => {
-        if (mode === "hover" && !event.currentTarget.contains(event.relatedTarget) &&
-          !event.currentTarget.matches(":hover")) close(false);
-      }}
-    >
+    <div className="shrink-0">
       <button
         ref={trigger}
         type="button"
@@ -94,14 +67,11 @@ export function ReviewGuidance() {
         aria-haspopup="dialog"
         aria-controls={open ? id : undefined}
         className={cx("grid size-11 cursor-pointer place-items-center rounded-control text-fg-muted hover:bg-subtle hover:text-fg-secondary",
-          mode === "pinned" && "bg-subtle text-fg-secondary")}
+          open && "bg-subtle text-fg-secondary")}
         onClick={() => {
-          if (mode === "pinned") close(true);
-          else {
-            clearTimeout(hoverClose.current);
-            updatePlacement();
-            setMode("pinned");
-          }
+          if (open) return;
+          updatePlacement();
+          setOpen(true);
         }}
       >
         <NoticeIcon />
@@ -116,7 +86,7 @@ export function ReviewGuidance() {
         >
           <div className="flex shrink-0 items-center justify-between gap-2">
             <h3 id={`${id}-title`} className="text-label font-bold">평가 작성 주의사항</h3>
-            <IconButton icon="x" label="주의사항 닫기" onClick={() => close(true)} />
+            <IconButton icon="x" label="주의사항 닫기" onClick={close} />
           </div>
           <div className="flex max-h-[280px] min-h-0 flex-col gap-3 overflow-y-auto text-small text-fg-secondary" tabIndex={0}>
             <ul className="list-disc space-y-1.5 pl-4">
