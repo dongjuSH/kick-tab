@@ -104,9 +104,9 @@ class Settings(BaseSettings):
     # Cloudflare Turnstile secret for the human check before a code is mailed (10 deploy).
     # Empty = no check in local/test; outside local the request is refused instead (503).
     turnstile_secret_key: SecretStr = SecretStr("")
-    # Version recorded in terms_agreements (P-12). "draft" until the documents are final;
-    # changing this value is the only step when they are published.
-    terms_version: str = "draft"
+    # Version recorded in terms_agreements (P-12): the published documents' version
+    # (2026-12-03 release). Change it together with the documents' version.
+    terms_version: str = "2026-12-03"
 
     @field_validator(
         "news_matchday_interval_hours",
