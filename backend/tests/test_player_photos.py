@@ -212,6 +212,15 @@ def test_a_body_that_is_not_json_is_asked_once_more_then_stops_the_run(monkeypat
         wiki.candidates([date(2000, 1, 1)])
     assert wiki.requests == 2
 
+    # The second server run: the connection broke mid-answer.
+    def broken(request):
+        raise httpx.RemoteProtocolError("peer closed connection", request=request)
+
+    wiki = Wikimedia(transport=httpx.MockTransport(broken))
+    with pytest.raises(WikimediaError, match="RemoteProtocolError"):
+        wiki.candidates([date(2000, 1, 1)])
+    assert wiki.requests == 2
+
 
 def test_job_matches_checks_licenses_and_keeps_one_photo(monkeypatch):
     from app.sync import player_photos as job

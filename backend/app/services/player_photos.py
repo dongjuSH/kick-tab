@@ -47,7 +47,7 @@ THUMB_HOSTS = frozenset({"thumb.wikimedia.org", "upload.wikimedia.org"})
 # A standard Wikimedia thumbnail width (other widths are throttled since 2026); shown at
 # 20-48px, so 120px also covers high-density screens.
 THUMB_WIDTH = 120
-DATES_PER_QUERY = 100
+DATES_PER_QUERY = 40  # ~3 MB answers: 100 dates (~8.5 MB) were cut off on the server
 RETRY_PAUSE = 10.0  # seconds before asking once more for a body that is not JSON
 FILES_PER_QUERY = 50
 # Names in Latin-script languages, where API-Football's spellings are found.
@@ -101,6 +101,10 @@ _LETTERS = str.maketrans({"ø": "o", "đ": "d", "ł": "l", "ß": "ss", "æ": "ae
 
 class WikimediaError(Exception):
     """Wikidata or Commons refused or failed; the job stops and keeps what it saved."""
+
+
+class _CutOff(WikimediaError):
+    """The connection broke or the body was not JSON: worth asking once more."""
 
 
 def _ordered_tokens(text: str | None) -> list[str]:
@@ -462,22 +466,27 @@ class Wikimedia:
         try:
             response = self._client.request(method, url, **kwargs)
         except httpx.HTTPError as exc:
-            raise WikimediaError(f"{urlsplit(url).hostname}: {type(exc).__name__}") from exc
+            raise _CutOff(f"{urlsplit(url).hostname}: {type(exc).__name__}") from exc
         if response.status_code != 200:
             raise WikimediaError(f"{urlsplit(url).hostname}: HTTP {response.status_code}")
         return response
 
     def _json(self, method: str, url: str, **kwargs: Any) -> Any:
-        """Send and read JSON. A cut-off or HTML body (WDQS answers a timed-out query with 200)
-        is asked once more after a pause, then ends the run as a WikimediaError (progress kept)."""
+        """Send and read JSON. A broken connection or a body that is not JSON (WDQS answers a
+        timed-out query with 200) is asked once more after a pause, then ends the run as a
+        WikimediaError (progress kept). Refusals (HTTP status) are never asked again."""
         for attempt in range(2):
-            response = self._send(method, url, **kwargs)
             try:
-                return response.json()
-            except ValueError:
-                if attempt == 0:
-                    time.sleep(RETRY_PAUSE)
-        raise WikimediaError(f"{urlsplit(url).hostname}: response is not JSON")
+                response = self._send(method, url, **kwargs)
+                try:
+                    return response.json()
+                except ValueError:
+                    raise _CutOff(f"{urlsplit(url).hostname}: response is not JSON") from None
+            except _CutOff:
+                if attempt:
+                    raise
+                time.sleep(RETRY_PAUSE)
+        raise AssertionError("unreachable")
 
     def candidates(self, dates: Iterable[date]) -> dict[date, dict[str, Candidate]]:
         return parse_candidates(self._json(
