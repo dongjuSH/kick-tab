@@ -841,7 +841,7 @@ export interface paths {
         /**
          * Read Image Credits
          * @description Author, original page, license (name, version, link) and changes of each shown player
-         *     photo, 50 per page: every photo by player name, the players matching `q` (best first), or
+         *     photo, 20 per page: every photo by player name, the players matching `q` (best first), or
          *     only `player` (a picked candidate; `q` is then not used). A page past the end is empty.
          */
         get: operations["read_image_credits_api_v1_image_credits_get"];
@@ -1631,8 +1631,6 @@ export interface components {
             badge: ("EPL" | "LaLiga" | "SerieA" | "Bundesliga" | "Ligue1" | "UEFA") | null;
             /** Title */
             title: string;
-            /** Description */
-            description: string | null;
             /** Url */
             url: string;
             /** Sourcedomain */

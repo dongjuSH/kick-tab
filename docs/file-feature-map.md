@@ -66,9 +66,11 @@ apps/
 | `alembic.ini` | 마이그레이션 설정(접속 주소는 `.env`에서 읽음) |
 | `certs/supabase-ca.crt` | Supabase TLS 검증용 공개 CA 인증서 |
 | `app/main.py` | FastAPI 앱 생성, 오류 처리·CORS·`/api/v1` 라우터·`/health`, 스케줄러 시작·종료 |
-| `app/config.py` | 환경 변수 설정(`.env`) — CORS, 스케줄러, API 한도, 현재 시즌, 비밀 값, TOP 5 모델 |
+| `app/config.py` | 환경 변수 설정(`.env`) — CORS, 스케줄러, API 한도, 현재 시즌, 비밀 값, TOP 5 모델, 뉴스 대회별 갱신 주기(경기 있는 날·없는 날)·하루 호출 상한·월 사용액 기준 |
 | `app/database.py`, `app/check_database.py` | psycopg 직접 연결(검증 TLS), `python -m app.check_database` 연결 확인 |
 | `app/moderation.py` | 운영 명령 `python -m app.moderation` — 평가 작성 제한 설정·해제, 계정 해지 |
+| `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
+| `app/news_purge.py` | 운영 명령 `python -m app.news_purge` — 저장 뉴스·팀 연결 전부 삭제(Brave 계약 종료 때만, 확인 문구 입력 필수, 예약 없음) |
 
 ### `app/core/` 공용 도구
 
@@ -159,7 +161,7 @@ apps/
 | `team_search.py` | 팀 이름·별칭 검색 |
 | `team_browse.py` | 팀 탐색 목록(현재 시즌 5대 리그 팀) |
 | `team_detail.py` | 팀 상세 파싱·저장·조회, 선수단 합계, 이적 정리·주요 이동 판정 |
-| `news.py`, `news_classify.py` | 뉴스 조회, 규칙 기반 대회·팀 분류와 설명 정리 |
+| `news.py`, `news_classify.py` | 뉴스 조회(제목·출처·시각·링크, 설명 없음), 규칙 기반 대회·팀 분류 |
 | `news_link.py` | 뉴스 원문 주소가 살아 있는지 확인(공개 주소만) |
 | `reviews.py` | 평가 목록·작성 가능 판정·작성·반응 |
 | `accounts.py` | 인증번호, 가입, 로그인·세션 회전, 비밀번호 찾기·변경, 탈퇴 |
@@ -180,14 +182,14 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `registry.py`, `runner.py` | 작업 등록, 실행(잠금·`sync_runs` 기록·일부 실패 요약) |
+| `registry.py`, `runner.py` | 작업 등록, 실행(잠금·`sync_runs` 기록·일부 실패 요약, 작업이 남긴 기록 `ctx.recorded`를 `params`에 저장) |
 | `scheduler.py` | 자동 실행 일정(`SCHEDULER_ENABLED`일 때 한 서버에서만) |
 | `__main__.py`, `jobs.py` | 수동 실행 명령 `python -m app.sync <작업>`, 작업 모듈 모음 |
 | `reference.py` | 대회·팀 기준 데이터, 팀 별칭 |
 | `fixtures.py` | 경기 일정(30분), 진행 중 경기(1분), 시즌 전체 경기, 종료 경기 상세 |
 | `standings.py` | 리그 순위, 선수 순위, 선수 시즌 기록 |
 | `team_detail.py` | 팀 상세(감독·선수단·시즌 기록), 이적, 팀 선수 기록 |
-| `news.py` | 네이버 뉴스(매시간), 원문 주소 정규화 |
+| `news.py` | Brave 뉴스(매시 확인, 대회별 경기 있는 날·없는 날 주기로 때가 된 검색어만 호출, 일시 오류 1회 재시도, 검색어 8개), 하루(KST) 호출 상한·월(UTC) 사용액 중지와 알림, 원문 주소 정규화, 제목 꼬리 정리(`headline`)·제목 기준 축구 여부 판정과 저장 기사 재적용 |
 | `top5.py` | TOP 5 월요일 자동 선정·수동 복구·중단 정리 |
 | `retention.py` | 보관 기간 정리 작업 |
 | `images.py` | 엠블럼·국기 복사(매일, 공급사 대체 그림 내리기), 이미지 내리기·되돌리기(수동) |
@@ -198,9 +200,9 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `providers/api_football.py` | API-Football 호출(분당·일일 한도, 인증·한도 오류 시 중단) |
-| `providers/naver_news.py` | 네이버 뉴스 검색 |
+| `providers/brave_news.py` | Brave Search API 뉴스 검색(키·요금제·한도 오류 시 그 실행의 호출 중지, 시간 초과·연결·5xx는 재시도 가능 오류로 구분, 요청 간격 대기 `pace`), 출처 목록 26곳(`NEWS_SOURCES`, Goggles) |
 | `providers/gemini.py` | Gemini 구조화 응답 요청 |
-| `notifications/discord.py` | 의견 도착·TOP 5 지연 디스코드 알림 |
+| `notifications/discord.py` | 의견 도착·TOP 5 지연·뉴스 수집 중지/연속 실패 디스코드 알림 |
 
 ### `app/seed/` 기준 데이터
 
@@ -229,6 +231,7 @@ apps/
 | `versions/0018`, `0021` | 이적 판정용 이전 팀 확인 표 추가 → 삭제 |
 | `versions/0019`~`0020` | 회원·인증·관심 팀, 평가 작성 제한 |
 | `versions/0022`~`0024` | 이미지 자산, 선수 사진 출처, 선수 검색 이름 |
+| `versions/0025` | 뉴스 `description` 열 삭제(Brave 전환) |
 
 ### `tests/` 백엔드 테스트
 
@@ -287,7 +290,7 @@ apps/
 | `Pagination.tsx` | 페이지 버튼 « ‹ 번호 › » |
 | `Tabs.tsx` | 탭 |
 | `Badge.tsx`, `chip.tsx` | 배지, 필터 칩 |
-| `Icon.tsx`, `Skeleton.tsx`, `cx.ts` | SVG 아이콘, 로딩 자리, 클래스 결합 |
+| `Icon.tsx`, `Skeleton.tsx`, `cx.ts` | 선 아이콘(화살표·메뉴·닫기·검색·정보, 인라인 SVG — 2026-12-03 파일 아이콘 대체), 로딩 자리, 클래스 결합 |
 
 ### `src/components/common/` 축구 공용 부품
 
@@ -299,7 +302,7 @@ apps/
 | `SearchCombobox.tsx` | 공용 검색 입력·후보 목록(팀 검색·선수 검색이 같이 씀) |
 | `TeamSearch.tsx` | 팀 검색 입력(별칭·후보) |
 | `CompetitionFilter.tsx`, `SeasonSelect.tsx` | 대회 선택창, 시즌 선택 |
-| `NewsCard.tsx` | 뉴스 카드 |
+| `NewsCard.tsx` | 뉴스 카드(배지·제목·출처·시각, 설명 없음) |
 | `Logo.tsx` | 헤더 로고 |
 | `Analytics.tsx` | 경로가 바뀔 때마다 제목을 기다려(최대 3초) GA 페이지 조회를 한 번 보냄(루트 레이아웃의 Suspense 안) |
 
@@ -359,7 +362,6 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `brand/logo-header.svg`, `brand/symbol.svg` | 헤더 로고, 로고 심벌 |
-| `icons/*.svg` | 화살표(chevron·chevrons)·메뉴·닫기·검색·정보 아이콘 |
 | `placeholder.svg` | 엠블럼·사진이 없을 때의 대체 이미지 |
 
 ### `tests/` 프런트 테스트

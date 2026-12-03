@@ -241,10 +241,13 @@ def read_news(
     now = datetime.now(UTC)
     if team is not None and db.get(Team, team) is None:
         raise ApiError(404, "NOT_FOUND", "팀을 찾을 수 없습니다. 팀 탐색에서 다시 선택해 주세요.")
-    state = collection_state(db, now)
+    state = collection_state(db, now, team)
     never = state.updated_at is None
-    if (state.empty_store and (never or state.stale)) or (team is not None and never):
-        # Nothing stored and the collection never worked / just failed: not "no news".
+    if state.empty_store and (never or (team is None and state.stale)):
+        # Nothing stored for this list while the collection never fully worked, or (main
+        # news) just failed: not "no news". Stored articles are always served, with the
+        # stale flag after a failure, even before a first full success (Codex 2026-12-03:
+        # a team's articles from a partly failed first refresh answered 503).
         raise ApiError(503, "UPSTREAM_UNAVAILABLE", NEWS_NOT_COLLECTED)
     try:
         items, next_cursor, total = list_news(

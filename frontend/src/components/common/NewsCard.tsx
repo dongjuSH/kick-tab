@@ -14,8 +14,9 @@ export const NEWS_BADGE_LABELS: Record<NewsBadge, string> = {
 };
 
 /**
- * News card (NEWS-001·004, Figma 49:457): badge, provider title and description, the
- * original link's host and time. No thumbnail, no article body. The card opens the original
+ * News card (NEWS-001·004, Figma 49:457): badge, provider title, the original link's host
+ * and time. No description (Brave Search: only title, source, time and link are stored,
+ * 2026-12-01), no thumbnail, no article body. The card opens the original
  * article in a new tab through a one-time link check (/news/original?id=, NEWS-004). There is
  * no personal saving (dropped 2026-11-21).
  */
@@ -33,7 +34,6 @@ export function NewsCard({ article, now }: { article: NewsItem; now: Date }) {
         </span>
       )}
       <h3 className="text-body font-bold text-fg">{article.title}</h3>
-      {article.description && <p className="text-label text-fg-secondary">{article.description}</p>}
       <p className="mt-auto text-caption text-fg-muted">
         {article.sourceDomain} · {formatRelativeKst(article.publishedAt, now)} · 원문 보기 ↗
         <span className="sr-only"> (새 창)</span>

@@ -1,7 +1,8 @@
 """Collected news metadata (chat 03, NEWS-001~004).
 
-Only provider fields are stored (title, description, original link, publish time); no
-article body. Rows expire after NEWS_RETENTION_HOURS (V-09 decides the final period).
+Only title, source domain, original link and publish time are stored (Brave Search, P-08
+2026-12-01); no description, thumbnail or article body. Rows expire after
+NEWS_RETENTION_HOURS (V-09 decides the final period).
 """
 
 from datetime import datetime
@@ -42,9 +43,9 @@ class NewsArticle(Base):
     url: Mapped[str] = mapped_column(Text, nullable=False)
     source_domain: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False)
-    description: Mapped[str | None] = mapped_column(Text)
     published_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    # Competition badge from explicit title/description evidence; NULL = not shown on main.
+    # Competition badge from explicit title/description evidence (the description is read
+    # at collection only); NULL = not shown on main.
     badge: Mapped[str | None] = mapped_column(Text)
     fetched_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

@@ -81,7 +81,7 @@ export function TeamNews({ teamId }: { teamId: number }) {
       <p className="text-caption text-fg-muted">
         팀 관련 최신 기사를 최대 24개까지 표시합니다.
         <br />
-        뉴스 제공: 네이버 검색 · 기사 원문과 출처를 확인하세요.
+        기사 원문과 출처를 확인하세요.
       </p>
     </section>
   );

@@ -23,6 +23,8 @@ logger = logging.getLogger(__name__)
 # delay and recovered manually (TOP 5 policy), never re-run automatically here.
 CATCH_UP_MIN_PERIOD = timedelta(minutes=10)
 CATCH_UP_STAGGER = timedelta(seconds=15)
+# Jobs of a news-only worker (NEWS_SCHEDULER_ENABLED): collection and the expiry clean-up.
+NEWS_JOBS = ("news", "news_expire")
 
 
 def _catch_up_eligible(job_id: str, trigger: object) -> bool:
@@ -71,7 +73,7 @@ def last_successful_runs() -> dict[str, datetime]:
 def build_scheduler(*, news_only: bool = False) -> BackgroundScheduler:
     scheduler = BackgroundScheduler(timezone="UTC")
     for spec in JOBS.values():
-        if spec.schedule is None or (news_only and spec.name != "news"):
+        if spec.schedule is None or (news_only and spec.name not in NEWS_JOBS):
             continue
         scheduler.add_job(
             run_job,

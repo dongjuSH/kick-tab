@@ -17,11 +17,17 @@ from app.services.news_classify import (
     _mentioned,
     _parts,
     classify,
-    description_text,
     plain_text,
 )
 from app.services.reference import normalize_name
-from app.sync.news import normalize_url, url_hash
+from app.sync.news import (
+    Usage,
+    headline,
+    latest_slot,
+    limit_reached,
+    normalize_url,
+    url_hash,
+)
 
 
 def competition_badges(title: str, description: str) -> set[str]:
@@ -173,11 +179,13 @@ def test_description_mention_needs_a_headline_team_in_that_competition():
     assert match.badge == "EPL"
 
 
-def test_description_lead_team_is_the_subject_when_the_headline_has_none():
+def test_only_a_headline_team_is_the_subject():
+    # 2026-12-03 (Brave): a description's team is often a former club, so a headline
+    # without a team or competition gets neither a badge nor a team from it.
     report = classify(
         "김민재 풀타임 혹평", "토트넘은 1일 프리미어리그 9라운드에서", INDEX, PARTICIPATION
     )
-    assert report.badge == "EPL"
+    assert report.badge is None and report.team_ids == () and not report.keep
     # A headline team decides; another club leading the description does not relabel it.
     other = classify(
         "토트넘, 한국인 골잡이 주목",
@@ -263,18 +271,6 @@ def test_plain_text_strips_markup():
     assert plain_text("<b>맨시티</b> &quot;승리&quot;") == '맨시티 "승리"'
 
 
-def test_description_text_drops_addresses_and_their_pointer():
-    """A provider description carrying a link shows without it (2026-11-25)."""
-    raw = "레알 마드리드가 <b>승리</b>했다. → [원문에서 영상 보기] https://news.sbs.co.kr/n/?id=N1008"
-    assert description_text(raw) == "레알 마드리드가 승리했다."
-    assert description_text("경기 전 www.example.com/a 기자회견") == "경기 전 기자회견"
-    # Ordinary text, brackets and colons stay; an address alone is no description.
-    assert description_text("[속보] 3:1 승리 → 선두 탈환") == "[속보] 3:1 승리 → 선두 탈환"
-    assert description_text(" → [원문에서 영상 보기] https://news.sbs.co.kr/n/?id=N1 ") is None
-    assert description_text("") is None
-    assert description_text(None) is None
-
-
 def test_english_aliases_match_whole_words():
     index = AliasIndex.build([("Inter", 505)])
     assert index.teams("Inter beat Milan", "") == {505}
@@ -282,7 +278,7 @@ def test_english_aliases_match_whole_words():
 
 
 def test_url_normalization_merges_duplicates():
-    a = normalize_url("https://www.example.com/news/1/?utm_source=naver#top")
+    a = normalize_url("https://www.example.com/news/1/?utm_source=newsletter#top")
     b = normalize_url("http://m.example.com/news/1")
     assert a == b == "https://example.com/news/1"
     assert url_hash(a) == url_hash(b) and len(url_hash(a)) == 64
@@ -349,3 +345,251 @@ def test_past_season_without_dates_counts_when_its_matches_are_stored_in_range()
     assert overlaps(
         CompetitionSeason(competition_id=556, season=settings.current_season), day, day
     )
+
+
+@pytest.mark.parametrize(
+    ("kst", "hours", "slot"),
+    [
+        ((0, 0), 24, (0, 0)), ((23, 59), 24, (0, 0)),
+        ((7, 59), 8, (0, 0)), ((8, 0), 8, (8, 0)), ((23, 10), 8, (16, 0)),
+        ((3, 59), 4, (0, 0)), ((5, 10), 4, (4, 0)), ((20, 0), 4, (20, 0)),
+    ],
+)
+def test_news_slots_count_from_kst_midnight(kst, hours, slot):
+    """Local once a day (00:00 KST); production 8 → 00·08·16, 4 → 00·04·…·20 (KST)."""
+    from app.core.kst import KST
+
+    now = datetime(2026, 12, 3, *kst, tzinfo=KST)
+    assert latest_slot(now, hours) == datetime(2026, 12, 3, *slot, tzinfo=KST)
+
+
+@pytest.mark.parametrize("name", ["NEWS_MATCHDAY_INTERVAL_HOURS", "NEWS_OFFDAY_INTERVAL_HOURS"])
+def test_news_intervals_must_divide_a_day(monkeypatch, name):
+    from pydantic import ValidationError
+
+    from app.config import Settings
+
+    monkeypatch.setenv(name, "5")
+    with pytest.raises(ValidationError):
+        Settings()
+
+
+def test_news_limits_stop_before_going_over(monkeypatch):
+    monkeypatch.setattr(settings, "news_daily_request_limit", 48)
+    monkeypatch.setattr(settings, "news_monthly_budget_usd", 11.0)
+    monkeypatch.setattr(settings, "news_cost_per_1000_usd", 10.0)
+    assert limit_reached(Usage(today=47, month=100)) is None
+    assert limit_reached(Usage(today=48, month=100)) == "daily"
+    # $11 at $10 per 1,000 = 1,100 requests a month; the 1,101st is not sent.
+    assert limit_reached(Usage(today=0, month=1_099)) is None
+    assert limit_reached(Usage(today=0, month=1_100)) == "monthly"
+
+
+def test_empty_news_settings_use_the_defaults(monkeypatch):
+    """`.env.example` lists the news settings with empty values (2026-12-02)."""
+    from app.config import Settings
+
+    for name in (
+        "NEWS_MATCHDAY_INTERVAL_HOURS",
+        "NEWS_OFFDAY_INTERVAL_HOURS",
+        "NEWS_DAILY_REQUEST_LIMIT",
+        "NEWS_MONTHLY_BUDGET_USD",
+        "NEWS_COST_PER_1000_USD",
+    ):
+        monkeypatch.setenv(name, "")
+    loaded = Settings()
+    assert (loaded.news_matchday_interval_hours, loaded.news_offday_interval_hours) == (24, 24)
+    assert loaded.news_daily_request_limit == 8
+    assert (loaded.news_monthly_budget_usd, loaded.news_cost_per_1000_usd) == (11.0, 10.0)
+
+
+@pytest.mark.parametrize(
+    ("title", "expected"),
+    [
+        ("<strong>맨시티</strong> 무승부…선두 경쟁 - 마이데일리", "맨시티 무승부…선두 경쟁"),
+        ("자비리, 바르셀로나행 열망 < 해외축구 < 기사본문 - 포포투", "자비리, 바르셀로나행 열망"),
+        ("헤르타 6-1 대파…포칼 8강 | 위키트리", "헤르타 6-1 대파…포칼 8강"),
+        ("하피냐 18골 앞세워 격돌 : 라리가 : 재경일보", "하피냐 18골 앞세워 격돌"),
+        ("PSG 심사 마무리… 별도 조치 없어 - Sortiraparis.com", "PSG 심사 마무리… 별도 조치 없어"),
+        # A real headline's own dash, score or colon stays.
+        ("손흥민 - 토트넘 레전드의 귀환", "손흥민 - 토트넘 레전드의 귀환"),
+        ("레알 마드리드 3-1 승리", "레알 마드리드 3-1 승리"),
+        ("맨시티 2:1 아스널, 선두 탈환", "맨시티 2:1 아스널, 선두 탈환"),
+        # Never left as a stub.
+        ("맨유 - 스포츠 조선", "맨유 - 스포츠 조선"),
+    ],
+)
+def test_headline_drops_the_site_tail_of_page_titles(title, expected):
+    """Brave titles are page <title>s (user decision 2026-12-03)."""
+    assert headline(title) == expected
+
+
+def test_search_summary_pages_and_american_football_are_not_news():
+    """2026-12-03 (Brave quality test)."""
+    spam = classify("맨유 영입설 핵심 요약·FAQ 및 키워드 분석", "프리미어리그 맨유", INDEX)
+    assert spam.excluded_reason == "low_quality"
+    ncaa = classify("NCAA풋볼 컨퍼런스 챔피언십 경기 프리뷰", "프리미어리그", INDEX)
+    assert ncaa.excluded_reason == "other_sport"
+    for title in ("필드 위 승률 높이는 2026 골프 아이템 9선", "MIK 레이싱 오한솔 전임 감독 선임"):
+        assert classify(title, "", INDEX).excluded_reason == "other_sport"
+
+
+def test_a_football_headline_may_name_only_a_player():
+    """The headline check blocks pages that are not football at all, not headlines whose
+    team or competition is in the description (2026-12-03)."""
+    from app.sync.news import football_headline
+
+    assert football_headline("이강인 53분 만에 교체…슈팅 0개", INDEX, PARTICIPATION)
+    assert not football_headline("2026년 낚시조끼 추천, 가성비 베스트 5", INDEX, PARTICIPATION)
+
+
+def test_badge_follows_the_competition_named_first_unless_the_headline_names_one():
+    """2026-12-03 (Brave): a league report that mentions the Champions League later in
+    passing stays a league story; a headline naming a competition decides."""
+    league = classify(
+        "토트넘, 원정서 1-2 패배",
+        "토트넘은 프리미어리그 14라운드에서 졌다. 주중에는 챔피언스리그 경기가 있다",
+        INDEX, PARTICIPATION,
+    )
+    assert league.badge == "EPL"
+    # One club and the Champions League named first: no badge rather than a guess.
+    unsure = classify(
+        "토트넘, 원정서 1-2 패배",
+        "토트넘은 챔피언스리그 리그 페이즈 6차전에서 졌다. 프리미어리그에서도 부진하다",
+        INDEX, PARTICIPATION,
+    )
+    assert unsure.badge is None and unsure.keep
+    # Clubs of two leagues that both play it: a UEFA match.
+    europe = {**PARTICIPATION, 541: frozenset({140, 2})}
+    match = classify(
+        "토트넘, 레알 마드리드 원정서 1-2 패배",
+        "챔피언스리그 6차전에서 졌다. 프리미어리그에서도 부진하다",
+        INDEX, europe,
+    )
+    assert match.badge == "UEFA"
+    # A club story naming the European campaign of a club in another UEFA competition.
+    transfer = classify(
+        "토트넘 떠난 감독, 레알 마드리드 이사로", "챔피언스리그 우승 경력",
+        INDEX, {**PARTICIPATION, 541: frozenset({140, 3})},
+    )
+    assert transfer.badge is None
+    named = classify(
+        "[챔피언스리그] 토트넘 원정 패배", "프리미어리그에 이어 또 졌다", INDEX, PARTICIPATION
+    )
+    assert named.badge == "UEFA"
+
+
+def test_team_news_links_only_the_headline_teams():
+    """2026-12-03 (Brave test): former clubs and other clubs in the description are not
+    linked; a headline naming no team links none."""
+    both = classify("토트넘, 아스널 꺾고 선두", "토트넘이 아스널을 이겼다", INDEX, PARTICIPATION)
+    assert set(both.team_ids) == {42, 47}
+    headline = classify(
+        "토트넘 승리", "토트넘 출신 공격수가 맨시티에서 뛴다", INDEX, PARTICIPATION
+    )
+    assert headline.team_ids == (47,)
+    player = classify("손흥민 2골 맹활약", "토트넘의 손흥민이 2골을 넣었다", INDEX, PARTICIPATION)
+    assert player.team_ids == ()
+
+
+def test_baseball_is_another_sport():
+    assert classify("골든글러브 시상식 개최", "KBO 시상식", INDEX).excluded_reason == "other_sport"
+
+
+def test_clubs_of_one_league_meeting_get_that_league_unless_a_tournament_is_named():
+    """2026-12-03 (Brave): match reports often name no competition."""
+    match = classify("토트넘, 아스널에 1-0 승리", "북런던 더비에서 이겼다", INDEX, PARTICIPATION)
+    assert match.badge == "EPL"
+    # One club alone does not tell which of its competitions the story is about.
+    assert classify("토트넘 1-0 승리", "홈에서 이겼다", INDEX, PARTICIPATION).badge is None
+    venue = classify("토트넘·아스널 홈구장, 월드컵 유치전", "경기장 후보", INDEX, PARTICIPATION)
+    assert venue.badge is None
+    # A tournament named in the description before the league: not a league story.
+    qualifier = classify(
+        "토트넘 공격수 결승골", "월드컵 예선에서 넣었다. 토트넘은 프리미어리그 5위",
+        INDEX, PARTICIPATION,
+    )
+    assert qualifier.badge is None and qualifier.team_ids == (47,)
+
+
+def test_friendlies_and_transfer_stories_get_no_guessed_badge():
+    """Codex 2026-12-03: the clubs' competitions alone do not make a league or UEFA story."""
+    friendly = classify(
+        "토트넘, 아스널과 프리시즌 친선 경기에서 1-1 무승부", "", INDEX, PARTICIPATION
+    )
+    assert friendly.badge is None and set(friendly.team_ids) == {42, 47} and friendly.keep
+    both_in_ucl = {**PARTICIPATION, 541: frozenset({140, 2})}
+    transfer = classify(
+        "토트넘, 레알 마드리드 수비수 영입 추진", "챔피언스리그에서 뛰는 수비수를 원한다",
+        INDEX, both_in_ucl,
+    )
+    assert transfer.badge is None and set(transfer.team_ids) == {47, 541}
+    # A game between them still is a UEFA story.
+    game = classify(
+        "토트넘, 레알 마드리드에 2-1 승리", "챔피언스리그 리그 페이즈 5차전", INDEX, both_in_ucl
+    )
+    assert game.badge == "UEFA"
+    # A business "win" is not a game (Codex 2026-12-03), here or for stored articles.
+    business = "토트넘, 레알 마드리드와 유니폼 판매 경쟁서 승리"
+    sales = classify(business, "챔피언스리그 참가 구단들의 유니폼 판매 실적이 발표됐다",
+                     INDEX, both_in_ucl)
+    assert sales.badge is None
+    from app.services.news_classify import uefa_in_headline
+
+    assert not uefa_in_headline(business, INDEX, both_in_ucl)
+    # "승리" alone no longer proves a game; a score or a result verb does.
+    beaten = classify("토트넘, 레알 마드리드 꺾었다", "챔피언스리그", INDEX, both_in_ucl)
+    assert beaten.badge == "UEFA"
+
+
+def test_domestic_cups_and_national_teams_go_to_team_news_only():
+    """User decision 2026-12-03: a league badge is that league's news only (the menu says
+    "프리미어리그", not "잉글랜드"). Cups, FIFA tournaments and national-team stories keep
+    their headline teams for team news and get no badge, so the main page does not show them."""
+    cup = classify("토트넘, 아스널 꺾고 카라바오컵 8강", "", INDEX, PARTICIPATION)
+    assert cup.badge is None and set(cup.team_ids) == {42, 47} and cup.keep
+    described = classify(
+        "토트넘 8강 진출", "FA컵 5라운드에서 이겼다. 프리미어리그 선두와는 승점 3점차",
+        INDEX, PARTICIPATION,
+    )
+    assert described.badge is None and described.team_ids == (47,)
+    league = classify(
+        "토트넘 3연승", "프리미어리그 14라운드에서 이겼다. 주중에는 FA컵 경기", INDEX,
+        PARTICIPATION,
+    )
+    assert league.badge == "EPL"
+    shield = classify("아스널, 커뮤니티 실드 우승", "", INDEX, PARTICIPATION)
+    assert shield.badge is None and shield.team_ids == (42,)
+    national = classify("토트넘 공격수, 대표팀 소집", "프리미어리그 득점 2위", INDEX, PARTICIPATION)
+    assert national.badge is None and national.team_ids == (47,)
+    cwc = classify(
+        "레알 마드리드, 클럽 월드컵 결승행", "라리가 선두", INDEX, {541: frozenset({140})}
+    )
+    assert cwc.badge is None and cwc.team_ids == (541,)
+    # No headline team: nothing to show anywhere.
+    assert not classify("김민수 리그컵 결승골", "레인저스 공격수", INDEX, PARTICIPATION).keep
+
+
+def test_uefa_covers_the_super_cup():
+    """User decision 2026-12-03: UEFA is the Champions League, Europa League, Conference
+    League and the Super Cup. A bare "슈퍼컵" is UEFA's only for a club playing it."""
+    supercup = {**PARTICIPATION, 47: frozenset({39, 2, 531}), 541: frozenset({140, 2, 531})}
+    named = classify("[UEFA 슈퍼컵] 토트넘 우승", "", INDEX, PARTICIPATION)
+    assert named.badge == "UEFA"
+    bare = classify("토트넘, 레알 마드리드 꺾고 슈퍼컵 우승", "", INDEX, supercup)
+    assert bare.badge == "UEFA"
+    # A club not in the UEFA Super Cup: a country's super cup, team news only.
+    domestic = classify("아스널, 슈퍼컵 우승", "프리미어리그 개막 전", INDEX, PARTICIPATION)
+    assert domestic.badge is None and domestic.team_ids == (42,)
+
+
+def test_a_league_named_before_a_cup_in_the_headline_still_decides():
+    """2026-12-03 self-review (stored headline): "U-20 월드컵 스타" describes a player in a
+    La Liga story; a cup named first still means team news only."""
+    star = classify(
+        "라리가 승격팀 돌풍 이끄는 'U-20 월드컵 스타', 레알 마드리드행 열망", "",
+        INDEX, {541: frozenset({140})},
+    )
+    assert star.badge == "LaLiga"
+    cup = classify("독일컵 8강행… 토트넘 프리미어리그 선두와 승점차", "", INDEX, PARTICIPATION)
+    assert cup.badge is None and cup.team_ids == (47,)

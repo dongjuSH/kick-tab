@@ -1,4 +1,5 @@
-"""Alerts to Discord channel webhooks: new feedback (chat 01) and TOP 5 delays (chat 04).
+"""Alerts to Discord channel webhooks: new feedback (chat 01), TOP 5 delays (chat 04) and a
+stopped or failing news collection (chat 03).
 
 The database stays the source of truth (FEED-003, TOP 5 policy): a failed or disabled
 notification never affects stored data and is never retried. Webhook URLs contain a token,
@@ -190,3 +191,40 @@ def notify_top5_delay(
     only logged and never adds a selection attempt."""
     url = webhook_url if webhook_url is not None else settings.top5_alert_discord_webhook_url
     return _post(url, build_top5_payload(notice), "TOP 5 delay", transport)
+
+
+NEWS_ALERT_COLOR = 0xB45309  # status/warning
+
+
+@dataclass(frozen=True)
+class NewsAlertNotice:
+    title: str  # e.g. "뉴스 수집 중지 · 하루 호출 상한"
+    detail: str  # counts and limits only (no keys, no request data)
+    at: datetime
+
+
+def build_news_payload(notice: NewsAlertNotice) -> dict[str, Any]:
+    return {
+        "username": "KickTab 뉴스",
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": notice.title,
+                "description": notice.detail[:1000],
+                "color": NEWS_ALERT_COLOR,
+                "timestamp": notice.at.isoformat(),
+            }
+        ],
+    }
+
+
+def notify_news(
+    notice: NewsAlertNotice,
+    *,
+    webhook_url: SecretStr | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> bool:
+    """Operator alert for the news job. Without a webhook the alert is only logged."""
+    url = webhook_url if webhook_url is not None else settings.news_alert_discord_webhook_url
+    logger.warning("News alert: %s — %s", notice.title, notice.detail)
+    return _post(url, build_news_payload(notice), "News", transport)

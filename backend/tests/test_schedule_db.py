@@ -5,7 +5,7 @@ Needs the reference job to have loaded competitions and five-league teams.
 """
 
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -572,3 +572,517 @@ def test_live_sync_starts_at_kickoff_and_names_a_break(session):
     assert shown("BT", 90) == ("live", 90, "extra_time")
     assert shown("2H", 50) == ("live", 50, None)
     assert shown("FT", 90) == ("finished", None, None)
+
+
+# Every query now, whatever real refreshes the shared database recorded today.
+FORCE = {"force": "true"}
+
+
+def _brave_news(handler, monkeypatch):
+    from app.config import settings
+    from app.providers.brave_news import BraveNewsClient
+    from app.sync import news as news_jobs
+
+    monkeypatch.setattr(news_jobs, "_client", lambda: BraveNewsClient(
+        SecretStr("test"), transport=httpx.MockTransport(handler), sleep=lambda _: None,
+    ))
+    alerts = []
+    monkeypatch.setattr(news_jobs, "notify_news", lambda notice: alerts.append(notice.title))
+    # Real refreshes recorded in the shared database must not stop the fake one.
+    monkeypatch.setattr(settings, "news_daily_request_limit", 10_000)
+    monkeypatch.setattr(settings, "news_monthly_budget_usd", 1_000.0)
+    return news_jobs, alerts
+
+
+def test_brave_news_is_classified_and_stored_without_description(session, monkeypatch):
+    """Collection → classification → DB with fake Brave answers (2026-12-02): the
+    description decides the badge in memory and is not stored."""
+    from app.models.news import NewsArticle, NewsArticleTeam
+    from app.services.news import list_news
+
+    published = (datetime.now(UTC) - timedelta(hours=1)).replace(microsecond=0, tzinfo=None)
+
+    def handler(request):
+        query = request.url.params["q"]
+        rows = [{
+            # Korean headlines rarely name the competition: the description gives the badge.
+            "title": f"홀란, 맨시티 홈 통산 100호골 폭발 990005-{abs(hash(query))}",
+            "url": f"https://www.yna.co.kr/brave/haaland/{abs(hash(query))}",
+            "description": "프리미어리그 맨시티 홀란이 홈 100호골을 넣었다",
+            "page_age": published.isoformat(),
+        }, {
+            # A page about something else whose description names a team and a league
+            # (site-wide text) is not football news (user decision 2026-12-03).
+            "title": "2026년 낚시조끼 추천, 가성비 베스트 5 990002",
+            "url": f"https://www.yna.co.kr/brave/fishing/{abs(hash(query))}",
+            "description": "라리가 선두 바르셀로나 하피냐 18골",
+            "page_age": published.isoformat(),
+        }, {
+            # A football story from a site off the source list (2026-12-03) is not stored.
+            "title": f"맨시티 프리미어리그 승리 990006-{abs(hash(query))}",
+            "url": f"https://blog.example.com/brave/{abs(hash(query))}",
+            "description": "라리가 선두 바르셀로나 하피냐 18골",
+            "page_age": published.isoformat(),
+        }, {
+            "title": f"맨시티, {query} 선두 경쟁에서 승리 990001 - 테스트일보",
+            "url": f"https://www.yna.co.kr/brave/{abs(hash(query))}?utm_source=x",
+            "description": "프리미어리그 선두 경쟁" if query == "프리미어리그" else "",
+            "page_age": published.isoformat(),
+            "thumbnail": {"src": "https://imgs.search.brave.com/x"},
+        }]
+        return httpx.Response(200, json={"type": "news", "results": rows})
+
+    news_jobs, alerts = _brave_news(handler, monkeypatch)
+    # Stored before the title rules (2026-12-03): cleaned or dropped by the next refresh.
+    earlier = datetime.now(UTC) - timedelta(hours=2)
+    old = [
+        NewsArticle(
+            url_hash=f"{990_003 + i:064x}", url=f"https://{host}/old/{i}",
+            source_domain=host, title=title, published_at=earlier,
+            fetched_at=earlier, expires_at=earlier + timedelta(hours=72),
+            badge="UEFA" if i in (5, 6) else None if i == 7 else "LaLiga",
+        )
+        for i, (host, title) in enumerate([
+            ("sports.khan.co.kr", "레알 마드리드, 라리가 선두 탈환 990003 : 라리가 : 테스트일보"),
+            ("sports.khan.co.kr", "2026년 낚시조끼 추천, 가성비 베스트 5 990004"),
+            ("blog.example.com", "레알 마드리드, 라리가 2연승 990007"),
+            ("sports.khan.co.kr", "레알 마드리드 홈구장, 월드컵 결승 유치 990008"),
+            ("sports.khan.co.kr", "레알 마드리드, 코파 델 레이 8강 진출 990011"),
+            ("sports.khan.co.kr", "레알 마드리드, 새 디렉터 선임 990009"),
+            ("sports.khan.co.kr", "[챔스] 레알 마드리드 원정 승리 990010"),
+            # Stored without a badge by an older rule; the headline alone gives the league.
+            ("sports.khan.co.kr", "레알 마드리드, 바르셀로나와 1-1 무승부 990012"),
+        ])
+    ]
+    session.add_all(old)
+    session.flush()
+    # Linked by an older rule to a club named only in its description (Manchester City).
+    session.add_all([
+        NewsArticleTeam(article_id=old[0].id, team_id=50),
+        NewsArticleTeam(article_id=old[3].id, team_id=541),
+    ])
+    session.flush()
+    ctx = JobContext(session=session, params=FORCE)
+    news_jobs.sync_news(ctx)
+    assert ctx.api_requests == len(news_jobs.QUERIES) and alerts == []
+    kept = session.get(NewsArticle, old[0].id)
+    # The tail is cut; the stored badge stays (its description is not kept).
+    assert kept.title == "레알 마드리드, 라리가 선두 탈환 990003" and kept.badge == "LaLiga"
+    haaland = session.scalars(
+        select(NewsArticle).where(NewsArticle.title.contains("100호골 폭발 990005"))
+    ).all()
+    assert haaland and {a.badge for a in haaland} == {"EPL"}
+    assert session.get(NewsArticle, old[1].id) is None
+    assert session.get(NewsArticle, old[2].id) is None
+    # Team links follow the headline; a cup or FIFA tournament in the headline drops the
+    # badge (team news only, user decision 2026-12-03).
+    def linked(article_id):
+        return set(session.scalars(
+            select(NewsArticleTeam.team_id).where(NewsArticleTeam.article_id == article_id)
+        ))
+    assert linked(old[0].id) == {541}
+    tournament = session.get(NewsArticle, old[3].id)
+    assert tournament.badge is None and linked(tournament.id) == {541}
+    assert session.get(NewsArticle, old[4].id).badge is None
+    assert session.get(NewsArticle, old[7].id).badge == "LaLiga"
+    # A stored UEFA badge stays only when the headline supports it.
+    assert session.get(NewsArticle, old[5].id).badge is None
+    assert session.get(NewsArticle, old[6].id).badge == "UEFA"
+    title = "맨시티, 프리미어리그 선두 경쟁에서 승리 990001"
+    stored = session.scalar(select(NewsArticle).where(NewsArticle.title == title))
+    assert stored is not None and stored.badge == "EPL"
+    assert stored.url.startswith("https://www.yna.co.kr/brave/")
+    assert stored.source_domain == "yna.co.kr"
+    assert not hasattr(stored, "description")
+    # The site tail is cut from the stored title; the unrelated page is not stored.
+    assert session.scalar(
+        select(func.count()).select_from(NewsArticle).where(
+            NewsArticle.title.contains("990002") | NewsArticle.title.contains("990006")
+        )
+    ) == 0
+    items, _, _ = list_news(session, datetime.now(UTC), badge="EPL", size=48, cursor=None)
+    shown = next(i for i in items if i.id == stored.id)
+    assert "description" not in shown.model_dump()
+
+
+def test_brave_news_stops_at_the_daily_limit_and_alerts_once(session, monkeypatch):
+    from app.config import settings
+    from app.models.sync_run import SyncRun
+
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.params["q"])
+        return httpx.Response(200, json={"type": "news", "results": []})
+
+    news_jobs, alerts = _brave_news(handler, monkeypatch)
+    today = news_jobs.recorded_usage(session, datetime.now(UTC)).today
+    monkeypatch.setattr(settings, "news_daily_request_limit", today + 3)
+    ctx = JobContext(session=session, params=FORCE)
+    with pytest.raises(JobPartialFailure) as caught:
+        news_jobs.sync_news(ctx)
+    assert len(calls) == 3 and ctx.api_requests == 3
+    assert str(caught.value).startswith("Stopped: daily request limit")
+    assert alerts == ["뉴스 수집 중지 · 하루 호출 상한"]
+    # A later stopped refresh the same day sends no second alert.
+    session.add(SyncRun(
+        job="news", params={}, status="failed", api_requests=3, finished_at=datetime.now(UTC),
+        error_summary=f"JobPartialFailure: {caught.value}",
+    ))
+    session.flush()
+    with pytest.raises(JobPartialFailure):
+        news_jobs.sync_news(JobContext(session=session, params=FORCE))
+    assert len(alerts) == 1
+    # The hourly check then skips without a row until the KST day ends (2026-12-03).
+    monkeypatch.setattr(news_jobs, "due_queries", lambda *_: ["라리가"])
+    assert not news_jobs._any_due(session, {})
+    assert news_jobs._any_due(session, FORCE)
+    monkeypatch.setattr(settings, "news_daily_request_limit", 10_000)
+    assert news_jobs._any_due(session, {})
+
+
+def test_brave_news_alerts_on_the_third_failure_in_a_row(session, monkeypatch):
+    from app.config import settings
+    from app.models.sync_run import SyncRun
+
+    news_jobs, alerts = _brave_news(lambda _: httpx.Response(500, json={}), monkeypatch)
+    # Only the failure streak is under test here, not the request limits.
+    monkeypatch.setattr(settings, "news_daily_request_limit", 10_000)
+    monkeypatch.setattr(settings, "news_monthly_budget_usd", 1_000.0)
+    later = datetime.now(UTC) + timedelta(days=1)  # newer than every stored run
+    for minutes in (1, 2):
+        session.add(SyncRun(job="news", params={}, status="failed", api_requests=8,
+                            started_at=later + timedelta(minutes=minutes), finished_at=later,
+                            error_summary="JobPartialFailure: Failed queries: 8 of 8"))
+    session.flush()
+    with pytest.raises(JobPartialFailure):
+        news_jobs.sync_news(JobContext(session=session, params=FORCE))
+    assert alerts == ["뉴스 수집 연속 실패"]
+    # A fourth failure in a row does not alert again.
+    session.add(SyncRun(job="news", params={}, status="failed", api_requests=8,
+                        started_at=later + timedelta(minutes=3), finished_at=later,
+                        error_summary="JobPartialFailure: Failed queries: 8 of 8"))
+    session.flush()
+    with pytest.raises(JobPartialFailure):
+        news_jobs.sync_news(JobContext(session=session, params=FORCE))
+    assert alerts == ["뉴스 수집 연속 실패"]
+
+
+def test_brave_news_retries_a_transient_failure_once(session, monkeypatch):
+    """Timeout / connection / 5xx: one more try in the same run, counted; a second failure
+    waits for the next slot (2026-12-03)."""
+    calls = []
+
+    def handler(request):
+        query = request.url.params["q"]
+        calls.append(query)
+        if query == "라리가" and calls.count(query) == 1:
+            return httpx.Response(503, text="busy")
+        if query == "리그앙":
+            raise httpx.ConnectTimeout("slow")
+        return httpx.Response(200, json={"type": "news", "results": []})
+
+    news_jobs, alerts = _brave_news(handler, monkeypatch)
+    ctx = JobContext(session=session, params=FORCE)
+    with pytest.raises(JobPartialFailure) as caught:
+        news_jobs.sync_news(ctx)
+    assert calls.count("라리가") == 2 and calls.count("리그앙") == 2
+    assert ctx.api_requests == len(news_jobs.QUERIES) + 2
+    assert str(caught.value) == "Failed queries: 1 of 8"
+    # Both count as sent: the failed query is not asked again before its next slot.
+    sent = [query for query, _ in ctx.recorded["requests"]]
+    assert sorted(sent) == sorted([*news_jobs.QUERIES, "라리가", "리그앙"])
+
+
+def test_brave_news_refusals_and_limits_are_not_retried(session, monkeypatch):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.params["q"])
+        if request.url.params["q"] == "세리에A":
+            return httpx.Response(429, json={"error": {"code": "RATE_LIMITED"}})
+        return httpx.Response(200, json={"type": "news", "results": []})
+
+    news_jobs, _ = _brave_news(handler, monkeypatch)
+    ctx = JobContext(session=session, params=FORCE)
+    with pytest.raises(JobPartialFailure):
+        news_jobs.sync_news(ctx)
+    assert calls == ["프리미어리그", "라리가", "세리에A"]
+    assert [query for query, _ in ctx.recorded["requests"]] == calls
+
+
+def test_news_queries_are_due_by_their_competitions_matchday_in_kst(session, monkeypatch):
+    """Matchday every 4 hours, otherwise every 8, from 00:00 KST (2026-12-03). A far
+    future day keeps the shared database's real fixtures and runs out of the way."""
+    from app.config import settings
+    from app.core.kst import KST
+    from app.models.sync_run import SyncRun
+    from app.sync import news as news_jobs
+
+    monkeypatch.setattr(settings, "news_matchday_interval_hours", 4)
+    monkeypatch.setattr(settings, "news_offday_interval_hours", 8)
+    day = date(2031, 7, 15)
+    evening = datetime(2031, 7, 14, 19, 30, tzinfo=UTC)  # 04:30 KST on the 15th
+    upsert_fixtures(session, [
+        item(41, evening, "NS"),
+        # A called-off match does not make a matchday.
+        item(42, evening, "Canc", league=61),
+    ], datetime.now(UTC))
+    session.flush()
+    assert news_jobs.matchday_competitions(session, day) == {39}
+
+    def at(hour, minute=0):
+        return datetime(2031, 7, 15, hour, minute, tzinfo=KST)
+
+    assert news_jobs.due_queries(session, at(0, 10)) == list(news_jobs.QUERIES)
+    def sent(*queries, minute=0, second=30):
+        stamp = at(0, minute) + timedelta(seconds=second)
+        return [[query, stamp.isoformat()] for query in queries]
+
+    session.add(SyncRun(
+        job="news", params={"requests": sent(*news_jobs.QUERIES)}, status="succeeded",
+        api_requests=8, started_at=at(0, 0) + timedelta(seconds=30), finished_at=at(0, 1),
+    ))
+    session.flush()
+    assert news_jobs.due_queries(session, at(3, 59)) == []
+    assert news_jobs.due_queries(session, at(5, 10)) == ["프리미어리그"]
+    later = at(5, 10) + timedelta(seconds=5)
+    session.add(SyncRun(
+        job="news", params={"requests": [["프리미어리그", later.isoformat()]] * 2},
+        status="failed", api_requests=2, started_at=later, finished_at=at(5, 11),
+    ))
+    session.flush()
+    # Even a failed request waits for the next slot; after downtime each query gets one
+    # request for its latest slot (16:00), not one per missed slot.
+    assert news_jobs.due_queries(session, at(7, 59)) == []
+    assert news_jobs.due_queries(session, at(17, 30)) == list(news_jobs.QUERIES)
+    assert news_jobs._any_due(session, FORCE)
+
+
+def test_news_requests_count_at_their_own_time(session, monkeypatch):
+    """Codex 2026-12-03: a run that starts just before midnight KST (or a UTC month's end)
+    counts its later requests in the new day / month, and a query requested after a slot
+    boundary is not due again for that slot."""
+    from app.config import settings
+    from app.core.kst import KST
+    from app.models.sync_run import SyncRun
+    from app.sync import news as news_jobs
+
+    monkeypatch.setattr(settings, "news_matchday_interval_hours", 4)
+    monkeypatch.setattr(settings, "news_offday_interval_hours", 4)
+    # 2031-08-01 00:00 KST; the UTC month starts 9 hours later.
+    midnight = datetime(2031, 8, 1, 0, 0, tzinfo=KST)
+    start = midnight - timedelta(seconds=1)
+    after = midnight + timedelta(seconds=5)
+    session.add(SyncRun(
+        job="news", status="succeeded", api_requests=8, started_at=start,
+        finished_at=after,
+        params={"requests": [[q, after.isoformat()] for q in news_jobs.QUERIES]},
+    ))
+    session.flush()
+    usage = news_jobs.recorded_usage(session, midnight + timedelta(minutes=10))
+    # Started on July 31 (KST), sent on August 1: today counts them (UTC is still July).
+    assert usage.today == 8 and usage.month == 8
+    assert news_jobs.due_queries(session, midnight + timedelta(minutes=10)) == []
+    month = datetime(2031, 8, 1, 0, 0, tzinfo=UTC)
+    session.add(SyncRun(
+        job="news", status="succeeded", api_requests=2, started_at=month - timedelta(seconds=1),
+        finished_at=month, params={"requests": [
+            ["라리가", (month + timedelta(seconds=3)).isoformat()],
+            ["라리가", (month - timedelta(seconds=1)).isoformat()],
+        ]},
+    ))
+    session.flush()
+    usage = news_jobs.recorded_usage(session, month + timedelta(minutes=1))
+    assert usage.month == 1 and usage.today == 10
+    # The running job's own requests count too, by their time.
+    own = [month + timedelta(seconds=10)] * 3
+    assert news_jobs.recorded_usage(session, month + timedelta(minutes=1), own).month == 4
+
+
+@pytest.mark.parametrize(
+    "boundary",
+    [
+        datetime(2031, 9, 1, tzinfo=UTC),
+        datetime(2031, 8, 31, 15, tzinfo=UTC),
+        datetime(2031, 8, 31, 19, tzinfo=UTC),
+    ],
+    ids=["utc-month", "kst-day", "slot"],
+)
+def test_requests_are_timed_after_the_interval_wait(session, monkeypatch, boundary):
+    """Codex 2026-12-03: a request sent after the client's interval wait crosses into a new
+    month is recorded (and limited) at its send time, not at the time before the wait."""
+    from app.providers import brave_news
+
+    clock = [boundary - timedelta(seconds=1.5)]
+    monotonic = [0.0]
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0]
+
+    def advance(seconds):
+        clock[0] += timedelta(seconds=seconds)
+        monotonic[0] += seconds
+
+    actual = []
+
+    def respond(request):
+        actual.append([request.url.params["q"], clock[0].isoformat()])
+        return httpx.Response(200, json={"results": []})
+
+    news_jobs, _ = _brave_news(respond, monkeypatch)
+    recorded_usage = news_jobs.recorded_usage
+
+    def delayed_usage(db, at, own=()):
+        result = recorded_usage(db, at, own)
+        advance(0.3)
+        return result
+
+    monkeypatch.setattr(brave_news.time, "monotonic", lambda: monotonic[0])
+    monkeypatch.setattr(news_jobs, "datetime", Clock)
+    monkeypatch.setattr(news_jobs, "recorded_usage", delayed_usage)
+    monkeypatch.setattr(news_jobs, "QUERIES", ("프리미어리그", "라리가"))
+    monkeypatch.setattr(news_jobs, "_client", lambda: brave_news.BraveNewsClient(
+        SecretStr("test"), transport=httpx.MockTransport(respond), sleep=advance,
+    ))
+    ctx = JobContext(session=session, params=FORCE)
+    news_jobs.sync_news(ctx)
+    assert ctx.recorded["requests"] == actual
+    assert ctx.api_requests == len(actual) == 2
+    assert datetime.fromisoformat(actual[0][1]) < boundary
+    assert datetime.fromisoformat(actual[1][1]) >= boundary
+    own = [datetime.fromisoformat(at) for _, at in actual]
+    usage = recorded_usage(session, clock[0], own)
+    assert usage.today == sum(at >= news_jobs.kst_midnight(clock[0]) for at in own)
+    assert usage.month == sum(at >= news_jobs._month_start(clock[0]) for at in own)
+
+
+def test_stop_alerts_count_by_the_time_of_the_stop(session):
+    """Codex 2026-12-03: a run started before midnight (KST) and stopped after it is that
+    new day's stop, so the day gets one alert only."""
+    from app.core.kst import KST
+    from app.models.sync_run import SyncRun
+    from app.sync import news as news_jobs
+
+    midnight = datetime(2031, 10, 1, 0, 0, tzinfo=KST)
+    session.add(SyncRun(
+        job="news", status="failed", api_requests=3, started_at=midnight - timedelta(seconds=2),
+        finished_at=midnight + timedelta(seconds=5),
+        params={"stopped_at": (midnight + timedelta(seconds=3)).isoformat()},
+        error_summary="JobPartialFailure: Stopped: daily request limit 48 (48 used today, KST)",
+    ))
+    session.flush()
+    assert news_jobs._stopped_already(session, "daily", midnight + timedelta(hours=1))
+    assert not news_jobs._stopped_already(session, "daily", midnight + timedelta(days=1))
+
+
+def test_an_unfit_copy_does_not_take_the_title_of_a_fit_one(session, monkeypatch):
+    """Codex 2026-12-03: of two stored copies of one headline, the off-list one (lower id) is
+    dropped and the listed one stays."""
+    from app.models.news import NewsArticle
+    from app.sync import news as news_jobs
+
+    earlier = datetime.now(UTC) - timedelta(hours=2)
+    copies = [
+        NewsArticle(
+            url_hash=f"{990_050 + i:064x}", url=f"https://{host}/copy/{i}", source_domain=host,
+            title="맨시티, 프리미어리그 선두 탈환 990050 - 연합뉴스", published_at=earlier,
+            fetched_at=earlier, expires_at=earlier + timedelta(hours=72), badge="EPL",
+        )
+        for i, host in enumerate(["blog.example.com", "yna.co.kr"])
+    ]
+    session.add_all(copies)
+    session.flush()
+    index, participation = news_jobs._alias_index(session), news_jobs._participation(session)
+    news_jobs.reapply_rules(session, index, participation, datetime.now(UTC))
+    session.flush()
+    assert session.get(NewsArticle, copies[0].id) is None
+    assert session.get(NewsArticle, copies[1].id) is not None
+
+
+def test_retitled_duplicates_are_dropped(session, monkeypatch):
+    """Codex 2026-12-03: a stored title with a site tail and a new copy of the same headline
+    under another URL end up as one article."""
+    from app.models.news import NewsArticle
+
+    published = (datetime.now(UTC) - timedelta(hours=1)).replace(microsecond=0, tzinfo=None)
+
+    def handler(request):
+        rows = [{
+            "title": "맨시티, 프리미어리그 선두 탈환 990030",
+            "url": f"https://www.yna.co.kr/dup/new/{abs(hash(request.url.params['q']))}",
+            "description": "프리미어리그 선두", "page_age": published.isoformat(),
+        }]
+        return httpx.Response(200, json={"type": "news", "results": rows})
+
+    news_jobs, _ = _brave_news(handler, monkeypatch)
+    earlier = datetime.now(UTC) - timedelta(hours=2)
+    old = [
+        NewsArticle(
+            url_hash=f"{990_030 + i:064x}", url=f"https://www.yna.co.kr/dup/old/{i}",
+            source_domain="yna.co.kr", title=title, published_at=earlier, fetched_at=earlier,
+            expires_at=earlier + timedelta(hours=72), badge="EPL",
+        )
+        for i, title in enumerate([
+            "맨시티, 프리미어리그 선두 탈환 990030 - 연합뉴스",
+            "맨시티, 프리미어리그 선두 탈환 990030 | 연합뉴스",
+        ])
+    ]
+    session.add_all(old)
+    session.flush()
+    news_jobs.sync_news(JobContext(session=session, params=FORCE))
+    copies = session.scalars(
+        select(NewsArticle).where(NewsArticle.title.contains("선두 탈환 990030"))
+    ).all()
+    assert [(a.id, a.title) for a in copies] == [
+        (old[0].id, "맨시티, 프리미어리그 선두 탈환 990030"),
+    ]
+
+
+def test_expired_news_is_removed_apart_from_collection(session):
+    """Codex 2026-12-03: the 72-hour limit holds while a request limit stops collection."""
+    from app.models.news import NewsArticle
+    from app.sync import news as news_jobs
+
+    past = datetime.now(UTC) - timedelta(hours=80)
+    gone = NewsArticle(
+        url_hash=f"{990_040:064x}", url="https://www.yna.co.kr/expired", source_domain="yna.co.kr",
+        title="만료 기사 990040", published_at=past, fetched_at=past,
+        expires_at=past + timedelta(hours=72), badge="EPL",
+    )
+    session.add(gone)
+    session.flush()
+    assert news_jobs._any_expired(session, {})
+    news_jobs.expire_news(JobContext(session=session, params={}))
+    assert session.get(NewsArticle, gone.id) is None
+    assert not news_jobs._any_expired(session, {})
+
+
+def test_news_purge_deletes_every_article_only_after_the_phrase(session):
+    """Brave terms 13(c): a manual purge with a typed confirmation (rolled back here)."""
+    from contextlib import nullcontext
+
+    from app import news_purge
+    from app.models.news import NewsArticle, NewsArticleTeam
+
+    now = datetime.now(UTC)
+    article = NewsArticle(
+        url_hash=f"{990_020:064x}", url="https://www.yna.co.kr/purge", source_domain="yna.co.kr",
+        title="레알 마드리드, 라리가 선두 990020", published_at=now, fetched_at=now,
+        expires_at=now + timedelta(hours=72), badge="LaLiga",
+    )
+    session.add(article)
+    session.flush()
+    session.add(NewsArticleTeam(article_id=article.id, team_id=MADRID))
+    session.flush()
+
+    def run(answer):
+        return news_purge.main(
+            [], session_factory=lambda: nullcontext(session), ask=lambda _: answer
+        )
+
+    assert run("yes") == 2 and session.get(NewsArticle, article.id) is not None
+    assert run("delete all news") == 0
+    assert news_purge.news_counts(session) == (0, 0)

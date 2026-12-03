@@ -13,8 +13,11 @@ from app.providers.api_football import ApiFootballClient
 class JobContext:
     session: Session
     params: Mapping[str, Any]
-    # Requests to providers without a tracked client (e.g. NAVER news), added by the job.
+    # Requests to providers without a tracked client (e.g. Brave news), added by the job.
     other_api_requests: int = 0
+    # What the job did that a later run needs (e.g. the news queries sent), saved into this
+    # run's sync_runs.params next to the parameters, also when the job fails part-way.
+    recorded: dict[str, Any] = field(default_factory=dict)
     _clients: list[ApiFootballClient] = field(default_factory=list, init=False)
 
     def api_football(self, **kwargs: Any) -> ApiFootballClient:

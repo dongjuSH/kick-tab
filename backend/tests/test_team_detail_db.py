@@ -470,6 +470,67 @@ def test_team_news_lists_linked_articles_only(session, client):
     assert client.get("/api/v1/news?team=999999999").status_code == 404
 
 
+def test_team_news_survives_a_failed_refresh(session, client):
+    """Codex 2026-12-03: a team's stored team-only article is still listed (stale) after the
+    latest refresh failed, even when no badged article is stored."""
+    from sqlalchemy import update
+
+    from app.models.sync_run import SyncRun
+
+    now = datetime.now(UTC)
+    later = now + timedelta(days=1)  # newer than every real run
+    # No badged article stored (rolled back with the test transaction).
+    session.execute(update(NewsArticle).values(badge=None))
+    session.add_all([
+        SyncRun(job="news", params={}, status="succeeded", started_at=later,
+                finished_at=later),
+        SyncRun(job="news", params={}, status="failed", started_at=later + timedelta(hours=1),
+                finished_at=later + timedelta(hours=1)),
+    ])
+    article = NewsArticle(
+        url_hash="d" * 64, url="https://example.com/stale", source_domain="example.com",
+        title="Stale team only", published_at=now + timedelta(minutes=5), fetched_at=now,
+        expires_at=now + timedelta(hours=1), badge=None,
+    )
+    session.add(article)
+    session.flush()
+    session.add(NewsArticleTeam(article_id=article.id, team_id=LAZIO))
+    session.flush()
+    response = client.get(f"/api/v1/news?team={LAZIO}&size=24")
+    body = response.json()
+    assert response.status_code == 200 and body["meta"]["stale"] is True
+    assert "Stale team only" in [a["title"] for a in body["data"]]
+
+
+def test_team_news_from_a_partly_failed_first_refresh_is_served(session, client):
+    """Codex 2026-12-03: before any full success, a team's stored articles are listed (stale);
+    a team with none still gets 503 (nothing collected yet)."""
+    from sqlalchemy import delete, update
+
+    from app.models.sync_run import SyncRun
+
+    # As if no refresh had ever fully succeeded (rolled back with the test transaction).
+    session.execute(
+        update(SyncRun).where(SyncRun.job == "news", SyncRun.status == "succeeded")
+        .values(status="failed")
+    )
+    now = datetime.now(UTC)
+    article = NewsArticle(
+        url_hash="c" * 64, url="https://example.com/partial", source_domain="example.com",
+        title="Partial team only", published_at=now + timedelta(minutes=5), fetched_at=now,
+        expires_at=now + timedelta(hours=1), badge=None,
+    )
+    session.add(article)
+    session.flush()
+    session.add(NewsArticleTeam(article_id=article.id, team_id=LAZIO))
+    session.flush()
+    body = client.get(f"/api/v1/news?team={LAZIO}&size=24").json()
+    assert body["meta"]["stale"] is True and body["meta"]["updatedAt"] is None
+    assert "Partial team only" in [a["title"] for a in body["data"]]
+    session.execute(delete(NewsArticleTeam).where(NewsArticleTeam.team_id == CITY))
+    assert client.get(f"/api/v1/news?team={CITY}&size=24").status_code == 503
+
+
 def test_team_news_is_capped_at_24(session, client):
     now = datetime.now(UTC)
     articles = [

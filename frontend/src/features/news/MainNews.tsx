@@ -122,7 +122,7 @@ export function MainNews() {
         )}
       </DataState>
 
-      <p className="text-caption text-fg-muted">뉴스 제공: 네이버 검색 · 기사 원문과 출처를 확인하세요.</p>
+      <p className="text-caption text-fg-muted">기사 원문과 출처를 확인하세요.</p>
     </section>
   );
 }
