@@ -139,7 +139,7 @@ export function StandingsTable({ league, season }: { league: number; season: num
               return (
                 <div key={group.name} className="flex flex-col gap-2">
                   {data.groups.length > 1 && <h3 className="text-label font-bold text-fg">{group.name}</h3>}
-                  <Table rows={group.rows} bands={bands} caption={`${heading} ${group.name}`} />
+                  <StandingsGrid rows={group.rows} bands={bands} caption={`${heading} ${group.name}`} />
                   <BandLegend bands={bands} />
                 </div>
               );
@@ -157,7 +157,8 @@ export function StandingsTable({ league, season }: { league: number; season: num
   );
 }
 
-function Table({ rows, bands, caption }: { rows: readonly TableRow[]; bands: readonly Band[]; caption: string }) {
+/** The standings grid shared by league tables and the UEFA league phase (same columns). */
+export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRow[]; bands: readonly Band[]; caption: string }) {
   return (
     // Phones scroll the table sideways inside the area (guide §6.6); the page never scrolls.
     <div className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0" tabIndex={0} aria-label={`${caption} 표`}>
