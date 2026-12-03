@@ -810,6 +810,18 @@ class RankingData:
     excluded: int | None
 
 
+def shared_ranks(values: list[int | None]) -> list[tuple[int, bool]]:
+    """(rank, tied) per value, in the given order: an equal record shares its rank and the next
+    one skips (7, 7, 9 — user decision 2026-12-04, every list). A missing value (null) keeps its
+    position and is never tied."""
+    known = [v for v in values if v is not None]
+    return [
+        (index, False) if value is None
+        else (1 + sum(v > value for v in known), known.count(value) > 1)
+        for index, value in enumerate(values, start=1)
+    ]
+
+
 def read_top_list(session: Session, league: int, season: int, kind: str) -> list[RankedPlayer]:
     rows = session.execute(
         select(PlayerRanking, Player, Team)
@@ -822,9 +834,11 @@ def read_top_list(session: Session, league: int, season: int, kind: str) -> list
         )
         .order_by(PlayerRanking.position)
     ).all()
+    # The provider's order is kept (within a tie as well); only the numbers are shared.
+    ranks = shared_ranks([r.value for r, _, _ in rows])
     return [
-        RankedPlayer(r.position, False, p, t, r.value, r.yellowred if kind == "red" else None)
-        for r, p, t in rows
+        RankedPlayer(rank, tied, p, t, r.value, r.yellowred if kind == "red" else None)
+        for (rank, tied), (r, p, t) in zip(ranks, rows, strict=True)
     ]
 
 
@@ -849,28 +863,33 @@ def aggregate_saves(lines: Iterable[SavesLine]) -> tuple[list[SavesTotal], set[i
     """Goalkeeper lines → ranked totals and excluded player ids.
 
     Clubs are summed per player; any NULL line excludes the player (never 0). Ties share
-    the rank (1, 1, 3); order within a tie is by player id so the list is stable. The shown
-    club is the line with the most appearances (the first line given on a tie)."""
+    the rank (1, 1, 3); within a tie the keeper with fewer appearances comes first (the same
+    saves in fewer matches, user decision 2026-12-04; unknown appearances last), then player
+    id so the list is stable. The shown club is the line with the most appearances (the first
+    line given on a tie)."""
     by_player: dict[int, list[SavesLine]] = defaultdict(list)
     for line in lines:
         by_player[line.player_id].append(line)
     excluded = {pid for pid, rows in by_player.items() if any(r.saves is None for r in rows)}
+    def appearances(rows: list[SavesLine]) -> float:
+        if any(r.appearances is None for r in rows):
+            return float("inf")
+        return sum(r.appearances or 0 for r in rows)
+
     totals = sorted(
         (
-            (sum(r.saves or 0 for r in rows), pid, max(rows, key=lambda r: r.appearances or 0))
+            (sum(r.saves or 0 for r in rows), appearances(rows), pid,
+             max(rows, key=lambda r: r.appearances or 0))
             for pid, rows in by_player.items()
             if pid not in excluded
         ),
-        key=lambda item: (-item[0], item[1]),
+        key=lambda item: (-item[0], item[1], item[2]),
     )
-    counts: dict[int, int] = defaultdict(int)
-    for saves, _, _ in totals:
-        counts[saves] += 1
-    ranked, rank, previous = [], 0, None
-    for index, (saves, pid, main) in enumerate(totals, start=1):
-        if saves != previous:
-            rank, previous = index, saves
-        ranked.append(SavesTotal(rank, counts[saves] > 1, pid, saves, main.team_id))
+    ranks = shared_ranks([saves for saves, _, _, _ in totals])
+    ranked = [
+        SavesTotal(rank, tied, pid, saves, main.team_id)
+        for (rank, tied), (saves, _, pid, main) in zip(ranks, totals, strict=True)
+    ]
     return ranked, excluded
 
 

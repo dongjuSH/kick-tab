@@ -78,15 +78,14 @@ test("cups, unreadable leagues, seasons and types are reported, never replaced",
   assert.equal(type.typeInvalid, true);
 });
 
-test("display rules: signed goal difference, missing values, shared ranks", () => {
+// Shared ranks show the number only ("공동" for screen readers, 2026-12-04): PlayerRankings.
+test("display rules: signed goal difference, missing values", () => {
   const model = loader()("@/features/standings/model");
   assert.equal(model.signed(15), "+15");
   assert.equal(model.signed(-2), "-2");
   assert.equal(model.signed(0), "0");
   assert.equal(model.signed(null), "—"); // missing is never 0
   assert.equal(model.numberText(null), "—");
-  assert.equal(model.rankText(2, true), "공동 2");
-  assert.equal(model.rankText(3, false), "3");
 });
 
 test("table bands by position: bottom three, or 16th play-off and 17th-18th; UEFA 1-8 / 9-24 / 25-36", () => {

@@ -109,7 +109,9 @@ class PlayerRef(ApiModel):
 
 
 class PlayerRankItem(ApiModel):
-    # Top lists: provider position. Saves: shared rank for equal totals (`tied`).
+    # Every list: an equal value shares the rank (7, 7, 9; `tied`), shown as the number only
+    # (user decision 2026-12-04). Top lists keep the provider's order, saves put fewer
+    # appearances first within a tie.
     rank: int
     tied: bool
     player: PlayerRef
