@@ -26,11 +26,15 @@ export function NewsCard({ article, now }: { article: NewsItem; now: Date }) {
       href={`/news/original?id=${article.id}`}
       target="_blank"
       rel="noopener"
-      className="flex h-full flex-col gap-2.5 rounded-tile border border-line bg-surface p-4 hover:bg-subtle"
+      className="group flex h-full flex-col gap-2.5 rounded-tile border border-line bg-surface p-4 hover:bg-subtle"
     >
       {article.badge && (
         <span>
-          <Badge size="caption">{NEWS_BADGE_LABELS[article.badge]}</Badge>
+          {/* On the grey hover the grey badge would melt into the card: it turns white, as the
+              "raised" tone does on grey rows. */}
+          <Badge size="caption" className="group-hover:bg-surface">
+            {NEWS_BADGE_LABELS[article.badge]}
+          </Badge>
         </span>
       )}
       <h3 className="text-body font-bold text-fg">{article.title}</h3>

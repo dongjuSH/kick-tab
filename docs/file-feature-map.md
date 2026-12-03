@@ -18,7 +18,7 @@ apps/
 │  │  ├─ schemas/      API 요청·응답 형식(Pydantic, camelCase)
 │  │  ├─ services/     기능별 업무 규칙(조회·저장·판정)
 │  │  ├─ sync/         정기 수집 작업과 실행기·스케줄러
-│  │  ├─ providers/    외부 API 클라이언트(API-Football·네이버·Gemini)
+│  │  ├─ providers/    외부 API 클라이언트(API-Football·Brave Search·Gemini)
 │  │  ├─ notifications/ 디스코드 알림
 │  │  ├─ seed/         고정 기준 데이터(대회·팀 별칭·국가·TOP 5 기준)
 │  │  ├─ core/         시간대·잠금·요청 제한 같은 공용 도구
