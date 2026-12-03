@@ -1,6 +1,13 @@
-import Image from "next/image";
+import { cx } from "./cx";
 
-/** SVG icons exported from Figma into public/icons/. */
+/**
+ * Line icons drawn inline (2026-12-03). They used to be Figma-exported files shown with
+ * <img>: centred at a half pixel (e.g. the empty-state magnifier at x 300.5) the browser
+ * resampled the bitmap and the icon looked smeared, the exports had mismatched stroke widths
+ * (1.25–3) and `preserveAspectRatio="none"` stretched them in a non-square box. Inline paths
+ * are drawn at the final position, share one 24-unit grid with a 2-unit stroke (1.33px at
+ * 16px, 1.5px at 18px, 2px at 24px) and take their colour from the text colour.
+ */
 export type IconName =
   | "chevron-down"
   | "chevron-left"
@@ -12,6 +19,19 @@ export type IconName =
   | "search"
   | "info";
 
+const PATHS: Record<IconName, string> = {
+  "chevron-down": "M6 9l6 6 6-6",
+  "chevron-left": "M15 18l-6-6 6-6",
+  "chevron-right": "M9 18l6-6-6-6",
+  "chevrons-left": "M11 17l-5-5 5-5M18 17l-5-5 5-5",
+  "chevrons-right": "M6 17l5-5-5-5M13 17l5-5-5-5",
+  menu: "M4 6h16M4 12h16M4 18h16",
+  x: "M18 6L6 18M6 6l12 12",
+  search: "M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM20 20l-4.05-4.05",
+  info: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 16v-4M12 8h.01",
+};
+
+// Sizes and colours of the Figma icons they replace.
 const NATURAL_SIZE: Record<IconName, number> = {
   "chevron-down": 16,
   "chevron-left": 18,
@@ -24,6 +44,11 @@ const NATURAL_SIZE: Record<IconName, number> = {
   info: 24,
 };
 
+const COLOR: Partial<Record<IconName, string>> = {
+  search: "text-fg-muted",
+  info: "text-error",
+};
+
 interface IconProps {
   name: IconName;
   size?: number;
@@ -33,14 +58,20 @@ interface IconProps {
 /** Decorative icon. Give the surrounding button an aria-label when it has no text. */
 export function Icon({ name, size = NATURAL_SIZE[name], className }: IconProps) {
   return (
-    <Image
-      src={`/icons/${name}.svg`}
+    <svg
+      aria-hidden
+      focusable="false"
       width={size}
       height={size}
-      alt=""
-      aria-hidden
-      unoptimized
-      className={className}
-    />
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cx("shrink-0", COLOR[name] ?? "text-fg-secondary", className)}
+    >
+      <path d={PATHS[name]} />
+    </svg>
   );
 }
