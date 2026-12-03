@@ -121,6 +121,8 @@ def run_job(
         with session_factory() as record_session:
             run = record_session.get(SyncRun, run_id)
             if run is not None:
+                if ctx is not None and ctx.recorded:
+                    run.params = {**merged, **ctx.recorded}
                 run.status = status
                 run.finished_at = datetime.now(UTC)
                 run.api_requests = api_requests

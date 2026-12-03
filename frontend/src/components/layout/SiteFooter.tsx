@@ -17,8 +17,10 @@ const POLICY_ITEMS: { label: string; document?: LegalDocumentId; href?: string; 
   { label: "문의" },
 ];
 
-// Data and news sources stay as the Figma line (the news line changes with the news source).
-const SOURCES = "데이터 API-Football · 뉴스 NAVER";
+// Data source line (Figma). The news provider is not named on screen (2026-12-03): Brave's
+// API terms make attribution optional and allow only "POWERED BY BRAVE" with its logo, so
+// the news source stays in the terms of service (article 5) and each card names its press.
+const SOURCES = "데이터 API-Football";
 // Unofficial-service notice (image decision 2026-12-01, Figma proposal 815:20938). It does not
 // claim a license or a waiver; the details are on '이미지 출처'.
 const RIGHTS_NOTICE =

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -45,11 +45,27 @@ class Settings(BaseSettings):
     image_index_ttl_seconds: int = 60
     # How long collected news metadata is kept and shown (V-09 decides the final value).
     news_retention_hours: int = 72
-    naver_news_base_url: str = "https://naverapihub.apigw.ntruss.com"
+    # News from the Brave Search API (P-08, 2026-12-01; per-competition refresh 2026-12-03).
+    # The job runs every hour on the hour and sends one request per query (competition) that
+    # is due. Hours between refreshes of one query, counted from 00:00 KST: on a day its
+    # competition has a match (KST date) NEWS_MATCHDAY_INTERVAL_HOURS, otherwise
+    # NEWS_OFFDAY_INTERVAL_HOURS. Both divide 24. Local: once a day (00:00 KST);
+    # production 4 (00·04·08·12·16·20) and 8 (00·08·16).
+    news_matchday_interval_hours: int = 24
+    news_offday_interval_hours: int = 24
+    # Requests allowed per KST day, retries and failed requests included; the run stops
+    # before going over (local: one refresh of the 8 queries; production 48 = 8 × 6).
+    news_daily_request_limit: int = 8
+    # Monthly spend stop for the Brave billing month (UTC): our own request count × the price
+    # per 1,000 requests, without the provider's free monthly credit (counted conservatively).
+    news_monthly_budget_usd: float = 11.0
+    news_cost_per_1000_usd: float = 10.0
+    # Operator alerts for a stopped (limit) or repeatedly failing news collection. Empty =
+    # logged only.
+    news_alert_discord_webhook_url: SecretStr = SecretStr("")
 
     api_football_key: SecretStr = SecretStr("")
-    naver_client_id: SecretStr = SecretStr("")
-    naver_client_secret: SecretStr = SecretStr("")
+    brave_search_api_key: SecretStr = SecretStr("")
     database_url: SecretStr = SecretStr("")
     # Discord channel webhook for new feedback. The URL contains a token: keep it secret.
     # Empty = notifications off (feedback is still stored).
@@ -91,6 +107,31 @@ class Settings(BaseSettings):
     # Version recorded in terms_agreements (P-12). "draft" until the documents are final;
     # changing this value is the only step when they are published.
     terms_version: str = "draft"
+
+    @field_validator(
+        "news_matchday_interval_hours",
+        "news_offday_interval_hours",
+        "news_daily_request_limit",
+        "news_monthly_budget_usd",
+        "news_cost_per_1000_usd",
+        mode="before",
+    )
+    @classmethod
+    def _empty_news_value_is_default(cls, value: object, info: ValidationInfo) -> object:
+        # `.env.example` lists these names with empty values: empty = the default here.
+        if isinstance(value, str) and not value.strip():
+            return cls.model_fields[info.field_name].default
+        return value
+
+    @field_validator("news_matchday_interval_hours", "news_offday_interval_hours")
+    @classmethod
+    def _whole_day_divisor(cls, value: int, info: ValidationInfo) -> int:
+        # Fixed hours of the KST day keep a restart from pushing the next refresh back.
+        if value <= 0 or 24 % value:
+            raise ValueError(
+                f"{(info.field_name or '').upper()} must divide 24 (1, 2, 3, 4, 6, 8, 12, 24)"
+            )
+        return value
 
     @property
     def secure_cookies(self) -> bool:

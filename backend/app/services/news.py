@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from app.models.news import NewsArticle, NewsArticleTeam
 from app.models.sync_run import SyncRun
 from app.schemas.schedule import NewsItem
-from app.services.news_classify import description_text
 
 NEWS_LIMIT = 48
 # Team news (08, 2026-11-18): the newest 24 linked articles (main news keeps 48).
@@ -47,7 +46,12 @@ class NewsCollection:
     no_new: bool
 
 
-def collection_state(session: Session, now: datetime) -> NewsCollection:
+def collection_state(
+    session: Session, now: datetime, team: int | None = None
+) -> NewsCollection:
+    """Collection status for the list asked for: "nothing stored" and "nothing new" look at
+    the main list (badged articles) or, with `team`, at that team's linked articles (Codex
+    2026-12-03: a team's stored team-only articles answered 503 after a failed refresh)."""
     last_ok = session.execute(
         select(SyncRun.started_at, SyncRun.finished_at)
         .where(SyncRun.job == "news", SyncRun.status == "succeeded")
@@ -60,11 +64,17 @@ def collection_state(session: Session, now: datetime) -> NewsCollection:
         .order_by(SyncRun.started_at.desc())
         .limit(1)
     )
-    latest = session.scalar(
-        select(func.max(NewsArticle.fetched_at)).where(
+    if team is None:
+        stored = select(func.max(NewsArticle.fetched_at)).where(
             NewsArticle.expires_at > now, NewsArticle.badge.is_not(None)
         )
-    )
+    else:
+        stored = (
+            select(func.max(NewsArticle.fetched_at))
+            .join(NewsArticleTeam, NewsArticleTeam.article_id == NewsArticle.id)
+            .where(NewsArticle.expires_at > now, NewsArticleTeam.team_id == team)
+        )
+    latest = session.scalar(stored)
     return NewsCollection(
         last_ok.finished_at if last_ok else None,
         last_status == "failed",
@@ -125,8 +135,6 @@ def list_news(
             id=a.id,
             badge=a.badge,
             title=a.title,
-            # Articles stored before addresses were dropped (kept 72 hours) read clean too.
-            description=description_text(a.description),
             url=a.url,
             source_domain=a.source_domain,
             published_at=a.published_at,

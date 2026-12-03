@@ -120,7 +120,6 @@ class NewsItem(ApiModel):
     id: int
     badge: NewsBadge | None
     title: str
-    description: str | None
     url: str
     # Host of the original link. Not a verified press name (NEWS-001).
     source_domain: str

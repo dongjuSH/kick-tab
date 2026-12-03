@@ -88,6 +88,23 @@ def test_successful_run_is_recorded(store, factories, temp_job):
     assert run.finished_at is not None
 
 
+def test_what_a_job_recorded_is_kept_in_params_even_when_it_fails(store, factories, temp_job):
+    """The news job lists the queries it sent a request for (2026-12-03)."""
+    session_factory, lock_factory = factories
+
+    def job(ctx):
+        ctx.recorded["requests"] = [["라리가", "2026-12-03T00:00:01+00:00"]]
+        ctx.other_api_requests += 1
+        raise ApiFootballUnavailable("API-Football /fixtures returned HTTP 503")
+
+    temp_job("test-recorded", job, default_params={"force": "false"})
+    outcome = run_job("test-recorded", session_factory=session_factory, lock_factory=lock_factory())
+    run = store[outcome.run_id]
+    assert run.status == "failed" and run.params == {
+        "force": "false", "requests": [["라리가", "2026-12-03T00:00:01+00:00"]],
+    }
+
+
 def test_failed_run_keeps_request_count_and_safe_summary(store, factories, temp_job):
     session_factory, lock_factory = factories
 
@@ -176,7 +193,30 @@ def test_scheduler_starts_only_when_enabled(monkeypatch, temp_job):
     assert job.coalesce is True
 
     news = scheduler.build_scheduler(news_only=True).get_jobs()
-    assert [(job.id, str(job.trigger)) for job in news] == [("news", "cron[minute='0']")]
+    # Per-competition refresh (2026-12-03): an hourly check; the job decides which queries
+    # are due, so a startup catch-up sends at most one request per query.
+    # The expiry clean-up runs apart from collection, also on a news-only worker.
+    assert [(job.id, str(job.trigger)) for job in news] == [
+        ("news", "cron[minute='0']"), ("news_expire", "cron[minute='30']"),
+    ]
+
+
+def test_news_catch_up_runs_after_a_missed_hour():
+    from datetime import UTC, datetime
+
+    from apscheduler.schedulers.background import BackgroundScheduler
+
+    from app.sync.news import NEWS_SCHEDULE
+
+    now = datetime(2026, 12, 2, 5, 30, tzinfo=UTC)
+    for last, overdue in [
+        (datetime(2026, 12, 2, 3, 0, 5, tzinfo=UTC), True),
+        (datetime(2026, 12, 2, 5, 0, 5, tzinfo=UTC), False),
+    ]:
+        built = BackgroundScheduler(timezone="UTC")
+        built.add_job(lambda: None, id="news", **NEWS_SCHEDULE)
+        moved = scheduler.catch_up_overdue(built, {"news": last}, now)
+        assert moved == (["news"] if overdue else [])
 
 
 def test_startup_catch_up_moves_only_overdue_collection_jobs(temp_job):
