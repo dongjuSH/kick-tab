@@ -12,7 +12,7 @@ import { ListSkeleton } from "@/features/schedule/ScheduleSection";
 import { isApiError } from "@/lib/api/errors";
 import type { PlayerRankItem, RankingType } from "@/lib/api/types";
 import { teamName } from "@/lib/format/match";
-import { RANKING_TYPES, dataStatus, isUefa, numberText, rankText } from "./model";
+import { RANKING_TYPES, dataStatus, isUefa, numberText } from "./model";
 import { playerRankingsQuery } from "./queries";
 
 const SHOWN = 10;
@@ -80,14 +80,14 @@ export function PlayerRankings({
         <StateMessage title={emptyTitle} description={emptyDescription} />
       ) : (
       <div className="flex flex-col gap-3">
-        {/* Fixed columns (2026-11-24): rank 64px ("공동 n" on one line) | player · team (the
-            rest) | value — a long name wraps at spaces inside its column instead of pushing
-            the table wider (Bundesliga saves). */}
+        {/* Fixed columns (2026-11-24): rank 40px (the number only, 2026-12-04) | player · team
+            (the rest) | value — a long name wraps at spaces inside its column instead of
+            pushing the table wider (Bundesliga saves). */}
         <table className="w-full table-fixed border-collapse">
           <caption className="sr-only">{`${label} 순위`}</caption>
           <thead className="bg-subtle">
             <tr>
-              <th scope="col" className="h-10 w-16 px-2 text-left text-small font-medium text-fg-secondary">
+              <th scope="col" className="h-10 w-10 px-2 text-left text-small font-medium text-fg-secondary">
                 순위
               </th>
               <th scope="col" className={HEAD}>{type === "saves" ? "골키퍼 / 팀" : "선수 / 팀"}</th>
@@ -161,7 +161,12 @@ function Row({ item }: { item: PlayerRankItem }) {
   const team = item.team;
   return (
     <tr className="border-b border-line">
-      <td className="h-[60px] px-2 text-body tabular-nums whitespace-nowrap">{rankText(item.rank, item.tied)}</td>
+      {/* An equal record shares the number (7, 7, 9) with no "공동" on screen (user decision
+          2026-12-04); a screen reader still hears it. */}
+      <td className="h-[60px] px-2 text-body tabular-nums whitespace-nowrap">
+        <span aria-hidden>{item.rank}</span>
+        <span className="sr-only">{item.tied ? `공동 ${item.rank}위` : `${item.rank}위`}</span>
+      </td>
       <td className="px-2.5 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <PlayerPhoto src={item.player.photoUrl} name={item.player.name} size={24} />

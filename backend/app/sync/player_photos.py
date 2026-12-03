@@ -1,7 +1,7 @@
 """Player photos from Wikimedia Commons (chat 01, image decision 2026-12-01). Kept in sync_runs.
 
     uv run python -m app.sync player_photos [player=276] [limit=200] [recheck=1|ambiguous]
-        [names=all]
+        [names=all] [audit=1]
 
 Players whose photo appears on a screen (squad, player rankings, goalkeeper saves, match
 ratings) and who have a birth date are matched once; a player without a photo is asked again
@@ -11,25 +11,38 @@ namesake cases). A kept photo is never replaced by a later run, and a taken-down
 SPARQL_INTERVAL, Commons every COMMONS_INTERVAL seconds. A refusal stops the run and keeps what
 was saved (`JobPartialFailure`). Matched players' search names are then read once (Wikidata
 Korean and English labels and aliases, Korean Wikipedia redirects) for '이미지 출처'.
+
+When every image of a matched item is refused, a crop is shown on its original's passed review
+(`judge_crop`, 2026-12-04). The birth-date-and-name match is never relaxed. Every file is also
+refused when it is another person's photo (`depicts_someone_else`: Commons says it depicts
+another person, not our player, and its name is that person's). `audit=1` applies that test to
+the photos already kept first: a failing one is taken down (AUDIT_REASON, only while it is
+still the active file checked — a person's take-down is never touched, nothing deleted) and the
+player is asked again in the same run; a later correct photo may replace that take-down only.
 """
 
 import logging
 import time
 from collections import defaultdict
+from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 
-from sqlalchemy import delete, or_, select, text, update
+from sqlalchemy import Text, cast, delete, or_, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
+from app.models.image_asset import ImageAsset
 from app.models.player_photo import PlayerNameAlias, PlayerPhoto
 from app.models.standings import Player
-from app.services.images import ImageStorage, save_asset
+from app.services.images import ImageStorage, save_asset, withdraw_asset
 from app.services.player_photos import (
     CHANGES,
     DATES_PER_QUERY,
     FILES_PER_QUERY,
+    OUTSIDE_UNREVIEWED,
     QIDS_PER_QUERY,
+    REVIEW_PENDING,
     TITLES_PER_QUERY,
     Candidate,
     FileCredit,
@@ -38,6 +51,8 @@ from app.services.player_photos import (
     Wikimedia,
     WikimediaError,
     clean_alias,
+    depicts_someone_else,
+    judge_crop,
     judge_file,
     match_player,
 )
@@ -53,6 +68,9 @@ COMMIT_EVERY = 25
 # Candidate files judged per player (an item rarely has more than a few images).
 MAX_FILES_PER_PLAYER = 10
 
+# Take-down reason of the audit; only a take-down with this reason is replaced by the job.
+AUDIT_REASON = "자동 점검: 사진 속 인물이 다른 선수로 표시됨"
+
 # Everyone whose photo a screen can show (guide §6 '이미지' photo paths).
 SHOWN_PLAYERS = text("""
     SELECT player_id FROM squad_members
@@ -64,7 +82,9 @@ SHOWN_PLAYERS = text("""
 """)
 
 
-def _targets(session: Session, params: dict, now: datetime) -> list[Player]:
+def _targets(session: Session, params: dict, now: datetime,
+             also: Iterable[int] = ()) -> list[Player]:
+    """Players to ask now; `also`: players the audit just withdrew, asked in the same run."""
     if "player" in params:
         ids = {int(params["player"])}
     else:
@@ -80,6 +100,7 @@ def _targets(session: Session, params: dict, now: datetime) -> list[Player]:
                 PlayerPhoto.player_id.is_(None),
                 (PlayerPhoto.status != "matched")
                 & (PlayerPhoto.checked_at < now - timedelta(days=recheck_days)),
+                Player.id.in_(list(also)),
             )
         )
         .order_by(Player.id)
@@ -160,6 +181,10 @@ def sync_player_photos(ctx: JobContext) -> None:
     wiki = Wikimedia()
     counts: dict[str, int] = defaultdict(int)
     try:
+        if str(params.get("audit", "")) == "1":
+            withdrawn = _audit_kept(session, wiki, now, params)
+            counts["withdrawn"] = len(withdrawn)
+            players = _targets(session, params, now, also=withdrawn)
         if players:
             _collect_photos(session, wiki, players, now, counts)
         counts["named"] = _collect_names(session, wiki, now, params)
@@ -206,15 +231,24 @@ def _collect_photos(session: Session, wiki: Wikimedia, players: list[Player], no
         storage.ensure_bucket()
         for batch in _file_batches(matched):
             time.sleep(COMMONS_INTERVAL)
-            pages = wiki.files(f for _, item in batch for f in _files_of(item))
+            names = [f for _, item in batch for f in _files_of(item)]
+            pages = wiki.files(names)
+            time.sleep(COMMONS_INTERVAL)
+            depicts = wiki.depictions(names)
+            people = _people(wiki, depicts)
             for index, (player, item) in enumerate(batch, 1):
+                seen = _Seen(pages, depicts, people, item.qid, _names(player))
                 credit, reasons = None, []
                 for name in _files_of(item):
-                    judged = judge_file(pages[name]) if name in pages else "file missing"
+                    judged = seen.judge(name)
                     if isinstance(judged, FileCredit):
                         credit = judged
                         break
                     reasons.append(judged)
+                if credit is None:
+                    credit, route = _other_routes(wiki, player, item, seen, reasons)
+                    if credit is not None:
+                        counts[route] += 1
                 if credit is None:
                     _record(session, player.id, "no_photo", now, qid=item.qid,
                             note="; ".join(reasons))
@@ -223,20 +257,121 @@ def _collect_photos(session: Session, wiki: Wikimedia, players: list[Player], no
                 time.sleep(COMMONS_INTERVAL)
                 try:
                     data, content_type = wiki.thumbnail(credit.thumb_url)
-                    save_asset(session, storage, kind="player_photo", subject=str(player.id),
-                               source_url=credit.source_page, data=data,
-                               content_type=content_type, now=now)
+                    # Only players without a kept photo are asked: an asset they still have
+                    # was withdrawn by the audit and may be replaced (a person's take-down
+                    # never is).
+                    saved = save_asset(session, storage, kind="player_photo",
+                                       subject=str(player.id), source_url=credit.source_page,
+                                       data=data, content_type=content_type, replace=True,
+                                       replace_blocked=AUDIT_REASON, now=now)
                 except ValueError as exc:  # unexpected type or size: keep the placeholder
                     _record(session, player.id, "no_photo", now, qid=item.qid, note=str(exc))
                     counts["no_photo"] += 1
                     continue
-                _record(session, player.id, "matched", now, qid=item.qid, credit=credit)
+                if not saved.stored:
+                    # Taken down meanwhile (by a person) or kept by another run: the credit
+                    # is recorded only together with the file it belongs to.
+                    _record(session, player.id, "no_photo", now, qid=item.qid,
+                            note="image asset not replaced (taken down or kept)")
+                    counts["not_stored"] += 1
+                    continue
+                _record(session, player.id, "matched", now, qid=item.qid, credit=credit,
+                        note=f"원본 검수: {credit.original_page}" if credit.original_page else None)
                 counts["matched"] += 1
                 if index % COMMIT_EVERY == 0:
                     session.commit()
             session.commit()
     finally:
         storage.close()
+
+
+def _people(wiki: Wikimedia, depicts: dict[str, set[str]]) -> dict[str, set[str]]:
+    """Every item these files depict that is a person, with their names (asked only when there
+    are any). Our own players are included: in one batch, A's photo may depict B (Codex 검토);
+    each file is then judged against its own player only."""
+    depicted = {q for found in depicts.values() for q in found}
+    if not depicted:
+        return {}
+    time.sleep(COMMONS_INTERVAL)
+    return wiki.people(depicted)
+
+
+@dataclass
+class _Seen:
+    """What Commons told us about one batch's files, judged for one matched player."""
+
+    pages: dict[str, dict]
+    depicts: dict[str, set[str]]
+    people: dict[str, set[str]]
+    qid: str
+    player: PlayerNames
+
+    def judge(self, name: str) -> FileCredit | str:
+        """Refused when it is another person's photo (a wrong Wikidata image), otherwise by
+        the license rules."""
+        if depicts_someone_else(self.depicts.get(name, set()), self.people, self.qid, name,
+                                self.player):
+            return "depicts someone else"
+        return judge_file(self.pages[name]) if name in self.pages else "file missing"
+
+
+def _audit_kept(session: Session, wiki: Wikimedia, now: datetime, params: dict) -> list[int]:
+    """Kept photos on screen checked with the depicts test. A failing one is taken down
+    (AUDIT_REASON) only while it is still the active file checked, and only then is its row set
+    to no_photo. Returns the players withdrawn (asked again in the same run)."""
+    query = (select(PlayerPhoto.player_id, PlayerPhoto.wikidata_qid, PlayerPhoto.commons_file,
+                    Player.name, Player.firstname, Player.lastname, ImageAsset.sha256)
+             .join(Player, Player.id == PlayerPhoto.player_id)
+             .join(ImageAsset, (ImageAsset.kind == "player_photo")
+                   & (ImageAsset.subject == cast(PlayerPhoto.player_id, Text)))
+             .where(PlayerPhoto.status == "matched", ImageAsset.status == "active")
+             .order_by(PlayerPhoto.player_id))
+    if "player" in params:
+        query = query.where(PlayerPhoto.player_id == int(params["player"]))
+    rows = session.execute(query).all()
+    withdrawn: list[int] = []
+    for start in range(0, len(rows), FILES_PER_QUERY):
+        chunk = rows[start:start + FILES_PER_QUERY]
+        time.sleep(COMMONS_INTERVAL)
+        depicts = wiki.depictions(row.commons_file for row in chunk)
+        people = _people(wiki, depicts)
+        for row in chunk:
+            player = PlayerNames(row.name, row.firstname, row.lastname)
+            if not depicts_someone_else(depicts.get(row.commons_file, set()), people,
+                                        row.wikidata_qid, row.commons_file, player):
+                continue
+            if not withdraw_asset(session, "player_photo", str(row.player_id), row.sha256,
+                                  AUDIT_REASON, now=now):
+                continue  # taken down or replaced meanwhile: left as it is
+            _record(session, row.player_id, "no_photo", now, qid=row.wikidata_qid,
+                    note=f"depicts someone else (audit): {row.commons_file}")
+            withdrawn.append(row.player_id)
+        session.commit()
+    return withdrawn
+
+
+def _other_routes(wiki: Wikimedia, player: Player, item: Candidate, seen: _Seen,
+                  reasons: list[str]) -> tuple[FileCredit | None, str]:
+    """A photo of the same matched item by another route, or None (reasons get why).
+
+    A refused outside-source image (or one whose review is pending) that is a crop: its
+    original's passed review covers it (`judge_crop`)."""
+    pages = seen.pages
+    outside = [n for n in _files_of(item)
+               if seen.judge(n) in (OUTSIDE_UNREVIEWED, REVIEW_PENDING)]
+    if outside:
+        time.sleep(COMMONS_INTERVAL)
+        crops = wiki.originals(outside)
+        if crops:
+            time.sleep(COMMONS_INTERVAL)
+            originals = wiki.files(set(crops.values()))
+            for name, original in crops.items():
+                judged = (judge_crop(pages[name], originals[original]) if original in originals
+                          else "original missing")
+                if isinstance(judged, FileCredit):
+                    return judged, "via_original"
+                reasons.append(judged)
+    return None, ""
 
 
 def _collect_names(session: Session, wiki: Wikimedia, now: datetime, params: dict) -> int:
