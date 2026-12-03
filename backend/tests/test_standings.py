@@ -12,6 +12,7 @@ from app.services.standings import (
     parse_player_pages,
     parse_standings,
     parse_top_list,
+    shared_ranks,
     table_fixtures,
 )
 from app.sync.registry import JobPartialFailure
@@ -218,12 +219,23 @@ def test_saves_sum_clubs_exclude_missing_and_share_ranks():
         SavesLine(5, 16, None, 0),
     ]
     ranked, excluded = aggregate_saves(lines)
+    # Equal saves share the rank; within the tie the keeper with fewer appearances comes first
+    # (keeper 1: 10, keeper 2: 5 + 8 = 13; user decision 2026-12-04).
     assert [(r.player_id, r.saves, r.rank, r.tied) for r in ranked] == [
         (1, 12, 1, True), (2, 12, 1, True), (4, 8, 3, False),
     ]
     assert excluded == {3, 5}
     # The shown club of a two-club keeper is the one with more appearances.
     assert ranked[1].team_id == 12
+    fewer = aggregate_saves([SavesLine(1, 10, 12, 15), SavesLine(2, 11, 12, 9),
+                             SavesLine(3, 12, 12, None)])[0]
+    assert [(r.player_id, r.rank) for r in fewer] == [(2, 1), (1, 1), (3, 1)]
+
+
+def test_every_list_shares_the_rank_of_an_equal_record():
+    # 7, 7, 9 (user decision 2026-12-04); a missing value keeps its place, never tied.
+    assert shared_ranks([11, 7, 6, 6, 5, None, 5]) == [
+        (1, False), (2, False), (3, True), (3, True), (5, True), (6, False), (5, True)]
 
 
 class _State:

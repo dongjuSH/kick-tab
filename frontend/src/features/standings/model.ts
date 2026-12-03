@@ -145,11 +145,6 @@ export function dataStatus(
   return empty ? "empty" : "ready";
 }
 
-/** "공동 2" for a shared saves rank (Figma 57:599), otherwise the rank. */
-export function rankText(rank: number, tied: boolean): string {
-  return tied ? `공동 ${rank}` : String(rank);
-}
-
 /**
  * One row per leg the tie needs. A leg's number comes from the API (`leg`), given only when
  * every leg is stored: a single stored match may be the first or the second leg, so it is

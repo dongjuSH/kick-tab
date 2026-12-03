@@ -136,7 +136,8 @@ def test_an_own_work_cc_by_sa_photo_is_used_with_its_full_credit():
         ({"license_code": "cc-by-nc-sa-4.0"}, "license not allowed"),
         ({"license_code": "cc-by-nd-4.0"}, "license not allowed"),
         ({"credit": "https://www.flickr.com/photos/x/1"}, "outside source"),
-        ({"credit": "YouTube", "categories": ["Category:Flickr review needed"]}, "doubt"),
+        ({"credit": "YouTube", "categories": ["Category:Flickr review needed"]}, "pending"),
+        ({"categories": ["Category:License review failed"]}, "doubt"),
         ({"categories": ["Category:Deletion requests December 2026"]}, "doubt"),
         ({"mime": "image/svg+xml"}, "not a photo"),
         ({"thumburl": "https://evil.example/x.jpg"}, "no thumbnail"),
@@ -214,7 +215,7 @@ def test_job_matches_checks_licenses_and_keeps_one_photo(monkeypatch):
         (pid, status, kw.get("qid"), kw["credit"].file if kw.get("credit") else None)))
     saved: list[tuple] = []
     monkeypatch.setattr(job, "save_asset", lambda session, storage, **kw: saved.append(
-        (kw["kind"], kw["subject"], kw["content_type"])))
+        (kw["kind"], kw["subject"], kw["content_type"])) or SimpleNamespace(stored=True))
     monkeypatch.setattr(job, "ImageStorage", lambda: SimpleNamespace(
         ensure_bucket=lambda: False, close=lambda: None))
 
@@ -235,6 +236,12 @@ def test_job_matches_checks_licenses_and_keeps_one_photo(monkeypatch):
 
         def thumbnail(self, url):
             return b"jpeg", "image/jpeg"
+
+        def depictions(self, names):
+            return {}
+
+        def originals(self, names):
+            return {}
 
         def close(self):
             pass
@@ -365,7 +372,7 @@ def test_an_unknown_author_cannot_be_credited(artist):
 def test_unreviewed_is_not_a_review_and_the_source_page_is_required():
     unreviewed = page(credit="https://www.flickr.com/photos/x/1",
                       categories=["Category:Unreviewed files from Flickr"])
-    assert "doubt" in judge_file(unreviewed)
+    assert judge_file(unreviewed) == pp.REVIEW_PENDING  # still refused, a review is pending
     vague = page(credit="https://www.flickr.com/photos/x/1",
                  categories=["Category:Files reviewed elsewhere"])
     assert "outside source" in judge_file(vague)
@@ -400,6 +407,260 @@ def test_negative_wording_is_never_taken_as_own_work_or_a_review():
     assert "outside source" in judge_file(not_own)
     not_reviewed = page(credit="https://www.flickr.com/photos/x/1",
                         categories=["Category:Files not reviewed by a license reviewer"])
-    assert "doubt" in judge_file(not_reviewed)
+    assert judge_file(not_reviewed) == pp.REVIEW_PENDING
     own = page(credit="Own work, cropped by the uploader")
     assert isinstance(judge_file(own), FileCredit)
+
+
+def test_commons_own_work_templates_count_as_own_work():
+    # {{Self-photographed}} / {{Own}} in any language open the credit with `int-own-work`.
+    for credit in ('<span class="int-own-work">Self-photographed</span>',
+                   '<span class="int-own-work" lang="de">Eigenes Werk</span>'):
+        assert isinstance(judge_file(page(credit=credit)), FileCredit)
+    # The span elsewhere in the credit is not enough.
+    later = page(credit='Cropped from <span class="int-own-work">Own work</span> by someone else')
+    assert "outside source" in judge_file(later)
+
+
+# --- 2026-12-04: more players, same accuracy (crops of reviewed originals, Codex 검토 반영) ----
+
+def test_the_one_original_of_a_crop_is_read_from_its_page():
+    full = "Ben White 2018 full.jpg"
+    assert pp.extracted_from("{{Extracted from|1=Ben White 2018 full.jpg}}") == full
+    assert pp.extracted_from("{{extracted from|File:kerkez_2023.png|x}}") == "Kerkez 2023.png"
+    assert pp.extracted_from("{{Cropped|1=A.jpg}} {{ExtractedFrom|a.jpg}}") == "A.jpg"  # aliases
+    assert pp.extracted_from("|source={{own}}") is None
+    # A comment never names the original, and two different originals name none.
+    hidden = "<!-- {{Extracted from|Old.jpg}} -->"
+    assert pp.extracted_from(hidden + "{{Extracted from|New.jpg}}") == "New.jpg"
+    assert pp.extracted_from(hidden) is None
+    assert pp.extracted_from("{{Extracted from|A.jpg}}{{Extracted from|B.jpg}}") is None
+
+
+REVIEWED = ["Category:Flickr images reviewed by FlickreviewR 2"]
+
+
+def credited(author="Bryan Berlin", **kw):
+    result = page(**kw)
+    result["imageinfo"][0]["extmetadata"]["Artist"] = {"value": author}
+    return result
+
+
+def test_a_crop_is_covered_by_its_reviewed_original_only():
+    reviewed = page(credit="Flickr", categories=REVIEWED)
+    crop = page(credit="https://www.flickr.com/photos/x/1")
+    assert judge_file(crop) == pp.OUTSIDE_UNREVIEWED
+    taken = pp.judge_crop(crop, reviewed)
+    assert isinstance(taken, FileCredit)
+    assert taken.original_page.endswith("File:Player.jpg")  # the evidence is kept
+    # The crop's own pending review is covered too; a failed one never is.
+    pending = page(credit="Flickr", categories=["Category:License review needed"])
+    assert judge_file(pending) == pp.REVIEW_PENDING
+    assert isinstance(pp.judge_crop(pending, reviewed), FileCredit)
+    assert "doubt" in pp.judge_crop(page(categories=["Category:License review failed"]), reviewed)
+    assert "original refused" in pp.judge_crop(crop, page(credit="https://www.flickr.com/x"))
+
+
+def test_a_crop_keeps_the_full_license_and_the_photographers_credit():
+    reviewed = page(credit="Flickr", categories=REVIEWED)
+    differs = "license differs from original"
+    assert pp.judge_crop(page("cc-by-2.0", credit="Flickr"), reviewed) == differs
+    # The same version ported to another country is another license.
+    ported = page("cc-by-sa-3.0-de", categories=REVIEWED)
+    assert pp.judge_crop(page("cc-by-sa-3.0", credit="Flickr"), ported) == differs
+    # Only the person who cropped it is credited: the photographer is missing.
+    cropper_only = credited("Cropper", credit="Flickr")
+    assert pp.judge_crop(cropper_only, reviewed) == "original author not credited"
+    both = credited("Bryan Berlin, cropped by Cropper", credit="Flickr")
+    assert isinstance(pp.judge_crop(both, reviewed), FileCredit)
+
+
+def depicting(title, *qids):
+    return {"title": f"File:{title}", "statements": {"P180": [
+        {"mainsnak": {"datavalue": {"value": {"id": q}}}} for q in qids]}}
+
+
+def test_another_persons_photo_on_the_players_item_is_refused():
+    saliakas = PlayerNames("M. Saliakas", "Manolis", "Saliakas")
+    people = {"Q26953132": {"Chris Willock"}, "Q2": {"Background Player"}}
+    # Wikidata gave Saliakas 'Chris Willock.jpg', which depicts Chris Willock.
+    assert pp.depicts_someone_else({"Q26953132"}, people, "Q1", "Chris Willock.jpg", saliakas)
+    assert pp.depicts_someone_else({"Q26953132"}, people, "Q1", "ChrisWillock2015.jpg", saliakas)
+    # People in the background of a photo named after nobody, a file naming our player in
+    # full, a file that also depicts him and generic values are all kept.
+    assert not pp.depicts_someone_else({"Q2"}, people, "Q1", "Salzburg v Sturm 56.jpg", saliakas)
+    assert not pp.depicts_someone_else({"Q26953132"}, people, "Q1",
+                                       "Chris Willock and Manolis Saliakas.jpg", saliakas)
+    assert not pp.depicts_someone_else({"Q1", "Q26953132"}, people, "Q1", "Chris Willock.jpg",
+                                       saliakas)
+    assert not pp.depicts_someone_else({"Q937857"}, people, "Q1", "Chris Willock.jpg", saliakas)
+
+
+def test_a_shared_surname_does_not_hide_another_persons_photo():
+    # Codex 검토: 'Tyler Fletcher.jpg' must not pass as Jack Fletcher's photo.
+    jack = PlayerNames("J. Fletcher", "Jack", "Fletcher")
+    people = {"Q137384640": {"Tyler Fletcher"}}
+    assert pp.depicts_someone_else({"Q137384640"}, people, "Q1", "Tyler Fletcher.jpg", jack)
+    assert not pp.depicts_someone_else({"Q137384640"}, people, "Q1",
+                                       "Jack and Tyler Fletcher.jpg", jack)
+
+
+def test_commons_answers_are_parsed_for_crops_redirects_depicts_and_people():
+    def handler(request: httpx.Request) -> httpx.Response:
+        params = request.url.params
+        if params.get("prop") == "revisions":
+            return httpx.Response(200, json={"query": {
+                "normalized": [{"from": "File:A_b.jpg", "to": "File:A b.jpg"}],
+                "pages": [{"title": "File:A b.jpg", "revisions": [{"slots": {"main": {
+                    "content": "{{Extracted from|1=A full.jpg}}"}}}]}]}})
+        if params.get("prop") == "imageinfo|categories":
+            assert params["redirects"] == "1"
+            return httpx.Response(200, json={"query": {
+                "redirects": [{"from": "File:Old.jpg", "to": "File:New.jpg"}],
+                "pages": [{"title": "File:New.jpg", "imageinfo": [{"mime": "image/jpeg"}]}]}})
+        if params.get("sites") == "commonswiki":
+            return httpx.Response(200, json={"entities": {
+                "M5": depicting("A b.jpg", "Q7"), "-1": {"title": "File:Gone.jpg", "missing": ""}}})
+        return httpx.Response(200, json={"entities": {
+            "Q7": {"labels": {"en": {"value": "Chris Willock"}},
+                   "claims": {"P31": [{"mainsnak": {"datavalue": {"value": {"id": "Q5"}}}}]}},
+            "Q8": {"labels": {}, "claims": {"P31": [
+                {"mainsnak": {"datavalue": {"value": {"id": "Q476028"}}}}]}}}})
+
+    wiki = Wikimedia(transport=httpx.MockTransport(handler))
+    assert wiki.originals(["A_b.jpg"]) == {"A_b.jpg": "A full.jpg"}
+    assert wiki.files(["Old.jpg"])["Old.jpg"]["title"] == "File:New.jpg"  # a renamed file
+    assert wiki.depictions(["A b.jpg", "Gone.jpg"]) == {"A b.jpg": {"Q7"}}
+    assert wiki.people(["Q7", "Q8"]) == {"Q7": {"Chris Willock"}}
+
+
+def _job_env(monkeypatch, players, stored=True):
+    from app.sync import player_photos as job
+
+    monkeypatch.setattr(job, "_targets", lambda *a, **kw: players)
+    monkeypatch.setattr(job.time, "sleep", lambda _: None)
+    records: list[tuple] = []
+    monkeypatch.setattr(job, "_record", lambda s, pid, status, now, **kw: records.append(
+        (pid, status, kw["credit"].file if kw.get("credit") else None, kw.get("note"))))
+    saved: list[dict] = []
+    monkeypatch.setattr(job, "save_asset", lambda session, storage, **kw: saved.append(kw)
+                        or SimpleNamespace(stored=stored))
+    monkeypatch.setattr(job, "ImageStorage", lambda: SimpleNamespace(
+        ensure_bucket=lambda: False, close=lambda: None))
+    monkeypatch.setattr(job, "_collect_names", lambda *a: 0)
+    return job, records, saved
+
+
+def named(title, **kw):
+    result = page(**kw)
+    result["title"] = f"File:{title}"
+    result["imageinfo"][0]["descriptionurl"] = f"https://commons.wikimedia.org/wiki/File:{title}"
+    return result
+
+
+FLICKR = "https://www.flickr.com/photos/x/1"
+
+
+class BatchWiki:
+    """White's crop of a reviewed original; Saliakas's item also carries Willock's photo; in
+    the same batch Willock is our own player (Codex 검토: the batch's players are people too)."""
+
+    requests = 0
+    known = {"Ben White 2018.jpg": named("Ben White 2018.jpg", credit=FLICKR),
+             "BHA v Nantes 34.jpg": named("BHA v Nantes 34.jpg", credit="Flickr",
+                                          categories=REVIEWED),
+             "Chris Willock.jpg": named("Chris Willock.jpg"),
+             "Saliakas.jpg": named("Saliakas.jpg")}
+
+    def candidates(self, dates):
+        return {date(1997, 10, 8): {"Q1": Candidate("Q1", {"Ben White"}, {"Ben White 2018.jpg"})},
+                date(1996, 9, 12): {"Q2": Candidate("Q2", {"Manolis Saliakas"},
+                                                    {"Chris Willock.jpg", "Saliakas.jpg"})},
+                date(1998, 2, 20): {"Q3": Candidate("Q3", {"Chris Willock"}, {"Willock 2.jpg"})}}
+
+    def files(self, names):
+        return {n: self.known[n] for n in names if n in self.known}
+
+    def depictions(self, names):
+        return {"Chris Willock.jpg": {"Q3"}}
+
+    def people(self, qids):
+        assert "Q3" in qids  # asked although Q3 is a player of this batch
+        return {"Q3": {"Chris Willock"}}
+
+    def originals(self, names):
+        return {n: "BHA v Nantes 34.jpg" for n in names if n == "Ben White 2018.jpg"}
+
+    def thumbnail(self, url):
+        return b"jpeg", "image/jpeg"
+
+    def close(self):
+        pass
+
+
+def _batch_players():
+    return [SimpleNamespace(id=1, name="B. White", firstname="Benjamin", lastname="White",
+                            birth_date=date(1997, 10, 8)),
+            SimpleNamespace(id=2, name="M. Saliakas", firstname="Manolis", lastname="Saliakas",
+                            birth_date=date(1996, 9, 12)),
+            SimpleNamespace(id=3, name="C. Willock", firstname="Chris", lastname="Willock",
+                            birth_date=date(1998, 2, 20))]
+
+
+def test_job_takes_a_crops_reviewed_original_and_refuses_another_persons_photo(monkeypatch):
+    from app.sync.registry import JobContext
+
+    job, records, saved = _job_env(monkeypatch, _batch_players())
+    monkeypatch.setattr(job, "Wikimedia", BatchWiki)
+    job.sync_player_photos(JobContext(session=SimpleNamespace(commit=lambda: None), params={}))
+
+    assert sorted(records)[:2] == [
+        (1, "matched", "Ben White 2018.jpg",  # the crop with its own credit, original kept
+         "원본 검수: https://commons.wikimedia.org/wiki/File:BHA v Nantes 34.jpg"),
+        (2, "matched", "Saliakas.jpg", None),  # not Willock's photo, though it sorts first
+    ]
+    assert all(kw["replace"] and kw["replace_blocked"] == job.AUDIT_REASON for kw in saved)
+
+
+def test_a_credit_is_recorded_only_with_its_stored_file(monkeypatch):
+    from app.sync.registry import JobContext
+
+    job, records, _ = _job_env(monkeypatch, _batch_players()[:1], stored=False)
+    monkeypatch.setattr(job, "Wikimedia", BatchWiki)
+    job.sync_player_photos(JobContext(session=SimpleNamespace(commit=lambda: None), params={}))
+    assert records == [(1, "no_photo", None, "image asset not replaced (taken down or kept)")]
+
+
+def test_audit_withdraws_only_the_active_file_it_checked_and_asks_again(monkeypatch):
+    from app.sync import player_photos as job
+    from app.sync.registry import JobContext
+
+    monkeypatch.setattr(job.time, "sleep", lambda _: None)
+    row = lambda pid, qid, file, name, first, last: SimpleNamespace(  # noqa: E731
+        player_id=pid, wikidata_qid=qid, commons_file=file, name=name, firstname=first,
+        lastname=last, sha256=f"sha{pid}")
+    rows = [row(2, "Q2", "Chris Willock.jpg", "M. Saliakas", "Manolis", "Saliakas"),
+            row(3, "Q3", "Salzburg v Sturm 56.jpg", "K. Adeyemi", "Karim", "Adeyemi"),
+            row(4, "Q4", "Chris Willock.jpg", "X. Other", "Xavi", "Other")]
+    withdrawn, records, asked = [], [], []
+    # Player 4's file was taken down by a person meanwhile: the conditional take-down fails.
+    monkeypatch.setattr(job, "withdraw_asset", lambda s, kind, subject, sha, reason, now:
+                        withdrawn.append((subject, sha, reason)) or subject != "4")
+    monkeypatch.setattr(job, "_record",
+                        lambda s, pid, status, now, **kw: records.append((pid, status)))
+    monkeypatch.setattr(job, "_targets",
+                        lambda s, params, now, also=(): asked.append(list(also)) or [])
+    monkeypatch.setattr(job, "_collect_names", lambda *a: 0)
+    wiki = SimpleNamespace(
+        requests=0, close=lambda: None,
+        depictions=lambda names: {"Chris Willock.jpg": {"Q26953132"},
+                                  "Salzburg v Sturm 56.jpg": {"Q33129609"}},
+        people=lambda qids: {"Q26953132": {"Chris Willock"}, "Q33129609": {"Brenden Aaronson"}})
+    monkeypatch.setattr(job, "Wikimedia", lambda: wiki)
+    session = SimpleNamespace(commit=lambda: None,
+                              execute=lambda q: SimpleNamespace(all=lambda: rows))
+    job.sync_player_photos(JobContext(session=session, params={"audit": "1"}))
+
+    assert withdrawn == [("2", "sha2", job.AUDIT_REASON), ("4", "sha4", job.AUDIT_REASON)]
+    assert records == [(2, "no_photo")]  # player 4 left as the person left it
+    assert asked == [[], [2]]  # the withdrawn player is asked again in the same run

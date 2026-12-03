@@ -81,6 +81,52 @@ def test_a_chosen_asset_is_kept_and_take_down_is_per_subject(session):
     assert not set_blocked(session, "crest", f"{subject}-missing", "없음")
 
 
+def test_only_the_jobs_own_take_down_is_replaced(session):
+    """The player photo audit withdraws a wrong photo with its own reason; a later correct
+    photo may replace that take-down, never one a person made (2026-12-04)."""
+    from app.services.images import load_active_urls, save_asset, set_blocked
+
+    storage = FakeStorage()
+    own, person = f"test-{uuid.uuid4().hex[:8]}", f"test-{uuid.uuid4().hex[:8]}"
+    for subject in (own, person):
+        save_asset(session, storage, kind="player_photo", subject=subject,
+                   source_url="https://x/1", data=b"wrong", content_type="image/jpeg", now=NOW)
+    set_blocked(session, "player_photo", own, "자동 점검", now=NOW)
+    set_blocked(session, "player_photo", person, "본인 요청", now=NOW)
+    for subject in (own, person):
+        save_asset(session, storage, kind="player_photo", subject=subject,
+                   source_url="https://x/2", data=b"right", content_type="image/jpeg",
+                   replace=True, replace_blocked="자동 점검", now=NOW)
+    urls = load_active_urls(session)
+    assert urls[("player_photo", own)].endswith(hashlib.sha256(b"right").hexdigest())
+    assert ("player_photo", person) not in urls
+
+
+def test_a_job_withdraws_only_the_active_file_it_checked(session):
+    """The audit's take-down (Codex 검토): only while the asset is still the active file it
+    checked; a person's take-down keeps its reason and a replaced file is left alone."""
+    from app.models.image_asset import ImageAsset
+    from app.services.images import save_asset, set_blocked, withdraw_asset
+
+    storage = FakeStorage()
+    checked = hashlib.sha256(b"checked").hexdigest()
+    active, person, replaced = (f"test-{uuid.uuid4().hex[:8]}" for _ in range(3))
+    for subject in (active, person, replaced):
+        save_asset(session, storage, kind="player_photo", subject=subject,
+                   source_url="https://x/1", data=b"checked", content_type="image/jpeg", now=NOW)
+    set_blocked(session, "player_photo", person, "본인 요청", now=NOW)
+    save_asset(session, storage, kind="player_photo", subject=replaced, source_url="https://x/2",
+               data=b"newer", content_type="image/jpeg", replace=True, now=NOW)
+
+    assert withdraw_asset(session, "player_photo", active, checked, "자동 점검", now=NOW)
+    assert not withdraw_asset(session, "player_photo", person, checked, "자동 점검", now=NOW)
+    assert not withdraw_asset(session, "player_photo", replaced, checked, "자동 점검", now=NOW)
+    reasons = {a.subject: (a.status, a.blocked_reason) for a in session.query(ImageAsset).filter(
+        ImageAsset.subject.in_([active, person, replaced]))}
+    assert reasons == {active: ("blocked", "자동 점검"), person: ("blocked", "본인 요청"),
+                       replaced: ("active", None)}
+
+
 def test_unsupported_or_oversized_files_are_refused(session):
     from app.services.images import MAX_BYTES, save_asset
 

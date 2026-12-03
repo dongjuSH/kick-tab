@@ -5,6 +5,13 @@ matching name -> the item's image (P18) -> the Commons file, used only when its 
 an allowed license, an author and, for files from outside sources (Flickr, YouTube...), a
 passed license review. Wikidata having an image is never taken as permission by itself.
 
+When every image of the item is refused, a crop of an outside-source photo whose review is
+missing or pending ({{Extracted from|…}} and its aliases, one original only) passes when the
+original passes every rule, the crop credits the original's author and both carry the same
+full license (version and port) — the original's review covers the crop (2026-12-04 사용자
+결정, Codex 검토 반영: 매칭 정확도 우선, 가능한 많이). The match itself (birth date + name) is
+never relaxed, and a file that is another person's photo is refused (`depicts_someone_else`).
+
 Allowed (user decision 2026-12-01): CC BY, CC BY-SA (any version, ported versions too) and
 CC0. Plain "public domain" claims, missing authors and outside-source files whose review is
 needed, failed or missing are left out; the player keeps the placeholder.
@@ -17,7 +24,7 @@ import html
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
 from urllib.parse import unquote, urlsplit, urlunsplit
@@ -29,6 +36,7 @@ from app.services.images import ImageRefused, fetch_image
 USER_AGENT = "KickTab (https://kicktab.app)"
 SPARQL_URL = "https://query.wikidata.org/sparql"
 COMMONS_API = "https://commons.wikimedia.org/w/api.php"
+WIKIDATA_API = "https://www.wikidata.org/w/api.php"
 KOWIKI_API = "https://ko.wikipedia.org/w/api.php"
 KOWIKI = "https://ko.wikipedia.org/"
 QIDS_PER_QUERY = 100
@@ -64,6 +72,26 @@ _UNKNOWN_AUTHOR = re.compile(
     re.IGNORECASE,
 )
 COMMONS_FILE_PAGE = "https://commons.wikimedia.org/wiki/File:"
+# The credit as Commons's own-work templates render it: it must open with this span.
+_OWN_WORK_SPAN = re.compile(r'<span\b[^>]*\bclass="[^"]*\bint-own-work\b')
+OUTSIDE_UNREVIEWED = "outside source without license review"
+REVIEW_PENDING = "license review pending"
+# Doubt marks that only say a review has not been done yet …
+PENDING_MARKS = ("review needed", "needing review", "needing human review", "unreviewed",
+                 "not reviewed", "not yet reviewed")
+# … unless the same category also says something worse.
+HARD_DOUBT_MARKS = ("failed", "deletion", "copyright violation", "no permission",
+                    "missing permission", "no source", "possibly unfree", "unknown author")
+# {{Extracted from|1=Original.jpg}} on a crop's description page, with the template's aliases
+# on Commons (Template:Extracted from and the pages redirecting to it).
+_EXTRACTED_FROM = re.compile(
+    r"\{\{\s*(?:extracted[ _]?from|extracted[ _]image|image[ _]extracted[ _]from|ef|efrom|"
+    r"cropped(?:[ _]from)?)\s*\|\s*(?:1\s*=\s*)?([^|{}\n]+?)\s*[|}]",
+    re.IGNORECASE,
+)
+# Wikitext that is not shown: comments and nowiki spans never name an original.
+_HIDDEN = re.compile(r"<!--.*?-->|<nowiki>.*?</nowiki>", re.IGNORECASE | re.DOTALL)
+_QID = re.compile(r"Q\d+")
 _LICENSE_RE = re.compile(r"cc-(by|by-sa)-(\d(?:\.\d)?)(?:-[a-z]{2,})?")
 _LETTERS = str.maketrans({"ø": "o", "đ": "d", "ł": "l", "ß": "ss", "æ": "ae", "œ": "oe",
                           "ı": "i", "þ": "th", "ð": "d"})
@@ -73,13 +101,17 @@ class WikimediaError(Exception):
     """Wikidata or Commons refused or failed; the job stops and keeps what it saved."""
 
 
-def name_tokens(text: str | None) -> set[str]:
-    """Lower-case words without accents: 'Kovačić' -> {'kovacic'}."""
+def _ordered_tokens(text: str | None) -> list[str]:
     if not text:
-        return set()
+        return []
     plain = unicodedata.normalize("NFKD", html.unescape(text).casefold().translate(_LETTERS))
     plain = "".join(ch for ch in plain if not unicodedata.combining(ch))
-    return {t for t in re.split(r"[^a-z0-9]+", plain) if t}
+    return [t for t in re.split(r"[^a-z0-9]+", plain) if t]
+
+
+def name_tokens(text: str | None) -> set[str]:
+    """Lower-case words without accents: 'Kovačić' -> {'kovacic'}."""
+    return set(_ordered_tokens(text))
 
 
 @dataclass(frozen=True)
@@ -201,6 +233,8 @@ class FileCredit:
     license_version: str
     license_url: str
     thumb_url: str
+    # A crop shown on its original's review: the original's page, kept as the evidence.
+    original_page: str | None = None
 
 
 def _text(value: str | None) -> str:
@@ -225,8 +259,9 @@ def _license(code: str, url: str) -> tuple[str, str, str] | None:
     return f"CC {match.group(1).upper()}", match.group(2), url
 
 
-def judge_file(page: Mapping[str, Any]) -> FileCredit | str:
-    """The credit of a Commons file we may show, or the reason we may not (safe text)."""
+def judge_file(page: Mapping[str, Any], *, source_reviewed: bool = False) -> FileCredit | str:
+    """The credit of a Commons file we may show, or the reason we may not (safe text).
+    `source_reviewed`: only for a crop whose original passed (`judge_crop`)."""
     info = (page.get("imageinfo") or [{}])[0]
     meta = info.get("extmetadata") or {}
 
@@ -249,13 +284,24 @@ def judge_file(page: Mapping[str, Any]) -> FileCredit | str:
     if not source_page.startswith(COMMONS_FILE_PAGE):
         return "no source page"
     categories = [c.lower() for c in page.get("categories_all", [])]
-    if any(mark in c for c in categories for mark in DOUBT_MARKS):
+    doubts = [c for c in categories if any(mark in c for mark in DOUBT_MARKS)]
+    # A review still to be done ('License review needed') is not a failed one: a crop whose
+    # original passed its review is covered by it (`judge_crop`). Anything else stays refused.
+    pending = [c for c in doubts if any(mark in c for mark in PENDING_MARKS)
+               and not any(mark in c for mark in HARD_DOUBT_MARKS)]
+    if len(pending) < len(doubts):
         return "license in doubt (category)"
+    if pending and not source_reviewed:
+        return REVIEW_PENDING
     # Own work only when the credit says so plainly ('Own work', 'Own work, …'), never a credit
-    # that merely contains the words ('Not own work. Source: …', Codex 지적 N1).
-    own_work = _text(value("Credit")).lower().startswith("own work")
-    if not own_work and not any(mark in c for c in categories for mark in REVIEWED_MARKS):
-        return "outside source without license review"
+    # that merely contains the words ('Not own work. Source: …', Codex 지적 N1). Commons's own-work
+    # templates ({{Own}}, {{Self-photographed}}, any language) open the credit with an
+    # `int-own-work` span: that counts too (2026-12-04 — Foden·Gnabry were refused before).
+    credit = value("Credit").strip()
+    own_work = bool(_OWN_WORK_SPAN.match(credit)) or _text(credit).lower().startswith("own work")
+    reviewed = any(mark in c for c in categories for mark in REVIEWED_MARKS)
+    if not (own_work or reviewed or source_reviewed):
+        return OUTSIDE_UNREVIEWED
     thumb = info.get("thumburl") or ""
     parts = urlsplit(thumb)
     if parts.scheme != "https" or parts.hostname not in THUMB_HOSTS:
@@ -271,6 +317,87 @@ def judge_file(page: Mapping[str, Any]) -> FileCredit | str:
         # Tracking parameters are dropped; the address itself is the standard thumbnail.
         thumb_url=urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
     )
+
+
+def extracted_from(wikitext: str) -> str | None:
+    """The one original a crop names with {{Extracted from|…}} or an alias ('File:' and
+    underscores dropped). None when there is none, it sits in a comment, or the page names
+    more than one original (which of them was cropped is then unclear)."""
+    shown = _HIDDEN.sub(" ", wikitext or "")
+    found = set()
+    for match in _EXTRACTED_FROM.finditer(shown):
+        name = re.sub(r"^(?:file|image)\s*:\s*", "", match.group(1).strip(), flags=re.IGNORECASE)
+        name = name.replace("_", " ").strip()
+        if name:
+            found.add(name[:1].upper() + name[1:])
+    return found.pop() if len(found) == 1 else None
+
+
+def _meta(page: Mapping[str, Any], key: str) -> str:
+    info = (page.get("imageinfo") or [{}])[0]
+    return str(((info.get("extmetadata") or {}).get(key) or {}).get("value") or "")
+
+
+def judge_crop(crop: Mapping[str, Any], original: Mapping[str, Any]) -> FileCredit | str:
+    """A crop of an outside-source photo: shown when its original passes every rule (license,
+    author, passed review), the crop names the original's author and both carry the same full
+    license (version and port: 'cc-by-sa-3.0-de' is not 'cc-by-sa-3.0'). The crop must pass
+    every other rule itself; the credit is the crop's own, with the original's page kept."""
+    source = judge_file(original)
+    if not isinstance(source, FileCredit):
+        return f"original refused ({source})"
+    credit = judge_file(crop, source_reviewed=True)
+    if not isinstance(credit, FileCredit):
+        return credit
+    if _meta(crop, "License").strip().lower() != _meta(original, "License").strip().lower():
+        return "license differs from original"
+    # The photographer must stay credited, not only the person who cropped the photo.
+    author = {t for t in name_tokens(source.author) if len(t) >= 2}
+    if not author or not author <= name_tokens(credit.author):
+        return "original author not credited"
+    return replace(credit, original_page=source.source_page)
+
+
+def depicted(entity: Mapping[str, Any]) -> set[str]:
+    """Items a Commons file's structured data says it depicts (P180); empty when none."""
+    statements = entity.get("statements")
+    claims = statements.get("P180", []) if isinstance(statements, dict) else []
+    found = set()
+    for claim in claims:
+        value = ((claim.get("mainsnak") or {}).get("datavalue") or {}).get("value")
+        if isinstance(value, dict) and value.get("id"):
+            found.add(value["id"])
+    return found
+
+
+def _words_in(file: str) -> tuple[set[str], str]:
+    words = _ordered_tokens(file.rsplit(".", 1)[0])
+    return set(words), "".join(words)
+
+
+def _named(label: str, words: set[str], compact: str) -> bool:
+    """The file name carries this person's first and last name ('Chris Willock',
+    'ChrisWillock'), or a one-word name of 4+ letters as a word."""
+    parts = _ordered_tokens(label)
+    if len(parts) == 1:
+        return len(parts[0]) >= 4 and parts[0] in words
+    first, last = parts[0], parts[-1]
+    return len(first) >= 2 and len(last) >= 3 and first in compact and last in compact
+
+
+def depicts_someone_else(depicts: set[str], people: Mapping[str, set[str]], qid: str,
+                         file: str, player: PlayerNames) -> bool:
+    """The file is another person's photo: Commons says it depicts another person and not our
+    player, and its name carries that person's name while not carrying our player's first
+    name and surname (Wikidata once gave Manolis Saliakas 'Chris Willock.jpg'; 'Tyler
+    Fletcher.jpg' is not Jack Fletcher's photo). Generic depicts values (the club, 'association
+    football player') and people in the background of a photo named after nobody are not
+    reasons to refuse. A check for clear mistakes, not a proof the photo is right."""
+    if qid in depicts or full_name_matches(player, [file.rsplit(".", 1)[0]]):
+        return False
+    words, compact = _words_in(file)
+    return any(_named(label, words, compact)
+               for other in depicts - {qid} for label in people.get(other, ()))
 
 
 @dataclass
@@ -346,17 +473,19 @@ class Wikimedia:
         return parse_candidates(response.json())
 
     def files(self, names: Iterable[str]) -> dict[str, dict[str, Any]]:
-        """File name -> page (imageinfo + every category), following continuation."""
+        """File name -> page (imageinfo + every category), following continuation and file
+        redirects (a renamed file: the page is the file it now points to)."""
         requested = sorted(set(names))
         params: dict[str, str] = {
             "action": "query", "format": "json", "formatversion": "2", "maxlag": "5",
-            "prop": "imageinfo|categories", "cllimit": "max",
+            "redirects": "1", "prop": "imageinfo|categories", "cllimit": "max",
             "iiprop": "url|user|extmetadata|mime", "iiurlwidth": str(THUMB_WIDTH),
             "iiextmetadatafilter": "License|LicenseShortName|LicenseUrl|Artist|Credit|NonFree",
             "titles": "|".join(f"File:{name}" for name in requested),
         }
         pages: dict[str, dict[str, Any]] = {}
         aliases: dict[str, str] = {}
+        moved: dict[str, str] = {}
         cont: dict[str, str] = {}
         while True:
             data = self._send("GET", COMMONS_API, params={**params, **cont}).json()
@@ -365,6 +494,8 @@ class Wikimedia:
             query = data.get("query", {})
             for item in query.get("normalized", []):
                 aliases[item["from"]] = item["to"]
+            for item in query.get("redirects", []):
+                moved[item["from"]] = item["to"]
             for page in query.get("pages", []):
                 kept = pages.setdefault(page["title"], {"title": page["title"],
                                                        "categories_all": []})
@@ -379,8 +510,76 @@ class Wikimedia:
         found = {}
         for name in requested:
             title = aliases.get(f"File:{name}", f"File:{name}")
+            title = moved.get(title, title)
             if title in pages:
                 found[name] = pages[title]
+        return found
+
+    def originals(self, names: Iterable[str]) -> dict[str, str]:
+        """Crop file name -> the original its page names with {{Extracted from|…}} (at most
+        FILES_PER_QUERY names per call)."""
+        requested = sorted(set(names))
+        data = self._send("GET", COMMONS_API, params={
+            "action": "query", "format": "json", "formatversion": "2", "maxlag": "5",
+            "prop": "revisions", "rvprop": "content", "rvslots": "main",
+            "titles": "|".join(f"File:{name}" for name in requested),
+        }).json()
+        if "error" in data:
+            raise WikimediaError(f"commons: {data['error'].get('code', 'error')}")
+        query = data.get("query", {})
+        aliases = {item["to"]: item["from"] for item in query.get("normalized", [])}
+        found = {}
+        for page in query.get("pages", []):
+            revisions = page.get("revisions") or [{}]
+            text = ((revisions[0].get("slots") or {}).get("main") or {}).get("content", "")
+            original = extracted_from(text)
+            name = aliases.get(page["title"], page["title"]).removeprefix("File:")
+            if original and name in requested:
+                found[name] = original
+        return found
+
+    def depictions(self, names: Iterable[str]) -> dict[str, set[str]]:
+        """File name -> items its structured data depicts (at most FILES_PER_QUERY names per
+        call; a file without structured data is left out)."""
+        requested = sorted(set(names))
+        if not requested:
+            return {}
+        data = self._send("GET", COMMONS_API, params={
+            "action": "wbgetentities", "format": "json", "maxlag": "5", "sites": "commonswiki",
+            "titles": "|".join(f"File:{name}" for name in requested),
+        }).json()
+        if "error" in data:
+            raise WikimediaError(f"commons: {data['error'].get('code', 'error')}")
+        wanted = {name.replace("_", " "): name for name in requested}
+        found = {}
+        for entity in (data.get("entities") or {}).values():
+            title = str(entity.get("title") or "").removeprefix("File:").replace("_", " ")
+            if title in wanted and "missing" not in entity:
+                found[wanted[title]] = depicted(entity)
+        return found
+
+    def people(self, qids: Iterable[str]) -> dict[str, set[str]]:
+        """Those of these Wikidata items that are people (P31 = Q5) -> their Latin-script
+        labels, FILES_PER_QUERY at a time through the Wikidata API (lighter on the Query
+        Service than another SPARQL query)."""
+        found: dict[str, set[str]] = {}
+        wanted = sorted({q for q in qids if _QID.fullmatch(q)})
+        for start in range(0, len(wanted), FILES_PER_QUERY):
+            data = self._send("GET", WIKIDATA_API, params={
+                "action": "wbgetentities", "format": "json", "maxlag": "5",
+                "props": "claims|labels", "languages": "|".join(NAME_LANGUAGES),
+                "ids": "|".join(wanted[start:start + FILES_PER_QUERY]),
+            }).json()
+            if "error" in data:
+                raise WikimediaError(f"wikidata: {data['error'].get('code', 'error')}")
+            for qid, entity in (data.get("entities") or {}).items():
+                kinds = {
+                    ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value", {}).get("id")
+                    for c in (entity.get("claims") or {}).get("P31", [])
+                }
+                if "Q5" in kinds:
+                    found[qid] = {label["value"] for label in
+                                  (entity.get("labels") or {}).values() if label.get("value")}
         return found
 
     def item_names(self, qids: Iterable[str]) -> dict[str, ItemNames]:

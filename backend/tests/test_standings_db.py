@@ -126,7 +126,11 @@ def test_top_lists_are_twenty_in_provider_order(client, session):
             ).order_by(PlayerRanking.position)
         ).all()
         assert [i["player"]["id"] for i in body["items"]] == stored and len(stored) == 20
-        assert [i["rank"] for i in body["items"]] == list(range(1, 21))
+        # Provider order kept; an equal record shares the rank (7, 7, 9 — 2026-12-04).
+        values = [i["value"] for i in body["items"]]
+        for item in body["items"]:
+            assert item["rank"] == 1 + sum(v > item["value"] for v in values)
+            assert item["tied"] == (values.count(item["value"]) > 1)
         assert body["excluded"] is None
         if kind != "red":  # second yellows are kept on red rows only, never added
             assert all(i["yellowRed"] is None for i in body["items"])
@@ -605,8 +609,8 @@ def test_a_teamless_refusal_waits_for_the_next_uefa_result(session):
 def test_a_recorded_zero_is_not_ranked(client, session):
     """User decisions 2026-11-25: a 0 (red cards with second yellows only, saves of a keeper
     who never played) is left out of every list, and every list — saves included — is cut
-    to the top 20; the others keep their ranks (saves ties counted over all keepers), and
-    the provider lists their numbering from 1 (zeros only ever come last)."""
+    to the top 20; the others keep their ranks (saves ties counted over all keepers; an equal
+    record shares the rank in every list since 2026-12-04 — zeros only ever come last)."""
     from app.services.standings import read_saves, read_top_list
 
     for league in (39, 140, 135, 78, 61, 2, 3, 848):
@@ -619,8 +623,10 @@ def test_a_recorded_zero_is_not_ranked(client, session):
                 kept = [(e.rank, e.player.id) for e in stored if e.value != 0][:20]
                 assert [(i["rank"], i["player"]["id"]) for i in items] == kept
                 assert all(i["value"] != 0 for i in items)
+                values = [i["value"] for i in items]
                 if kind != "saves":
-                    assert [i["rank"] for i in items] == list(range(1, len(items) + 1))
+                    assert all(i["rank"] == 1 + sum(v > i["value"] for v in values)
+                               for i in items if i["value"] is not None)
 
 
 def _ko(client, league, stage, season=2025):

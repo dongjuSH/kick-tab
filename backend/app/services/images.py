@@ -186,11 +186,15 @@ def save_asset(
     data: bytes,
     content_type: str,
     replace: bool = False,
+    replace_blocked: str | None = None,
     now: datetime | None = None,
 ) -> SavedAsset:
     """Keep one image as the subject's public asset. A subject that already has an asset
     keeps it unless `replace` (a chosen image is never overwritten by a later run), and a
-    taken-down asset is never replaced or re-activated here."""
+    taken-down asset is never replaced or re-activated here — except, with `replace` and
+    `replace_blocked`, one a job took down itself with exactly that reason (the player photo
+    audit withdraws a wrong photo so a right one can take its place later; a take-down by a
+    person is never touched)."""
     if kind not in IMAGE_KINDS:
         raise ValueError(f"unknown image kind: {kind}")
     content_type = content_type.split(";")[0].strip().lower()
@@ -202,7 +206,9 @@ def save_asset(
     current = session.scalars(
         select(ImageAsset).where(ImageAsset.kind == kind, ImageAsset.subject == subject)
     ).first()
-    if current is not None and (current.status == "blocked" or not replace):
+    own_block = (current is not None and current.status == "blocked"
+                 and replace_blocked is not None and current.blocked_reason == replace_blocked)
+    if current is not None and (not replace or (current.status == "blocked" and not own_block)):
         return SavedAsset(current.sha256, stored=False)
     storage.upload(sha256, data, content_type)
     values = {
@@ -219,11 +225,15 @@ def save_asset(
     # an asset, or a take-down may have landed, since the check above. Without `replace` an
     # existing row is never touched; with it, only an active row is replaced.
     if replace:
+        replaceable = ImageAsset.status == "active"
+        if replace_blocked is not None:
+            replaceable = replaceable | (ImageAsset.blocked_reason == replace_blocked)
         stmt = stmt.on_conflict_do_update(
             index_elements=["kind", "subject"],
             set_={**{k: stmt.excluded[k] for k in values if k not in ("kind", "subject")},
+                  "status": "active", "blocked_reason": None, "blocked_at": None,
                   "updated_at": stmt.excluded.fetched_at},
-            where=ImageAsset.status == "active",
+            where=replaceable,
         )
     else:
         stmt = stmt.on_conflict_do_nothing(index_elements=["kind", "subject"])
@@ -249,6 +259,21 @@ def set_blocked(
             blocked_at=(now or datetime.now(UTC)) if blocked else None,
             updated_at=now or datetime.now(UTC),
         )
+    )
+    return result.rowcount > 0
+
+
+def withdraw_asset(session: Session, kind: str, subject: str, sha256: str, reason: str, *,
+                   now: datetime | None = None) -> bool:
+    """Take an asset down for a job, only while it is still the active file the job checked
+    (same hash): a take-down someone already made, or a file replaced meanwhile, is left as it
+    is. True if this call took it down."""
+    result = session.execute(
+        update(ImageAsset)
+        .where(ImageAsset.kind == kind, ImageAsset.subject == subject,
+               ImageAsset.status == "active", ImageAsset.sha256 == sha256)
+        .values(status="blocked", blocked_reason=reason, blocked_at=now or datetime.now(UTC),
+                updated_at=now or datetime.now(UTC))
     )
     return result.rowcount > 0
 
