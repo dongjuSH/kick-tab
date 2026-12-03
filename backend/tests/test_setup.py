@@ -19,17 +19,31 @@ def test_health_and_local_frontend_cors():
 
 
 def test_environment_loads_from_backend_directory_and_masks_secrets(tmp_path, monkeypatch):
-    for key in ("API_FOOTBALL_KEY", "NAVER_CLIENT_ID", "NAVER_CLIENT_SECRET", "DATABASE_URL"):
+    secrets = (
+        "API_FOOTBALL_KEY",
+        "BRAVE_SEARCH_API_KEY",
+        "NEWS_ALERT_DISCORD_WEBHOOK_URL",
+        "DATABASE_URL",
+        "FEEDBACK_DISCORD_WEBHOOK_URL",
+    )
+    for key in secrets:
         monkeypatch.setenv(key, f"test-{key.lower()}")
     monkeypatch.chdir(tmp_path)
     loaded = Settings()
     assert Settings.model_config["env_file"] == BACKEND_DIR / ".env"
     assert loaded.api_football_key.get_secret_value() == "test-api_football_key"
-    assert loaded.naver_client_id.get_secret_value() == "test-naver_client_id"
-    assert loaded.naver_client_secret.get_secret_value() == "test-naver_client_secret"
+    assert loaded.brave_search_api_key.get_secret_value() == "test-brave_search_api_key"
+    assert (
+        loaded.news_alert_discord_webhook_url.get_secret_value()
+        == "test-news_alert_discord_webhook_url"
+    )
     assert loaded.database_url.get_secret_value() == "test-database_url"
+    assert (
+        loaded.feedback_discord_webhook_url.get_secret_value()
+        == "test-feedback_discord_webhook_url"
+    )
     for value in loaded.model_dump().values():
-        if hasattr(value, "get_secret_value"):
+        if hasattr(value, "get_secret_value") and value.get_secret_value():  # unset = ""
             assert value.get_secret_value() not in repr(loaded)
             assert value.get_secret_value() not in loaded.model_dump_json()
 

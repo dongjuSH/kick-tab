@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="80" height="48" viewBox="0 0 80 48" fill="none"><title>KickTab final review symbol</title>
+
+  <rect x="0.75" y="2.75" width="78.5" height="42.5" rx="7.5" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.5"/>
+  <g transform="translate(21 24) scale(.84) translate(-22 -24)"><circle cx="22" cy="24" r="11.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.8"/>
+  <path d="M22 18.8 26.95 22.4 25.06 28.2H18.94L17.05 22.4Z" fill="#2563EB"/>
+  <path d="M22 12.5V18.8M32.94 20.45 26.95 22.4M28.76 33.3 25.06 28.2M15.24 33.3 18.94 28.2M11.06 20.45 17.05 22.4" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round"/>
+  </g><g transform="translate(54.17 24) scale(1.06) translate(-58 -24)"><path d="M46.5 13.5V22.5M54 18H69M70 25.5V34.5M47.5 30H62.5" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="m49.5 18 5-3.25v6.5ZM67 30l-5-3.25v6.5Z" fill="#2563EB"/>
+</g></svg>
