@@ -21,8 +21,9 @@ import { useCompetitionLabel } from "./useCompetitionLabel";
  * Cells stay in the PC order in the DOM (read order) and `order-*` moves them on phones.
  */
 const GRID =
-  "grid items-center grid-cols-[36px_108px_40px_148px_40px_32px_32px_32px_48px] " +
-  "lg:grid-cols-[44px_minmax(0,1fr)_54px_44px_44px_44px_64px_64px_160px]";
+  "grid items-center grid-cols-[36px_108px_44px_148px_40px_36px_36px_36px_48px] " +
+  "lg:grid-cols-[44px_minmax(0,1fr)_repeat(6,44px)_160px] " +
+  "xl:grid-cols-[44px_minmax(0,1fr)_repeat(6,56px)_160px]";
 const ORDER = {
   played: "order-5 lg:order-none",
   win: "order-6 lg:order-none",
@@ -34,6 +35,10 @@ const ORDER = {
 };
 const HEAD = "whitespace-nowrap px-1.5 py-2.5 text-small font-medium text-fg-secondary lg:px-2.5";
 const CELL = "px-1.5 text-body tabular-nums lg:px-2.5";
+// The numbers (경기·승·무·패·득실·승점) sit centred in equal columns (2026-12-03 사용자 결정),
+// narrower at 1024px so team names keep their room.
+const HEAD_NUM = "whitespace-nowrap px-0.5 py-2.5 text-center text-small font-medium text-fg-secondary";
+const CELL_NUM = "px-0.5 text-center text-body tabular-nums";
 
 /** Left border of a row and its legend bar by band (Figma 53:1353 · 61:1653, `--kt-band-*`). */
 const BAND_BORDER: Record<Band["tone"], string> = {
@@ -162,17 +167,17 @@ export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRo
   return (
     // Phones scroll the table sideways inside the area (guide §6.6); the page never scrolls.
     <div className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0" tabIndex={0} aria-label={`${caption} 표`}>
-      <div role="table" aria-label={caption} className="min-w-[519px] lg:min-w-0">
+      <div role="table" aria-label={caption} className="min-w-[532px] lg:min-w-0">
         <div role="rowgroup">
           <div role="row" className={cx(GRID, bandRowClass(null), "rounded-control bg-subtle")}>
             <span role="columnheader" className={HEAD}>순위</span>
             <span role="columnheader" className={HEAD}>팀</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.played)}>경기</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.win)}>승</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.draw)}>무</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.lose)}>패</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.diff)}>득실</span>
-            <span role="columnheader" className={cx(HEAD, ORDER.points)}>승점</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.played)}>경기</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.win)}>승</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.draw)}>무</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.lose)}>패</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.diff)}>득실</span>
+            <span role="columnheader" className={cx(HEAD_NUM, ORDER.points)}>승점</span>
             <span role="columnheader" className={cx(HEAD, ORDER.recent)}>최근 5경기</span>
           </div>
         </div>
@@ -188,12 +193,12 @@ export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRo
                 <span role="rowheader" className={cx(CELL, "min-w-0")}>
                   <TeamCell row={row} />
                 </span>
-                <span role="cell" className={cx(CELL, ORDER.played)}>{numberText(row.played)}</span>
-                <span role="cell" className={cx(CELL, ORDER.win)}>{numberText(row.win)}</span>
-                <span role="cell" className={cx(CELL, ORDER.draw)}>{numberText(row.draw)}</span>
-                <span role="cell" className={cx(CELL, ORDER.lose)}>{numberText(row.lose)}</span>
-                <span role="cell" className={cx(CELL, ORDER.diff)}>{signed(row.goalsDiff)}</span>
-                <span role="cell" className={cx(CELL, ORDER.points, "font-bold")}>{numberText(row.points)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.played)}>{numberText(row.played)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.win)}>{numberText(row.win)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.draw)}>{numberText(row.draw)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.lose)}>{numberText(row.lose)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.diff)}>{signed(row.goalsDiff)}</span>
+                <span role="cell" className={cx(CELL_NUM, ORDER.points, "font-bold")}>{numberText(row.points)}</span>
                 <span role="cell" className={cx(CELL, ORDER.recent)}>
                   <RecentForm matches={row.recent.map(formItem)} teamName={teamName(row.team)} />
                 </span>
