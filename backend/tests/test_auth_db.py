@@ -145,6 +145,7 @@ def users_with(session, address):
 
 
 def test_signup_creates_account_session_and_agreements(env):
+    from app.config import settings
     from app.models.user import TermsAgreement, User
 
     app, session, sender, _ = env
@@ -163,9 +164,9 @@ def test_signup_creates_account_session_and_agreements(env):
     assert user.password_hash.startswith("$argon2id$")
     rows = session.scalars(select(TermsAgreement).where(TermsAgreement.user_id == user.id)).all()
     assert {(r.item_id, r.item_version, r.confirmed) for r in rows} == {
-        ("terms_of_service", "draft", True),
-        ("privacy_collection", "draft", True),
-        ("age_14_or_older", "draft", True),
+        ("terms_of_service", settings.terms_version, True),
+        ("privacy_collection", settings.terms_version, True),
+        ("age_14_or_older", settings.terms_version, True),
     }
     assert all(r.agreed_at is not None for r in rows)
 
