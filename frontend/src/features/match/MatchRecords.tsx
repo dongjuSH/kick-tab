@@ -190,8 +190,8 @@ function Timeline({ events, info, teams }: { events: MatchEvent[]; info: MatchIn
           const home = event.side === "home";
           return (
             // Minute and text share one centre line however many lines the text takes, with
-            // room between long rows (2026-12-04 사용자 검수, phones).
-            <li key={index} className="relative flex items-center gap-2 py-1 lg:py-0">
+            // room between long rows (2026-12-04 사용자 검수; 1024px wraps them too).
+            <li key={index} className="relative flex items-center gap-2 py-1">
               <span className="sr-only">{`${teamName(teams[event.side])}, `}</span>
               <span className={cx(SIDE, "justify-end")}>{home && <EventBody event={event} align="end" />}</span>
               <span className="flex min-h-[52px] items-center">

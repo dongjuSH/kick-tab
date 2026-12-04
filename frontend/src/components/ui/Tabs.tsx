@@ -23,6 +23,7 @@ export function Tabs<T extends string>({
   label,
   idBase,
   className,
+  fill = false,
   trailing,
 }: {
   items: readonly TabItem<T>[];
@@ -32,6 +33,8 @@ export function Tabs<T extends string>({
   label: string;
   idBase: string;
   className?: string;
+  /** Share the width equally (a narrow column, e.g. the player rankings beside the table). */
+  fill?: boolean;
   /** Small note at the right end of the tab row (e.g. "후반기는 1월부터"). */
   trailing?: ReactNode;
 }) {
@@ -59,7 +62,7 @@ export function Tabs<T extends string>({
 
   return (
     <div className={cx("flex items-center gap-2 border-b border-line", className)}>
-      <div role="tablist" aria-label={label} className="-mb-px flex min-w-0 flex-1 gap-2 overflow-x-auto [scrollbar-width:none]">
+      <div role="tablist" aria-label={label} className={cx("-mb-px flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]", fill ? "gap-0" : "gap-2")}>
         {items.map((item, index) => {
           const selected = item.value === value;
           return (
@@ -78,7 +81,8 @@ export function Tabs<T extends string>({
               onClick={() => !item.disabled && onChange(item.value)}
               onKeyDown={(event) => onKeyDown(event, index)}
               className={cx(
-                "flex h-11 shrink-0 items-center justify-center border-b-2 px-3 text-body whitespace-nowrap",
+                "flex h-11 items-center justify-center border-b-2 text-body whitespace-nowrap",
+                fill ? "min-w-0 flex-1 px-1" : "shrink-0 px-3",
                 item.disabled
                   ? "cursor-not-allowed border-transparent text-fg-muted opacity-50"
                   : selected
