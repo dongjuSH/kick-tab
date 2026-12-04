@@ -1,5 +1,6 @@
 """Collection job registry. Feature chats add jobs with @register_job (guide §6.5)."""
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -8,11 +9,28 @@ from sqlalchemy.orm import Session
 
 from app.providers.api_football import ApiFootballClient
 
+logger = logging.getLogger(__name__)
+
+# Jobs on the highest budget priority: live scores and the weekly TOP 5 (10 SEO A).
+LIVE_JOBS = frozenset({"fixtures_live"})
+
+
+def job_bucket(job: str) -> str:
+    """The shared-budget bucket of a job: 'live' for live scores and every TOP 5 job,
+    'scheduled' for the rest (manual and force runs included)."""
+    if job in LIVE_JOBS or job.startswith("top5"):
+        return "live"
+    if not job:
+        logger.warning("API-Football client without a job name: counted as scheduled")
+    return "scheduled"
+
 
 @dataclass
 class JobContext:
     session: Session
     params: Mapping[str, Any]
+    # The running job's name: decides its budget priority (`job_bucket`).
+    job: str = ""
     # Requests to providers without a tracked client (e.g. Brave news), added by the job.
     other_api_requests: int = 0
     # What the job did that a later run needs (e.g. the news queries sent), saved into this
@@ -22,7 +40,9 @@ class JobContext:
 
     def api_football(self, **kwargs: Any) -> ApiFootballClient:
         """Client whose network attempts are counted into sync_runs.api_requests,
-        even when the job fails part-way."""
+        even when the job fails part-way. Its budget bucket follows the job, also when the
+        job hands this method to worker threads as a client factory (TOP 5)."""
+        kwargs.setdefault("bucket", job_bucket(self.job))
         client = ApiFootballClient(**kwargs)
         self._clients.append(client)
         return client

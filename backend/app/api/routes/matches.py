@@ -17,7 +17,7 @@ from app.api.errors import ApiError
 from app.db.session import get_db
 from app.models.fixture import Fixture
 from app.models.reference import Competition, Team
-from app.providers.api_football import ApiFootballClient
+from app.providers.api_football import view_client
 from app.schemas.match_detail import (
     HeadToHeadResponse,
     MatchInfo,
@@ -75,7 +75,7 @@ def read_match(db: Db, fixture_id: FixtureId) -> MatchInfoResponse:
 def read_match_records(db: Db, fixture_id: FixtureId) -> MatchRecordsResponse:
     """Timeline, team statistics, lineups and provider player ratings (MAT-002·004)."""
     fixture = _fixture(db, fixture_id)
-    ensure_records(db, fixture, datetime.now(UTC), ApiFootballClient)
+    ensure_records(db, fixture, datetime.now(UTC), view_client)
     records, fetched_at = read_records(db, _fixture(db, fixture_id))
     return MatchRecordsResponse(data=records, meta=UpdatedMeta(updated_at=fetched_at))
 
@@ -88,9 +88,9 @@ def read_match_head_to_head(db: Db, fixture_id: FixtureId) -> HeadToHeadResponse
         raise ApiError(409, "CONFLICT", "상대 전적은 경기 시작 전에만 제공합니다.")
     now = datetime.now(UTC)
     home_id, away_id = fixture.home_team_id, fixture.away_team_id
-    ensure_meetings(db, fixture, now, ApiFootballClient)
-    ensure_form(db, home_id, now, ApiFootballClient)
-    ensure_form(db, away_id, now, ApiFootballClient)
+    ensure_meetings(db, fixture, now, view_client)
+    ensure_form(db, home_id, now, view_client)
+    ensure_form(db, away_id, now, view_client)
     data, fetched_at = read_head_to_head(db, _fixture(db, fixture_id))
     return HeadToHeadResponse(data=data, meta=UpdatedMeta(updated_at=fetched_at))
 

@@ -1,0 +1,144 @@
+"""The shared API-Football budget on Postgres (10 SEO A), in a schema of its own.
+
+The budget commits in its own transactions, so a rolled-back test transaction would not undo
+it: these tests create a throw-away schema, point DbQuota at it, and drop it afterwards. The
+shared public tables are never read or written (checked below).
+"""
+
+import os
+import threading
+import time
+import uuid
+
+import pytest
+from sqlalchemy import text
+
+from app.config import settings
+from app.providers.api_quota import DbQuota, QuotaDenied
+
+pytestmark = pytest.mark.skipif(
+    os.environ.get("KICKTAB_DB_TESTS") != "1",
+    reason="opt-in: set KICKTAB_DB_TESTS=1 (uses a throw-away schema on the dev database)",
+)
+
+DDL = """
+CREATE TABLE {s}.api_quota_days (
+    day date NOT NULL, bucket text NOT NULL,
+    used integer NOT NULL DEFAULT 0, denied_cap integer NOT NULL DEFAULT 0,
+    denied_line integer NOT NULL DEFAULT 0, first_denied_at timestamptz,
+    provider_used integer, updated_at timestamptz NOT NULL DEFAULT now(),
+    CHECK (bucket IN ('total', 'live', 'scheduled', 'view', 'backfill')),
+    CHECK (used >= 0 AND denied_cap >= 0 AND denied_line >= 0),
+    PRIMARY KEY (day, bucket));
+CREATE TABLE {s}.api_send_pace (provider text PRIMARY KEY, next_at timestamptz NOT NULL);
+INSERT INTO {s}.api_send_pace VALUES ('api_football', now());
+"""
+
+
+def _public_rows(conn) -> int | None:
+    if conn.execute(text("SELECT to_regclass('public.api_quota_days')")).scalar() is None:
+        return None
+    return conn.execute(text("SELECT count(*) FROM public.api_quota_days")).scalar()
+
+
+@pytest.fixture
+def schema():
+    from app.db.session import get_engine
+
+    engine = get_engine()
+    name = f"quota_test_{uuid.uuid4().hex[:10]}"
+    with engine.begin() as conn:
+        before = _public_rows(conn)
+        conn.execute(text(f'CREATE SCHEMA "{name}"'))
+        for statement in DDL.format(s=f'"{name}"').split(";"):
+            if statement.strip():
+                conn.execute(text(statement))
+    try:
+        yield name
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(f'DROP SCHEMA "{name}" CASCADE'))
+            assert _public_rows(conn) == before  # the shared table was not touched
+
+
+def _rows(schema: str) -> dict[str, tuple[int, int, int]]:
+    from app.db.session import get_engine
+
+    with get_engine().connect() as conn:
+        return {r.bucket: (r.used, r.denied_line, r.denied_cap) for r in conn.execute(text(
+            f'SELECT bucket, used, denied_line, denied_cap FROM "{schema}".api_quota_days'))}
+
+
+def _run(workers: int, each: int, task) -> None:
+    threads = [threading.Thread(target=lambda: [task() for _ in range(each)])
+               for _ in range(workers)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+
+def test_concurrent_reservations_never_pass_the_line(schema, monkeypatch):
+    monkeypatch.setattr(settings, "api_football_daily_budget", 30)
+    monkeypatch.setattr(settings, "api_quota_view_stop", 30)
+    monkeypatch.setattr(settings, "api_quota_view_cap", 12)
+    quota = DbQuota(schema=schema)
+    outcome = {"ok": 0, "denied": 0}
+    guard = threading.Lock()
+
+    def take(bucket):
+        def once():
+            try:
+                quota.reserve(bucket)
+                key = "ok"
+            except QuotaDenied:
+                key = "denied"
+            with guard:
+                outcome[key] += 1
+        return once
+
+    _run(6, 5, take("view"))  # 30 tries, 12 allowed by the view cap
+    _run(6, 5, take("live"))  # 30 tries, 18 left below the line of 30
+    rows = _rows(schema)
+    assert rows["view"] == (12, 0, 18)
+    assert rows["live"] == (18, 12, 0)
+    assert rows["total"][0] == 30 and outcome == {"ok": 30, "denied": 30}
+
+
+def test_send_slots_are_spaced_across_threads(schema, monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 600)  # one slot per 0.1 s
+    quota = DbQuota(schema=schema)
+    sent: list[float] = []
+    guard = threading.Lock()
+
+    def slot():
+        quota.take_slot(None)
+        with guard:
+            sent.append(time.monotonic())
+
+    _run(4, 3, slot)
+    sent.sort()
+    gaps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+    assert len(sent) == 12 and min(gaps) > 0.06  # 0.1 s apart, less the timing noise
+
+
+def test_a_page_does_not_wait_for_a_far_slot_and_takes_none(schema, monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 6)  # one slot per 10 s
+    quota = DbQuota(schema=schema)
+    quota.take_slot(None)
+    with pytest.raises(QuotaDenied):
+        quota.take_slot(3.0)
+    with pytest.raises(QuotaDenied):
+        quota.take_slot(3.0)  # the refused page did not push the next slot further away
+
+
+def test_provider_count_raises_the_total_only(schema):
+    from datetime import UTC, datetime
+
+    quota = DbQuota(schema=schema)
+    day = quota.reserve("scheduled")
+    quota.observe(day, 7500, 7000)
+    quota.observe(day, 7500, 7400)
+    assert _rows(schema)["total"][0] == 500 and _rows(schema)["scheduled"][0] == 1
+    quota.observe(datetime(2000, 1, 1, tzinfo=UTC).date(), 7500, 0)  # not today: ignored
+    assert _rows(schema)["total"][0] == 500

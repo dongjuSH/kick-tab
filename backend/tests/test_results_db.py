@@ -18,7 +18,8 @@ from app.db.session import get_db
 from app.main import app
 from app.models.fixture import Fixture
 from app.models.reference import CompetitionSeason
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.services.fixtures import upsert_fixtures
 from app.services.results import finished_results, season_coverage, supported_seasons
 from app.services.team_search import search_teams
@@ -167,8 +168,7 @@ def test_season_job_failure_keeps_rows_and_rerun_never_duplicates(session, monke
         client = ApiFootballClient(
             SecretStr("test"),
             transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000),
-            budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client
@@ -265,8 +265,7 @@ def _fake_client(handler):
         client = ApiFootballClient(
             SecretStr("test"),
             transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000),
-            budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client

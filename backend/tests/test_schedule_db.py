@@ -17,7 +17,8 @@ from app.core.kst import kst_today
 from app.models.fixture import Fixture
 from app.models.match_detail import FixtureDetail, FixtureEvent
 from app.models.reference import CompetitionSeason
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.services.fixtures import (
     fixtures_on,
     needs_live_sync,
@@ -148,8 +149,7 @@ def test_fixtures_job_keeps_data_and_marks_failed_competition(session, monkeypat
         client = ApiFootballClient(
             SecretStr("test"),
             transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000),
-            budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client
@@ -211,8 +211,7 @@ def _records_client(respond):
     return ApiFootballClient(
         SecretStr("test"),
         transport=httpx.MockTransport(respond),
-        limiter=MinuteRateLimiter(1000),
-        budget=DailyBudget(1000),
+        quota=MemoryQuota(1000),
     )
 
 

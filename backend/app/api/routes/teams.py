@@ -17,7 +17,7 @@ from app.core.kst import kst_date, kst_today
 from app.db.session import get_db
 from app.models.reference import Competition, Team
 from app.models.team_detail import TeamCoach, Transfer
-from app.providers.api_football import ApiFootballClient
+from app.providers.api_football import view_client
 from app.schemas.standings import RecentMatch, TeamName
 from app.schemas.team_detail import (
     CoachBlock,
@@ -203,7 +203,7 @@ def _team_name(team: Team) -> TeamName:
 
 def _recent(db: Session, team_id: int) -> list[RecentMatch]:
     """The last five official results, oldest first (see `read_team`)."""
-    ensure_form(db, team_id, datetime.now(UTC), ApiFootballClient)
+    ensure_form(db, team_id, datetime.now(UTC), view_client)
     form = detail.official_form(db, team_id)
     if form is None:
         return [
