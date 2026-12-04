@@ -137,6 +137,8 @@ export function PlayerRankings({
         }}
         label="선수 순위 유형"
         idBase={ID_BASE}
+        // Five types in the 360px column beside the table: '선방' was cut off (2026-12-04 검수).
+        fill
       />
       <div role="tabpanel" id={tabPanelId(ID_BASE, type)} aria-labelledby={tabId(ID_BASE, type)} className="flex flex-col gap-3">
         <p className="text-small text-fg-muted">

@@ -105,9 +105,9 @@ export function SquadTable({ teamId }: { teamId: number }) {
                 {missing.map(competitionName).join(" · ")} 기록을 아직 확인하지 못해 합계에서 빠져 있습니다.
               </p>
             )}
-            <ScrollHint fitsFrom="md" extra="열 제목을 눌러 정렬" />
+            <ScrollHint extra="열 제목을 눌러 정렬" />
             {/* Only the table scrolls sideways on phones; the page itself never does. */}
-            <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+            <div data-scroll-x className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
               <table className="w-full min-w-[680px] border-collapse text-label md:min-w-0">
                 <caption className="sr-only">
                   현재 선수단과 {season} 지원 대회 합계, {sortCaption(sort)}

@@ -141,7 +141,7 @@ export function StandingsTable({ league, season }: { league: number; season: num
           <StateMessage title={emptyTitle} description={emptyDescription} />
         ) : (
           <div className="flex flex-col gap-3">
-            <ScrollHint fitsFrom="md" />
+            <ScrollHint />
             {data.groups.map((group) => {
               const bands = tableBands(league, group.rows.length, data.complete);
               return (
@@ -169,7 +169,7 @@ export function StandingsTable({ league, season }: { league: number; season: num
 export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRow[]; bands: readonly Band[]; caption: string }) {
   return (
     // Phones scroll the table sideways inside the area (guide §6.6); the page never scrolls.
-    <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0" tabIndex={0} aria-label={`${caption} 표`}>
+    <div data-scroll-x className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0" tabIndex={0} aria-label={`${caption} 표`}>
       <div role="table" aria-label={caption} className="min-w-[532px] md:min-w-0">
         <div role="rowgroup">
           <div role="row" className={cx(GRID, bandRowClass(null), "rounded-control bg-subtle")}>
@@ -227,12 +227,12 @@ export function TeamCell({ row }: { row: TableRow }) {
           <Link
             href={`/teams/${row.team.id}`}
             prefetch={false}
-            className="line-clamp-2 max-w-full font-bold text-fg hover:text-action hover:underline lg:truncate"
+            className="line-clamp-2 max-w-full font-bold text-fg hover:text-action hover:underline xl:truncate"
           >
             {name}
           </Link>
         ) : (
-          <span className="line-clamp-2 max-w-full font-bold text-fg lg:truncate">{name}</span>
+          <span className="line-clamp-2 max-w-full font-bold text-fg xl:truncate">{name}</span>
         )}
         {row.team.detailAvailable === false && <span className="text-caption text-fg-muted">팀 상세 미제공</span>}
       </span>
