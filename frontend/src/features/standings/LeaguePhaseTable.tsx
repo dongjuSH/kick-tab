@@ -62,7 +62,7 @@ export function LeaguePhaseTable({ league, season }: { league: number; season: n
           <StateMessage title={emptyTitle} />
         ) : (
           <div className="flex flex-col gap-3">
-            <ScrollHint fitsFrom="md" />
+            <ScrollHint />
             <StandingsGrid rows={rows} bands={bands} caption={`${name} 리그 페이즈 순위`} />
             <BandLegend bands={bands} />
           </div>
