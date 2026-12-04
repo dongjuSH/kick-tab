@@ -401,9 +401,9 @@ class FakeClock:
 
 
 def _scripted_quota(clock, claims, sleeps=None):
-    """A DbQuota whose slot booking is scripted: each claim is (wait, commit delay) or
-    (wait, commit delay, clock read delay); the clock moves by the read delay while the DB
-    clock is read and by the commit delay before the claim returns."""
+    """A DbQuota whose slot booking is scripted: each claim is (wait, commit delay[, clock
+    read delay[, lock delay]]); the clock moves by the lock delay before the DB clock is read,
+    by the read delay while it is read and by the commit delay before the claim returns."""
     from app.providers.api_quota import DbQuota
 
     taken = []
@@ -412,13 +412,14 @@ def _scripted_quota(clock, claims, sleeps=None):
         clock.now += seconds + (sleeps.pop(0) if sleeps else 0.0)
 
     class Scripted(DbQuota):
-        def _claim_slot(self, interval, grace, max_wait):
-            wait, delay, read = (*claims.pop(0), 0.0)[:3]
-            if max_wait is not None and wait > max_wait:
-                raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
+        def _claim_slot(self, interval, grace, deadline):
+            wait, delay, read, lock = (*claims.pop(0), 0.0, 0.0)[:4]
+            clock.now += lock
             before = clock.now
             clock.now += read
             after = clock.now
+            if deadline is not None and after + wait > deadline:
+                raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
             clock.now += delay
             taken.append(after + wait)
             return after + wait, before + wait + grace, date(2026, 12, 4)
@@ -475,6 +476,37 @@ def test_a_page_wait_covers_every_retry(monkeypatch):
     with pytest.raises(QuotaDenied, match="away"):
         quota.take_slot(3.0)
     assert len(taken) == 1
+
+
+def test_a_slow_lock_answer_counts_against_the_page_wait(monkeypatch):
+    """Codex N8: the row lock answered after 1.5 s and the slot is 2.5 s away; 1.5 s are left
+    of the page's 3 s, so the slot is refused (not booked) and nothing waits for it."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, taken = _scripted_quota(clock, [(2.5, 0.0, 0.0, 1.5)])
+    with pytest.raises(QuotaDenied, match="away"):
+        quota.take_slot(3.0)
+    assert taken == [] and clock.now == pytest.approx(101.5)
+
+
+def test_a_page_that_wakes_after_its_deadline_does_not_send(monkeypatch):
+    """Still inside the slot's window (latest 103.07) but past the page's 3 s (103.0)."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, _ = _scripted_quota(clock, [(2.95, 0.0)], sleeps=[0.1])
+    with pytest.raises(QuotaDenied, match="within the page's wait"):
+        quota.take_slot(3.0)
+
+
+def test_a_page_whose_commit_answers_after_its_deadline_does_not_send(monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, _ = _scripted_quota(clock, [(2.95, 0.1)])  # committed at 100.1, slot 102.95: ok
+    assert quota.take_slot(3.0) == date(2026, 12, 4)
+    clock = FakeClock()
+    quota, _ = _scripted_quota(clock, [(0.5, 3.1)])  # the commit answered at 103.1
+    with pytest.raises(QuotaDenied, match="within the page's wait"):
+        quota.take_slot(3.0)
 
 
 def test_seed_reads_the_provider_again_when_the_db_day_changes(monkeypatch):
