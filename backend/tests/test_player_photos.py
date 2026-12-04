@@ -728,6 +728,7 @@ def test_audit_withdraws_only_the_active_file_it_checked_and_asks_again(monkeypa
     monkeypatch.setattr(job, "_collect_names", lambda *a: 0)
     wiki = SimpleNamespace(
         requests=0, close=lambda: None,
+        files=lambda names: {n: {"title": f"File:{n}"} for n in names},
         depictions=lambda names: {"Chris Willock.jpg": {"Q26953132"},
                                   "Salzburg v Sturm 56.jpg": {"Q33129609"}},
         people=lambda qids: {"Q26953132": {"Chris Willock"}, "Q33129609": {"Brenden Aaronson"}})
@@ -805,3 +806,60 @@ def test_recheck_ambiguous_still_asks_the_players_the_audit_withdrew():
     job._targets(session, {"recheck": "ambiguous"}, datetime(2026, 12, 4, tzinfo=UTC), also=[8])
     sql = str(asked[0].compile(compile_kwargs={"literal_binds": True}))
     assert "status = 'ambiguous' OR players.id IN (8)" in sql
+
+
+# --- 2026-12-04: Codex 재검토 반영 ------------------------------------------------------------
+
+def test_a_file_named_after_another_person_in_their_own_script_is_refused():
+    john = PlayerNames("J. Smith", "John", "Smith")
+    people = {"Q9": {"山田太郎"}}
+    assert pp.depicts_someone_else({"Q9"}, people, "Q1", "山田太郎.jpg", john)
+    assert pp.depicts_someone_else({"Q9"}, people, "Q1", "山田 太郎 2020.jpg", john)
+    # Not named in the file, or our player named in full: kept.
+    assert not pp.depicts_someone_else({"Q9"}, people, "Q1", "Match 2020.jpg", john)
+    assert not pp.depicts_someone_else({"Q9"}, people, "Q1", "山田太郎 and John Smith.jpg", john)
+
+
+def test_every_part_of_the_original_author_must_stay_credited():
+    def crop_of(original, crop):
+        reviewed = credited(original, credit="Flickr", categories=REVIEWED)
+        return pp.judge_crop(credited(crop, credit="Flickr"), reviewed)
+
+    refused = "original author not credited"
+    assert crop_of("山田太郎 / John Smith", "John Smith") == refused
+    assert crop_of("山田太郎 / Agency", "Agency") == refused
+    assert crop_of("A. Smith", "B. Smith") == refused
+    both = crop_of("山田太郎 / John Smith", "John Smith, 山田太郎 (cropped)")
+    assert isinstance(both, FileCredit)
+    assert isinstance(crop_of("José Pérez", "Jose Perez, cropped by X"), FileCredit)
+    assert isinstance(crop_of("A. Smith", "A. Smith / Cropper"), FileCredit)
+
+
+def test_a_self_closing_nowiki_with_spaces_hides_nothing():
+    assert pp.extracted_from("<nowiki / >{{Extracted from|Visible.jpg}}") == "Visible.jpg"
+    assert pp.extracted_from("<nowiki class='a/b'>{{Extracted from|Hidden.jpg}}</nowiki>") is None
+
+
+def test_audit_checks_a_moved_file_under_its_new_name_and_counts_a_gone_one(monkeypatch):
+    from app.sync import player_photos as job
+
+    monkeypatch.setattr(job.time, "sleep", lambda _: None)
+    rows = [SimpleNamespace(player_id=2, wikidata_qid="Q2", commons_file="Old.jpg",
+                            name="M. Saliakas", firstname="Manolis", lastname="Saliakas",
+                            sha256="sha2"),
+            SimpleNamespace(player_id=5, wikidata_qid="Q5", commons_file="Gone.jpg",
+                            name="X. Gone", firstname="Xavi", lastname="Gone", sha256="sha5")]
+    withdrawn = []
+    monkeypatch.setattr(job, "withdraw_asset", lambda s, kind, subject, sha, reason, now:
+                        withdrawn.append(subject) or True)
+    monkeypatch.setattr(job, "_record", lambda *a, **kw: None)
+    wiki = SimpleNamespace(
+        files=lambda names: {"Old.jpg": {"title": "File:Chris Willock.jpg"}},
+        depictions=lambda names: ({"Chris Willock.jpg": {"Q7"}}
+                                  if "Chris Willock.jpg" in set(names) else {}),
+        people=lambda qids: {"Q7": {"Chris Willock"}})
+    session = SimpleNamespace(commit=lambda: None,
+                              execute=lambda q: SimpleNamespace(all=lambda: rows))
+    counts = __import__("collections").defaultdict(int)
+    assert job._audit_kept(session, wiki, datetime(2026, 12, 4, tzinfo=UTC), {}, counts) == [2]
+    assert withdrawn == ["2"] and counts["audit_unchecked"] == 1
