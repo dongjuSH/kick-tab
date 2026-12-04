@@ -89,7 +89,11 @@ class Quota(Protocol):
         """Count one request for the bucket; returns the UTC day it counted in."""
 
     def observe(self, day: date, provider_limit: int, remaining: int) -> None:
-        """The provider's own count for the day, from its response headers."""
+        """The provider's own count for the day, from its response headers (best effort)."""
+
+    def seed(self, day: date, provider_used: int) -> int:
+        """Raise the day's total to the provider's count and return the stored total; raises
+        QuotaUnavailable when it could not be stored (the switch must not go on)."""
 
 
 class MemoryQuota:
@@ -135,6 +139,12 @@ class MemoryQuota:
                 return
             key = (day, "total")
             self.used[key] = max(self.used.get(key, 0), provider_limit - remaining)
+
+    def seed(self, day: date, provider_used: int) -> int:
+        with self._lock:
+            key = (day, "total")
+            self.used[key] = max(self.used.get(key, 0), provider_used)
+            return self.used[key]
 
     def total(self, day: date | None = None) -> int:
         return self.used.get((day or self.today(), "total"), 0)
@@ -263,6 +273,25 @@ class DbQuota:
         except SQLAlchemyError as exc:
             # The reservation already counted this request; a missed raise is logged only.
             logger.warning("API-Football provider count not stored: %s", type(exc).__name__)
+
+    def seed(self, day: date, provider_used: int) -> int:
+        try:
+            with self._engine_factory().begin() as conn:
+                conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+                conn.execute(
+                    text(f"INSERT INTO {self._days} (day, bucket) VALUES (:day, 'total') "
+                         "ON CONFLICT DO NOTHING"),
+                    {"day": day},
+                )
+                return conn.execute(
+                    text(f"UPDATE {self._days} SET used = GREATEST(used, :n), "
+                         "provider_used = GREATEST(COALESCE(provider_used, 0), :n), "
+                         "updated_at = clock_timestamp() "
+                         "WHERE day = :day AND bucket = 'total' RETURNING used"),
+                    {"day": day, "n": provider_used},
+                ).scalar_one()
+        except SQLAlchemyError as exc:
+            raise QuotaUnavailable(f"API-Football budget seed: {type(exc).__name__}") from None
 
 
 _default: Quota | None = None

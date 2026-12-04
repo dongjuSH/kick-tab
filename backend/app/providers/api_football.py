@@ -14,7 +14,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Any
 
 import httpx
@@ -107,6 +107,9 @@ class ApiFootballClient:
         self.quota = quota or default_quota()
         self.bucket = bucket
         self.max_wait = max_wait  # longest wait for a send slot (pages); None = jobs wait
+        # Checked before reserving and again right before sending (TOP 5: its deadline or
+        # cancellation). True stops this client like an auth failure, nothing is sent.
+        self.should_stop: Callable[[], bool] = lambda: False
         self.max_retries = max_retries
         self.backoff_seconds = backoff_seconds
         self._sleep = sleep
@@ -224,14 +227,30 @@ class ApiFootballClient:
         )
 
     def _reserve(self) -> date:
-        """A send slot, then one unit of the day's budget, checked right before sending."""
+        """One unit of the day's budget, then a send slot, then the request leaves at once.
+
+        The slot comes last so nothing (no budget lock, no DB round trip) stands between the
+        slot and the send: a request delayed while reserving cannot reuse a slot that passed
+        (Codex 검증 2026-12-04 N1). The reservation is never charged twice; only when the UTC
+        day changed while waiting for the slot is the new day's budget reserved as well."""
         try:
+            self._check_stop()
+            day = self.quota.reserve(self.bucket)
             self.quota.take_slot(self.max_wait)
-            return self.quota.reserve(self.bucket)
+            if datetime.now(UTC).date() != day:
+                day = self.quota.reserve(self.bucket)
+                self.quota.take_slot(self.max_wait)
+            self._check_stop()
+            return day
         except QuotaDenied as exc:
             raise ApiFootballBudgetExceeded(str(exc)) from None
         except QuotaUnavailable as exc:
             raise ApiFootballBudgetUnavailable(str(exc)) from None
+
+    def _check_stop(self) -> None:
+        if self.should_stop():
+            self._stop_reason = "API-Football client stopped by its caller (deadline)"
+            raise ApiFootballStopped(self._stop_reason)
 
     def _record_quota(self, response: httpx.Response, day: date) -> None:
         quota = {name: response.headers[name] for name in QUOTA_HEADERS if name in response.headers}
