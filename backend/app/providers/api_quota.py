@@ -188,24 +188,30 @@ class DbQuota:
         leave from the latest moment the slot can be (never early) until the earliest moment
         plus the grace. A slot whose window has closed, or whose clock read took longer than
         the grace, is dropped and a new one taken (Codex 검증 2026-12-04 N1 잔여). max_wait
-        bounds the whole wait from this call, retries included."""
+        bounds the whole wait from this call, retries and DB answers included: it is checked
+        against the absolute deadline after the DB answered, after the commit and after the
+        sleep (Codex 검증 2026-12-05 N8)."""
         interval = send_interval()
         grace = interval / 2
         deadline = None if max_wait is None else self._clock() + max_wait
         for _ in range(SLOT_TRIES):
-            left = None if deadline is None else deadline - self._clock()
-            if left is not None and left < 0:
-                raise QuotaDenied("API-Football send slot not reached within the page's wait")
-            earliest, latest, day = self._claim_slot(interval, grace, left)
+            self._check_deadline(deadline)
+            earliest, latest, day = self._claim_slot(interval, grace, deadline)
+            self._check_deadline(deadline)  # the commit may have answered late
             if latest < earliest or self._clock() > latest:
                 continue  # unsure or already passed (slow answer): take a new slot
             wait = earliest - self._clock()
             if wait > 0:
                 self._sleep(wait)  # outside the transaction: no lock is held while waiting
+            self._check_deadline(deadline)  # woke up late
             if self._clock() <= latest:
                 return day
             # woke up too late for this slot: take a new one
         raise QuotaUnavailable("API-Football send slot kept expiring")
+
+    def _check_deadline(self, deadline: float | None) -> None:
+        if deadline is not None and self._clock() > deadline:
+            raise QuotaDenied("API-Football send slot not reached within the page's wait")
 
     def today(self) -> date:
         """Today's UTC day on the database clock (the day the budget counts in)."""
@@ -218,10 +224,11 @@ class DbQuota:
             raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
 
     def _claim_slot(
-        self, interval: float, grace: float, max_wait: float | None
+        self, interval: float, grace: float, deadline: float | None
     ) -> tuple[float, float, date]:
         """Book the next slot; returns the window it may be used in on this process's clock
-        (earliest, latest) and the slot's UTC day on the database clock."""
+        (earliest, latest) and the slot's UTC day on the database clock. A slot that cannot
+        be reached by the deadline (counted after the DB answered) is not booked."""
         try:
             with self._engine_factory().begin() as conn:
                 conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
@@ -237,7 +244,7 @@ class DbQuota:
                 after = self._clock()
                 start = max(next_at, now)
                 wait = (start - now).total_seconds()
-                if max_wait is not None and wait > max_wait:
+                if deadline is not None and after + wait > deadline:
                     raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
                 conn.execute(
                     text(f"UPDATE {self._pace} SET next_at = :next "

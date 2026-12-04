@@ -223,13 +223,14 @@ class SlowDb:
     any version of DbQuota (Codex N6). `applied` shows that each delay really happened."""
 
     def __init__(self, interval: float, *, commit_until: float | None = None,
-                 read_delay: float = 0.0) -> None:
+                 read_delay: float = 0.0, lock_delay: float = 0.0) -> None:
         from app.db.session import get_engine
 
         self.engine = get_engine()
         self.interval = interval
         self.commit_until = commit_until
         self.read_delay = read_delay
+        self.lock_delay = lock_delay
         self.local = threading.local()
         self.guard = threading.Lock()
         self.applied: list[str] = []
@@ -258,6 +259,10 @@ class SlowDb:
             self.local.next_at = params["next"]
 
     def _after(self, conn, cursor, statement, params, context, executemany):
+        if self.lock_delay and "api_send_pace" in statement and "FOR UPDATE" in statement:
+            with self.guard:
+                self.applied.append("lock")
+            time.sleep(self.lock_delay)  # the row lock answered late
         reads_clock = "clock_timestamp()" in statement and (
             "api_send_pace" in statement or statement.strip() == "SELECT clock_timestamp()")
         if self.read_delay and reads_clock:
@@ -320,6 +325,27 @@ def test_a_slow_clock_answer_does_not_release_requests_together(schema, monkeypa
     assert db.applied == ["read"]
     assert len(sent) == 6 and min(gaps) > 0.09
     assert _rows(schema)["total"][0] == 6
+
+
+def test_a_slow_lock_answer_counts_against_the_page_wait(schema, monkeypatch):
+    """Codex N8, at the DB boundary: the pace row lock answers 1.5 s late and the slot is
+    then 2.5 s away. Only 1.5 s of the page's 3 s are left, so the slot is refused at once
+    and not booked (next_at unchanged)."""
+    from app.db.session import get_engine
+    from app.providers.api_quota import QuotaDenied as Denied
+
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    with get_engine().begin() as conn:
+        booked = conn.execute(text(
+            f'UPDATE "{schema}".api_send_pace SET next_at = clock_timestamp() + '
+            "interval '4 seconds' RETURNING next_at")).scalar_one()
+    started = time.monotonic()
+    with SlowDb(0.24, lock_delay=1.5) as db, pytest.raises(Denied, match="away"):
+        DbQuota(db, schema=schema).take_slot(3.0)
+    assert db.applied == ["lock"] and time.monotonic() - started < 2.5
+    with get_engine().connect() as conn:
+        assert conn.execute(text(
+            f'SELECT next_at FROM "{schema}".api_send_pace')).scalar_one() == booked
 
 
 def test_a_slot_reports_its_own_utc_day(schema):
