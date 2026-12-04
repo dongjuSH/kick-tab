@@ -1,12 +1,14 @@
 """Player photos from Wikimedia Commons (chat 01, image decision 2026-12-01). Kept in sync_runs.
 
     uv run python -m app.sync player_photos [player=276] [limit=200] [recheck=1|ambiguous]
-        [names=all] [audit=1]
+        [names=all] [audit=1] [before=2026-12-04T09:00Z]
 
 Players whose photo appears on a screen (squad, player rankings, goalkeeper saves, match
 ratings) and who have a birth date are matched once; a player without a photo is asked again
 after RECHECK_DAYS (`recheck=1`: now, e.g. after a rule change; `recheck=ambiguous`: only the
-namesake cases). A kept photo is never replaced by a later run, and a taken-down one stays down
+namesake cases; `before=<time>` with either: only players last asked before that time, so a run
+that stopped midway is resumed by running it again with the same time).
+A kept photo is never replaced by a later run, and a taken-down one stays down
 (`image_block kind=player_photo subject=<id>`). Requests go one at a time: Wikidata every
 SPARQL_INTERVAL, Commons every COMMONS_INTERVAL seconds. A refusal stops the run and keeps what
 was saved (`JobPartialFailure`). Matched players' search names are then read once (Wikidata
@@ -62,7 +64,8 @@ from app.sync.registry import JobContext, JobPartialFailure, register_job
 logger = logging.getLogger(__name__)
 
 RECHECK_DAYS = 30
-SPARQL_INTERVAL = 2.0
+# WDQS answered 429 after 23 queries 2 s apart (2026-12-04); a refusal is never asked again.
+SPARQL_INTERVAL = 10.0
 COMMONS_INTERVAL = 1.0
 COMMIT_EVERY = 25
 # Candidate files judged per player (an item rarely has more than a few images).
@@ -91,6 +94,11 @@ def _targets(session: Session, params: dict, now: datetime,
         ids = {row[0] for row in session.execute(SHOWN_PLAYERS)}
     recheck = str(params.get("recheck", ""))
     recheck_days = 0 if recheck in ("1", "ambiguous") else RECHECK_DAYS
+    asked_before = now - timedelta(days=recheck_days)
+    if recheck and "before" in params:
+        asked_before = datetime.fromisoformat(str(params["before"]).replace("Z", "+00:00"))
+        if asked_before.tzinfo is None:
+            raise ValueError("before= needs a time zone, e.g. 2026-12-04T09:00Z")
     query = (
         select(Player)
         .outerjoin(PlayerPhoto, PlayerPhoto.player_id == Player.id)
@@ -99,7 +107,7 @@ def _targets(session: Session, params: dict, now: datetime,
             or_(
                 PlayerPhoto.player_id.is_(None),
                 (PlayerPhoto.status != "matched")
-                & (PlayerPhoto.checked_at < now - timedelta(days=recheck_days)),
+                & (PlayerPhoto.checked_at < asked_before),
                 Player.id.in_(list(also)),
             )
         )
@@ -204,85 +212,99 @@ def _collect_photos(session: Session, wiki: Wikimedia, players: list[Player], no
         by_date[player.birth_date].append(player)
     dates = sorted(by_date)
 
-    # 1. Wikidata: who is who.
-    matched: list[tuple[Player, Candidate]] = []
-    for start in range(0, len(dates), DATES_PER_QUERY):
-        if start:
-            time.sleep(SPARQL_INTERVAL)
-        chunk = dates[start:start + DATES_PER_QUERY]
-        found = wiki.candidates(chunk)
-        for born in chunk:
-            for player in by_date[born]:
-                status, item = match_player(_names(player), found.get(born, {}).values())
-                if item is None:
-                    _record(session, player.id, status, now)
-                    counts[status] += 1
-                elif not item.files:
-                    _record(session, player.id, "no_photo", now, qid=item.qid,
-                            note="Wikidata 대표 사진 없음")
-                    counts["no_photo"] += 1
-                else:
-                    matched.append((player, item))
-        session.commit()
-
-    # 2. Commons: which files may be shown, then keep one per player.
+    # Each group of birth dates is finished (Wikidata, then Commons) before the next one, so a
+    # refusal midway keeps every photo found so far (2026-12-04: WDQS 429 after 23 queries).
     storage = ImageStorage()
     try:
         storage.ensure_bucket()
-        for batch in _file_batches(matched):
-            time.sleep(COMMONS_INTERVAL)
-            names = [f for _, item in batch for f in _files_of(item)]
-            pages = wiki.files(names)
-            time.sleep(COMMONS_INTERVAL)
-            depicts = wiki.depictions(names)
-            people = _people(wiki, depicts)
-            for index, (player, item) in enumerate(batch, 1):
-                seen = _Seen(pages, depicts, people, item.qid, _names(player))
-                credit, reasons = None, []
-                for name in _files_of(item):
-                    judged = seen.judge(name)
-                    if isinstance(judged, FileCredit):
-                        credit = judged
-                        break
-                    reasons.append(judged)
-                if credit is None:
-                    credit, route = _other_routes(wiki, player, item, seen, reasons)
-                    if credit is not None:
-                        counts[route] += 1
-                if credit is None:
-                    _record(session, player.id, "no_photo", now, qid=item.qid,
-                            note="; ".join(reasons))
-                    counts["no_photo"] += 1
-                    continue
-                time.sleep(COMMONS_INTERVAL)
-                try:
-                    data, content_type = wiki.thumbnail(credit.thumb_url)
-                    # Only players without a kept photo are asked: an asset they still have
-                    # was withdrawn by the audit and may be replaced (a person's take-down
-                    # never is).
-                    saved = save_asset(session, storage, kind="player_photo",
-                                       subject=str(player.id), source_url=credit.source_page,
-                                       data=data, content_type=content_type, replace=True,
-                                       replace_blocked=AUDIT_REASON, now=now)
-                except ValueError as exc:  # unexpected type or size: keep the placeholder
-                    _record(session, player.id, "no_photo", now, qid=item.qid, note=str(exc))
-                    counts["no_photo"] += 1
-                    continue
-                if not saved.stored:
-                    # Taken down meanwhile (by a person) or kept by another run: the credit
-                    # is recorded only together with the file it belongs to.
-                    _record(session, player.id, "no_photo", now, qid=item.qid,
-                            note="image asset not replaced (taken down or kept)")
-                    counts["not_stored"] += 1
-                    continue
-                _record(session, player.id, "matched", now, qid=item.qid, credit=credit,
-                        note=f"원본 검수: {credit.original_page}" if credit.original_page else None)
-                counts["matched"] += 1
-                if index % COMMIT_EVERY == 0:
-                    session.commit()
-            session.commit()
+        for start in range(0, len(dates), DATES_PER_QUERY):
+            if start:
+                time.sleep(SPARQL_INTERVAL)
+            chunk = dates[start:start + DATES_PER_QUERY]
+            matched = _match_chunk(session, wiki, chunk, by_date, now, counts)
+            _keep_photos(session, wiki, storage, matched, now, counts)
     finally:
         storage.close()
+
+
+def _match_chunk(session: Session, wiki: Wikimedia, chunk: list[date],
+                 by_date: dict[date, list[Player]], now: datetime,
+                 counts: dict[str, int]) -> list[tuple[Player, Candidate]]:
+    """Wikidata: who is who. Players without a match or an image are recorded here."""
+    found = wiki.candidates(chunk)
+    matched: list[tuple[Player, Candidate]] = []
+    for born in chunk:
+        for player in by_date[born]:
+            status, item = match_player(_names(player), found.get(born, {}).values())
+            if item is None:
+                _record(session, player.id, status, now)
+                counts[status] += 1
+            elif not item.files:
+                _record(session, player.id, "no_photo", now, qid=item.qid,
+                        note="Wikidata 대표 사진 없음")
+                counts["no_photo"] += 1
+            else:
+                matched.append((player, item))
+    session.commit()
+    return matched
+
+
+def _keep_photos(session: Session, wiki: Wikimedia, storage: ImageStorage,
+                 matched: list[tuple[Player, Candidate]], now: datetime,
+                 counts: dict[str, int]) -> None:
+    """Commons: which files may be shown, then keep one per player."""
+    for batch in _file_batches(matched):
+        time.sleep(COMMONS_INTERVAL)
+        names = [f for _, item in batch for f in _files_of(item)]
+        pages = wiki.files(names)
+        time.sleep(COMMONS_INTERVAL)
+        depicts = wiki.depictions(names)
+        people = _people(wiki, depicts)
+        for index, (player, item) in enumerate(batch, 1):
+            seen = _Seen(pages, depicts, people, item.qid, _names(player))
+            credit, reasons = None, []
+            for name in _files_of(item):
+                judged = seen.judge(name)
+                if isinstance(judged, FileCredit):
+                    credit = judged
+                    break
+                reasons.append(judged)
+            if credit is None:
+                credit, route = _other_routes(wiki, player, item, seen, reasons)
+                if credit is not None:
+                    counts[route] += 1
+            if credit is None:
+                _record(session, player.id, "no_photo", now, qid=item.qid,
+                        note="; ".join(reasons))
+                counts["no_photo"] += 1
+                continue
+            time.sleep(COMMONS_INTERVAL)
+            try:
+                data, content_type = wiki.thumbnail(credit.thumb_url)
+                # Only players without a kept photo are asked: an asset they still have
+                # was withdrawn by the audit and may be replaced (a person's take-down
+                # never is).
+                saved = save_asset(session, storage, kind="player_photo",
+                                   subject=str(player.id), source_url=credit.source_page,
+                                   data=data, content_type=content_type, replace=True,
+                                   replace_blocked=AUDIT_REASON, now=now)
+            except ValueError as exc:  # unexpected type or size: keep the placeholder
+                _record(session, player.id, "no_photo", now, qid=item.qid, note=str(exc))
+                counts["no_photo"] += 1
+                continue
+            if not saved.stored:
+                # Taken down meanwhile (by a person) or kept by another run: the credit
+                # is recorded only together with the file it belongs to.
+                _record(session, player.id, "no_photo", now, qid=item.qid,
+                        note="image asset not replaced (taken down or kept)")
+                counts["not_stored"] += 1
+                continue
+            _record(session, player.id, "matched", now, qid=item.qid, credit=credit,
+                    note=f"원본 검수: {credit.original_page}" if credit.original_page else None)
+            counts["matched"] += 1
+            if index % COMMIT_EVERY == 0:
+                session.commit()
+        session.commit()
 
 
 def _people(wiki: Wikimedia, depicts: dict[str, set[str]]) -> dict[str, set[str]]:
