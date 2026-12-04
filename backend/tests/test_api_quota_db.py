@@ -142,3 +142,50 @@ def test_provider_count_raises_the_total_only(schema):
     assert _rows(schema)["total"][0] == 500 and _rows(schema)["scheduled"][0] == 1
     quota.observe(datetime(2000, 1, 1, tzinfo=UTC).date(), 7500, 0)  # not today: ignored
     assert _rows(schema)["total"][0] == 500
+
+
+def test_requests_leave_spaced_even_when_reserving_is_slow(schema, monkeypatch):
+    """Codex N1: clients delayed on the budget lock must not reuse slots that passed; the
+    real send times (not take_slot's return) are measured."""
+    import random
+
+    import httpx
+    from pydantic import SecretStr
+
+    from app.providers.api_football import ApiFootballClient
+
+    monkeypatch.setattr(settings, "api_football_per_minute", 600)  # one slot per 0.1 s
+    quota = DbQuota(schema=schema)
+    slow_reserve = quota.reserve
+
+    def reserve(bucket):
+        day = slow_reserve(bucket)
+        time.sleep(random.uniform(0, 0.4))  # held up as if waiting on the budget row lock
+        return day
+
+    quota.reserve = reserve
+    sent: list[float] = []
+    guard = threading.Lock()
+
+    def handler(request):
+        with guard:
+            sent.append(time.monotonic())
+        return httpx.Response(200, json={"errors": [], "results": 0, "paging": {},
+                                         "response": []})
+
+    def one():
+        with ApiFootballClient(SecretStr("k"), base_url="https://api-football.test",
+                               quota=quota, transport=httpx.MockTransport(handler)) as client:
+            client.get("/status")
+
+    _run(6, 2, one)
+    sent.sort()
+    gaps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+    assert len(sent) == 12 and min(gaps) > 0.06
+
+
+def test_seed_returns_the_stored_total(schema):
+    quota = DbQuota(schema=schema)
+    day = quota.reserve("scheduled")
+    assert quota.seed(day, 825) == 825
+    assert quota.seed(day, 10) == 825  # never lowered
