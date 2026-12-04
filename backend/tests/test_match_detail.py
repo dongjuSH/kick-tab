@@ -7,7 +7,8 @@ from types import SimpleNamespace
 import httpx
 from pydantic import SecretStr
 
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.services.head_to_head import (
     fetch_form,
     fetch_meetings,
@@ -144,8 +145,7 @@ def make_client(handler):
     return ApiFootballClient(
         SecretStr("test-key"),
         transport=httpx.MockTransport(handler),
-        limiter=MinuteRateLimiter(1000),
-        budget=DailyBudget(1000),
+        quota=MemoryQuota(1000),
         sleep=lambda _: None,
     )
 

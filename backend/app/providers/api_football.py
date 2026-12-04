@@ -2,26 +2,32 @@
 
 Safety rules (guide §6.5):
 - The key is read from SecretStr only when building a request and never logged or raised.
-- A shared per-minute limiter (<= 250/min) and a daily budget (default 7,000) are checked
-  before every network attempt; every attempt, including retries, counts.
+- Every network attempt, retries included, first takes a send slot and reserves one unit of
+  the day's budget in the budget every process shares (`api_quota`, 10 SEO A 2026-12-04):
+  at most 250/min spread evenly, 7,000/day, lower priorities stopping earlier.
 - HTTP 200 with a non-empty `errors` body is a failure (COM-004), never an empty result.
 - Network errors and 5xx are retried at most twice with exponential backoff, then stop.
   401/403/429 and quota errors stop further calls for this client; no polling, no loops.
 """
 
 import logging
-import threading
 import time
-from collections import deque
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
-from datetime import UTC, date, datetime
+from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
 import httpx
 from pydantic import SecretStr
 
 from app.config import settings
+from app.providers.api_quota import (
+    BUCKETS,
+    Quota,
+    QuotaDenied,
+    QuotaUnavailable,
+    default_quota,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +50,12 @@ class ApiFootballConfigError(ApiFootballError):
 
 
 class ApiFootballBudgetExceeded(ApiFootballError):
-    pass
+    """The shared budget or send pace does not allow this request now (not a provider
+    answer: nothing is stored as 'not provided')."""
+
+
+class ApiFootballBudgetUnavailable(ApiFootballError):
+    """The shared budget could not be checked, so nothing was sent."""
 
 
 class ApiFootballStopped(ApiFootballError):
@@ -75,93 +86,15 @@ class ApiFootballResult:
     quota: Mapping[str, str]
 
 
-class MinuteRateLimiter:
-    """Blocks until a request slot is free within a rolling 60-second window."""
-
-    def __init__(
-        self,
-        max_per_minute: int,
-        *,
-        clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        if max_per_minute < 1:
-            raise ValueError("max_per_minute must be positive")
-        self.max_per_minute = max_per_minute
-        self._clock = clock
-        self._sleep = sleep
-        self._sent: deque[float] = deque()
-        self._lock = threading.Lock()
-
-    def acquire(self) -> None:
-        with self._lock:
-            while True:
-                now = self._clock()
-                while self._sent and self._sent[0] <= now - 60:
-                    self._sent.popleft()
-                if len(self._sent) < self.max_per_minute:
-                    self._sent.append(now)
-                    return
-                self._sleep(self._sent[0] + 60 - now)
-
-
-@dataclass
-class DailyBudget:
-    """Requests used per UTC day (API-Football resets its daily quota at 00:00 UTC)."""
-
-    limit: int
-    today: Callable[[], date] = field(default=lambda: datetime.now(UTC).date())
-    _day: date | None = field(default=None, init=False)
-    _used: int = field(default=0, init=False)
-
-    def _roll(self) -> None:
-        day = self.today()
-        if day != self._day:
-            self._day, self._used = day, 0
-
-    @property
-    def used(self) -> int:
-        self._roll()
-        return self._used
-
-    def consume(self) -> None:
-        self._roll()
-        if self._used >= self.limit:
-            raise ApiFootballBudgetExceeded(
-                f"API-Football daily budget reached ({self.limit}); new collection stopped"
-            )
-        self._used += 1
-
-    def sync_from_remaining(self, plan_limit: int, remaining: int) -> None:
-        """Align with the provider's counter (other processes may share the key)."""
-        self._roll()
-        self._used = max(self._used, plan_limit - remaining)
-
-
-# One limiter and one budget per process so every job shares the same protection.
-_shared_limiter: MinuteRateLimiter | None = None
-_shared_budget: DailyBudget | None = None
-_shared_lock = threading.Lock()
-
-
-def shared_protection() -> tuple[MinuteRateLimiter, DailyBudget]:
-    global _shared_limiter, _shared_budget
-    with _shared_lock:
-        if _shared_limiter is None:
-            _shared_limiter = MinuteRateLimiter(settings.api_football_per_minute)
-        if _shared_budget is None:
-            _shared_budget = DailyBudget(settings.api_football_daily_budget)
-        return _shared_limiter, _shared_budget
-
-
 class ApiFootballClient:
     def __init__(
         self,
         api_key: SecretStr | None = None,
         *,
         base_url: str | None = None,
-        limiter: MinuteRateLimiter | None = None,
-        budget: DailyBudget | None = None,
+        quota: Quota | None = None,
+        bucket: str = "scheduled",
+        max_wait: float | None = None,
         transport: httpx.BaseTransport | None = None,
         timeout_seconds: float = 10.0,
         max_retries: int = 2,
@@ -169,11 +102,11 @@ class ApiFootballClient:
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._api_key = api_key if api_key is not None else settings.api_football_key
-        shared_limiter, shared_budget = (None, None)
-        if limiter is None or budget is None:
-            shared_limiter, shared_budget = shared_protection()
-        self.limiter = limiter or shared_limiter
-        self.budget = budget or shared_budget
+        if bucket not in BUCKETS:
+            raise ValueError(f"Unknown API-Football budget bucket: {bucket}")
+        self.quota = quota or default_quota()
+        self.bucket = bucket
+        self.max_wait = max_wait  # longest wait for a send slot (pages); None = jobs wait
         self.max_retries = max_retries
         self.backoff_seconds = backoff_seconds
         self._sleep = sleep
@@ -205,8 +138,7 @@ class ApiFootballClient:
         while True:
             if self._stop_reason:
                 raise ApiFootballStopped(self._stop_reason)
-            self.budget.consume()
-            self.limiter.acquire()
+            day = self._reserve()
             self.request_count += 1
             try:
                 response = self._http.get(
@@ -222,7 +154,7 @@ class ApiFootballClient:
                 attempt += 1
                 continue
 
-            self._record_quota(response)
+            self._record_quota(response, day)
             logger.info("API-Football %s -> HTTP %s", endpoint, response.status_code)
             if response.status_code >= 500:
                 if attempt >= self.max_retries:
@@ -291,18 +223,50 @@ class ApiFootballClient:
             quota=dict(self.last_quota),
         )
 
-    def _record_quota(self, response: httpx.Response) -> None:
+    def _reserve(self) -> date:
+        """A send slot, then one unit of the day's budget, checked right before sending."""
+        try:
+            self.quota.take_slot(self.max_wait)
+            return self.quota.reserve(self.bucket)
+        except QuotaDenied as exc:
+            raise ApiFootballBudgetExceeded(str(exc)) from None
+        except QuotaUnavailable as exc:
+            raise ApiFootballBudgetUnavailable(str(exc)) from None
+
+    def _record_quota(self, response: httpx.Response, day: date) -> None:
         quota = {name: response.headers[name] for name in QUOTA_HEADERS if name in response.headers}
         if not quota:
             return
         self.last_quota = quota
         try:
-            self.budget.sync_from_remaining(
-                int(quota["x-ratelimit-requests-limit"]),
-                int(quota["x-ratelimit-requests-remaining"]),
-            )
+            limit = int(quota["x-ratelimit-requests-limit"])
+            remaining = int(quota["x-ratelimit-requests-remaining"])
         except (KeyError, ValueError):
-            pass
+            return
+        # The provider's own count (its plan limit, not our 7,000) for the reserved day.
+        self.quota.observe(day, limit, remaining)
+
+    def provider_usage(self) -> tuple[int, int]:
+        """(requests used today, daily limit) from /status, which the provider does not count
+        against the quota: used once at the switch to the shared budget. Takes a send slot
+        but no budget."""
+        key = self._api_key.get_secret_value()
+        if not key:
+            raise ApiFootballConfigError("API_FOOTBALL_KEY is not configured")
+        try:
+            self.quota.take_slot(None)
+        except QuotaUnavailable as exc:
+            raise ApiFootballBudgetUnavailable(str(exc)) from None
+        response = self._http.get("/status", headers={"x-apisports-key": key})
+        result = self._parse("/status", {}, response)
+        requests = (result.response or {}).get("requests") or {}
+        try:
+            return int(requests["current"]), int(requests["limit_day"])
+        except (KeyError, TypeError, ValueError):
+            raise ApiFootballResponseError(
+                "API-Football /status has no request counts", status_code=200,
+                error_keys=["requests"],
+            ) from None
 
     def _backoff(self, attempt: int) -> None:
         self._sleep(self.backoff_seconds * (2**attempt))
@@ -315,3 +279,9 @@ def _error_keys(errors: Any) -> list[str]:
     if isinstance(errors, list):
         return [f"error[{index}]" for index, _ in enumerate(errors)]
     return ["errors"] if errors else []
+
+
+def view_client() -> ApiFootballClient:
+    """A client for supplements fetched while a page is open (person or crawler): the 'view'
+    budget, and the page gives up waiting for a send slot after a few seconds."""
+    return ApiFootballClient(bucket="view", max_wait=settings.api_quota_view_max_wait)

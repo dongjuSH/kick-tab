@@ -23,7 +23,8 @@ from app.models.match_detail import TeamForm
 from app.models.news import NewsArticle, NewsArticleTeam
 from app.models.reference import Competition, CompetitionSeason, Team
 from app.models.team_detail import SquadMember, TeamSync, Transfer
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.services import team_detail as detail
 from app.services.reference import team_detail_lookup, upsert_teams
 from app.services.standings import IncompleteData
@@ -141,12 +142,11 @@ def _failing_provider(monkeypatch):
         return ApiFootballClient(
             SecretStr("test"),
             transport=httpx.MockTransport(lambda request: httpx.Response(500)),
-            limiter=MinuteRateLimiter(1000),
-            budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
             max_retries=0,
         )
 
-    monkeypatch.setattr(teams, "ApiFootballClient", factory)
+    monkeypatch.setattr(teams, "view_client", factory)
 
 
 def test_recent_five_are_the_teams_official_matches_oldest_first(session, client):
@@ -310,7 +310,7 @@ def test_a_failed_request_marks_every_season_it_would_write(session, monkeypatch
     def fake_client(self, **_):
         client = ApiFootballClient(
             SecretStr("test"), transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000), budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client
@@ -597,7 +597,7 @@ def test_lines_of_a_competition_not_played_yet_are_left_out(session, client, mon
     def fake_client(self, **_):
         api = ApiFootballClient(
             SecretStr("test"), transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000), budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(api)
         return api
@@ -635,7 +635,7 @@ def test_shifted_player_pages_keep_the_stored_lines(session, monkeypatch):
     def fake_client(self, **_):
         client = ApiFootballClient(
             SecretStr("test"), transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000), budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client

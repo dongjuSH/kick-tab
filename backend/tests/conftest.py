@@ -34,3 +34,14 @@ def no_image_assets(monkeypatch):
     from app.services import images
 
     monkeypatch.setattr(images, "assets", images.AssetIndex(dict, ttl=3600))
+
+
+@pytest.fixture(autouse=True)
+def memory_quota(monkeypatch):
+    """Every API-Football client in tests uses an in-memory budget, never the shared
+    api_quota_days table (10 SEO A). A test that checks the budget passes its own."""
+    from app.providers import api_quota
+
+    quota = api_quota.MemoryQuota()
+    monkeypatch.setattr(api_quota, "_default", quota)
+    return quota

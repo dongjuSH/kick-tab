@@ -1,0 +1,278 @@
+"""Shared API-Football budget and send pace (10 SEO A, Codex 설계 검토 2026-12-04).
+
+Every request reserves one unit of the day's budget and one send slot before it leaves, in
+the database every process shares (server, manual runs, local runs), so neither resets when
+a process starts. Priorities, highest first:
+
+- live:      fixtures_live and TOP 5, up to the whole day (`api_football_daily_budget`)
+- scheduled: every other collection job, manual and `force` runs included
+- view:      supplements fetched while a visitor (person or crawler) opens a page
+- backfill:  filling past match records
+
+A bucket may send only while the day's total is below its line, and `view`/`backfill` also
+stop at their own cap. A cap is a ceiling, not a promise: the line can stop a bucket first.
+
+Rules kept from the design review:
+- The reservation is committed in its own short transaction before the request is sent and is
+  never returned (a dead process or a failed store still counts). Retries reserve again.
+- No lock is held while waiting for a slot or for the provider's answer.
+- The day is the UTC day of the database clock (the provider resets at 00:00 UTC), read again
+  after the row locks are taken.
+- If the budget store cannot be reached, nothing is sent (no fallback to a local counter).
+- The provider's own count (limit - remaining in its headers) raises the day's total, never
+  lowers it, and is applied only to the day the request was reserved in.
+"""
+
+import logging
+import threading
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from typing import Protocol
+
+from sqlalchemy import Engine, text
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.config import settings
+
+logger = logging.getLogger(__name__)
+
+BUCKETS = ("live", "scheduled", "view", "backfill")
+LOCK_TIMEOUT = "2s"
+
+
+class QuotaDenied(Exception):
+    """The budget or the send pace does not allow this request now."""
+
+
+class QuotaUnavailable(Exception):
+    """The shared budget could not be checked: nothing may be sent."""
+
+
+@dataclass(frozen=True)
+class Rule:
+    stop_at: int  # the bucket sends only while the day's total is below this
+    cap: int | None = None  # and while its own count is below this
+
+
+def rules() -> dict[str, Rule]:
+    total = settings.api_football_daily_budget
+    return {
+        "live": Rule(total),
+        "scheduled": Rule(min(settings.api_quota_scheduled_stop, total)),
+        "view": Rule(min(settings.api_quota_view_stop, total), settings.api_quota_view_cap),
+        "backfill": Rule(
+            min(settings.api_quota_backfill_stop, total), settings.api_quota_backfill_cap
+        ),
+    }
+
+
+def send_interval() -> float:
+    return 60.0 / settings.api_football_per_minute
+
+
+def refusal(rule: Rule, total: int, own: int) -> str | None:
+    """'line' or 'cap' when the bucket may not send one more request, else None."""
+    if total >= rule.stop_at:
+        return "line"
+    if rule.cap is not None and own >= rule.cap:
+        return "cap"
+    return None
+
+
+class Quota(Protocol):
+    def take_slot(self, max_wait: float | None) -> None:
+        """Wait for this request's send slot; QuotaDenied when it is further than max_wait."""
+
+    def reserve(self, bucket: str) -> date:
+        """Count one request for the bucket; returns the UTC day it counted in."""
+
+    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
+        """The provider's own count for the day, from its response headers."""
+
+
+class MemoryQuota:
+    """The same rules in one process, for tests (never used by the running service)."""
+
+    def __init__(
+        self,
+        limit: int | None = None,
+        *,
+        rule_set: dict[str, Rule] | None = None,
+        today: Callable[[], date] = lambda: datetime.now(UTC).date(),
+    ) -> None:
+        self.rules = rule_set or (
+            {b: Rule(limit) for b in BUCKETS} if limit is not None else rules()
+        )
+        self.today = today
+        self.used: dict[tuple[date, str], int] = {}
+        self.denied: dict[tuple[date, str, str], int] = {}
+        self.slots = 0
+        self._lock = threading.Lock()
+
+    def take_slot(self, max_wait: float | None) -> None:
+        with self._lock:
+            self.slots += 1
+
+    def reserve(self, bucket: str) -> date:
+        with self._lock:
+            day = self.today()
+            total = self.used.get((day, "total"), 0)
+            own = self.used.get((day, bucket), 0)
+            reason = refusal(self.rules[bucket], total, own)
+            if reason:
+                key = (day, bucket, reason)
+                self.denied[key] = self.denied.get(key, 0) + 1
+                raise QuotaDenied(f"API-Football {bucket} budget reached ({reason})")
+            self.used[(day, "total")] = total + 1
+            self.used[(day, bucket)] = own + 1
+            return day
+
+    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
+        with self._lock:
+            if day != self.today():
+                return
+            key = (day, "total")
+            self.used[key] = max(self.used.get(key, 0), provider_limit - remaining)
+
+    def total(self, day: date | None = None) -> int:
+        return self.used.get((day or self.today(), "total"), 0)
+
+
+class DbQuota:
+    """The shared budget in Postgres (api_quota_days, api_send_pace)."""
+
+    def __init__(
+        self,
+        engine_factory: Callable[[], Engine] | None = None,
+        *,
+        schema: str | None = None,
+        sleep: Callable[[float], None] = time.sleep,
+    ) -> None:
+        if engine_factory is None:
+            from app.db.session import get_engine
+
+            engine_factory = get_engine
+        self._engine_factory = engine_factory
+        prefix = f'"{schema}".' if schema else ""
+        self._days = f"{prefix}api_quota_days"
+        self._pace = f"{prefix}api_send_pace"
+        self._sleep = sleep
+
+    def take_slot(self, max_wait: float | None) -> None:
+        interval = timedelta(seconds=send_interval())
+        try:
+            with self._engine_factory().begin() as conn:
+                conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+                row = conn.execute(text(
+                    f"SELECT next_at, clock_timestamp() AS now FROM {self._pace} "
+                    "WHERE provider = 'api_football' FOR UPDATE"
+                )).one_or_none()
+                if row is None:
+                    raise QuotaUnavailable("API-Football send pace row is missing")
+                start = max(row.next_at, row.now)
+                wait = (start - row.now).total_seconds()
+                if max_wait is not None and wait > max_wait:
+                    raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
+                conn.execute(
+                    text(f"UPDATE {self._pace} SET next_at = :next "
+                         "WHERE provider = 'api_football'"),
+                    {"next": start + interval},
+                )
+        except SQLAlchemyError as exc:
+            raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
+        if wait > 0:
+            self._sleep(wait)  # outside the transaction: no lock is held while waiting
+
+    def reserve(self, bucket: str) -> date:
+        rule = rules()[bucket]
+        try:
+            for _ in range(3):
+                outcome = self._reserve_once(bucket, rule)
+                if outcome is not None:
+                    break
+            else:
+                raise QuotaUnavailable("API-Football budget day kept changing")
+        except SQLAlchemyError as exc:
+            raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
+        day, reason = outcome
+        if reason:
+            raise QuotaDenied(f"API-Football {bucket} budget reached ({reason})")
+        return day
+
+    def _reserve_once(self, bucket: str, rule: Rule) -> tuple[date, str | None] | None:
+        day_sql = text("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")
+        with self._engine_factory().begin() as conn:
+            conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+            day = conn.execute(day_sql).scalar_one()
+            conn.execute(
+                text(f"INSERT INTO {self._days} (day, bucket) VALUES (:day, 'total'), "
+                     "(:day, :bucket) ON CONFLICT DO NOTHING"),
+                {"day": day, "bucket": bucket},
+            )
+            lock = text(f"SELECT used FROM {self._days} WHERE day = :day AND bucket = :bucket "
+                        "FOR UPDATE")
+            # Always 'total' first, then the bucket's own row: one lock order for everyone.
+            total = conn.execute(lock, {"day": day, "bucket": "total"}).scalar_one()
+            own = conn.execute(lock, {"day": day, "bucket": bucket}).scalar_one()
+            if conn.execute(day_sql).scalar_one() != day:
+                return None  # midnight passed while waiting for the locks: ask the new day
+            reason = refusal(rule, total, own)
+            if reason:
+                column = "denied_cap" if reason == "cap" else "denied_line"
+                conn.execute(
+                    text(f"UPDATE {self._days} SET {column} = {column} + 1, "
+                         "first_denied_at = COALESCE(first_denied_at, clock_timestamp()), "
+                         "updated_at = clock_timestamp() WHERE day = :day AND bucket = :bucket"),
+                    {"day": day, "bucket": bucket},
+                )
+            else:
+                conn.execute(
+                    text(f"UPDATE {self._days} SET used = used + 1, "
+                         "updated_at = clock_timestamp() "
+                         "WHERE day = :day AND bucket IN ('total', :bucket)"),
+                    {"day": day, "bucket": bucket},
+                )
+            return day, reason
+
+    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
+        provider_used = provider_limit - remaining
+        if provider_used < 0:
+            return
+        try:
+            with self._engine_factory().begin() as conn:
+                conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+                today = conn.execute(
+                    text("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")
+                ).scalar_one()
+                if today != day:
+                    return  # a late answer: the provider counted it in a day we cannot tell
+                conn.execute(
+                    text(f"INSERT INTO {self._days} (day, bucket) VALUES (:day, 'total') "
+                         "ON CONFLICT DO NOTHING"),
+                    {"day": day},
+                )
+                conn.execute(
+                    text(f"UPDATE {self._days} SET used = GREATEST(used, :n), "
+                         "provider_used = GREATEST(COALESCE(provider_used, 0), :n), "
+                         "updated_at = clock_timestamp() "
+                         "WHERE day = :day AND bucket = 'total'"),
+                    {"day": day, "n": provider_used},
+                )
+        except SQLAlchemyError as exc:
+            # The reservation already counted this request; a missed raise is logged only.
+            logger.warning("API-Football provider count not stored: %s", type(exc).__name__)
+
+
+_default: Quota | None = None
+_default_lock = threading.Lock()
+
+
+def default_quota() -> Quota:
+    """The shared budget of this process (tests replace it with a MemoryQuota)."""
+    global _default
+    with _default_lock:
+        if _default is None:
+            _default = DbQuota()
+        return _default

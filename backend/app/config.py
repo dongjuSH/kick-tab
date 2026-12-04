@@ -25,8 +25,18 @@ class Settings(BaseSettings):
 
     # API-Football protection (Pro plan: 7,500/day, 300/min).
     api_football_base_url: str = "https://v3.football.api-sports.io"
-    api_football_daily_budget: int = 7000
-    api_football_per_minute: int = 250
+    # Shared by every process through api_quota_days / api_send_pace (10 SEO A, 2026-12-04):
+    # the whole day may use `api_football_daily_budget`; each lower priority stops once the
+    # day's total reaches its line, and two of them also have a cap of their own (a cap is a
+    # ceiling, not a promise: the line can stop a bucket first).
+    api_football_daily_budget: int = 7000  # live (fixtures_live, TOP 5) may use up to here
+    api_football_per_minute: int = 250  # one shared send every 60/250 s = 0.24 s
+    api_quota_scheduled_stop: int = 6000  # other collection jobs, manual and force runs
+    api_quota_view_stop: int = 4500  # supplements while a visitor opens a match or team
+    api_quota_view_cap: int = 300
+    api_quota_view_max_wait: float = 3.0  # seconds a page waits for a send slot at most
+    api_quota_backfill_stop: int = 3000  # filling past match records (later job)
+    api_quota_backfill_cap: int = 1500
 
     # Current season as the API season value (2026 = 2026-27, CMP-003). Main schedule,
     # team search and the team-detail allow set use it.

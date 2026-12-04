@@ -128,6 +128,7 @@ apps/
 | `top_matches.py` | TOP 5 주간 상태·선정 시도·공개 버전·주간 결과 |
 | `feedback.py` | 의견 |
 | `sync_run.py` | 수집 작업 실행 기록 |
+| `api_quota.py` | API-Football 공유 예산(UTC 날짜·단계별 사용량, 다음 전송 가능 시각) |
 | `image_asset.py` | 화면용 이미지 자산(엠블럼·국기·선수 사진, 해시·내림 상태) |
 | `player_photo.py` | 선수 사진 대조·출처(Wikidata·Commons·라이선스), 선수 검색 이름(한글·영문·별칭) |
 | `__init__.py` | 모든 모델 import(마이그레이션 인식용) |
@@ -182,7 +183,8 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `registry.py`, `runner.py` | 작업 등록, 실행(잠금·`sync_runs` 기록·일부 실패 요약, 작업이 남긴 기록 `ctx.recorded`를 `params`에 저장) |
+| `registry.py`, `runner.py` | 작업 등록, 실행(잠금·`sync_runs` 기록·일부 실패 요약, 작업이 남긴 기록 `ctx.recorded`를 `params`에 저장), 작업 이름으로 API-Football 예산 단계 결정(`job_bucket`) |
+| `api_quota.py` | 공유 예산 전환 첫날 오늘 사용량 맞추기(`api_quota_seed`, 수동) |
 | `scheduler.py` | 자동 실행 일정(`SCHEDULER_ENABLED`일 때 한 서버에서만) |
 | `__main__.py`, `jobs.py` | 수동 실행 명령 `python -m app.sync <작업>`, 작업 모듈 모음 |
 | `reference.py` | 대회·팀 기준 데이터, 팀 별칭 |
@@ -199,7 +201,8 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `providers/api_football.py` | API-Football 호출(분당·일일 한도, 인증·한도 오류 시 중단) |
+| `providers/api_football.py` | API-Football 호출(공유 예산 확인 뒤 전송, 인증·한도 오류 시 중단, 페이지 보충용 `view_client`) |
+| `providers/api_quota.py` | API-Football 공유 예산 — 모든 프로세스가 DB에서 함께 세는 하루 예산·단계별 정지선·전송 간격(테스트용 `MemoryQuota`) |
 | `providers/brave_news.py` | Brave Search API 뉴스 검색(키·요금제·한도 오류 시 그 실행의 호출 중지, 시간 초과·연결·5xx는 재시도 가능 오류로 구분, 요청 간격 대기 `pace`), 출처 목록 26곳(`NEWS_SOURCES`, Goggles) |
 | `providers/gemini.py` | Gemini 구조화 응답 요청 |
 | `notifications/discord.py` | 의견 도착·TOP 5 지연·뉴스 수집 중지/연속 실패 디스코드 알림 |
@@ -232,6 +235,7 @@ apps/
 | `versions/0019`~`0020` | 회원·인증·관심 팀, 평가 작성 제한 |
 | `versions/0022`~`0024` | 이미지 자산, 선수 사진 출처, 선수 검색 이름 |
 | `versions/0025` | 뉴스 `description` 열 삭제(Brave 전환) |
+| `versions/0026` | API-Football 공유 예산(`api_quota_days`, `api_send_pace`) |
 
 ### `tests/` 백엔드 테스트
 
@@ -240,7 +244,8 @@ apps/
 | `conftest.py` | 실제 외부 호출 차단 |
 | `test_setup.py`, `test_db.py`, `test_server_logging.py` | 설정·DB 연결·모델 구조, 오류 로그 미노출 |
 | `test_api_foundation.py`, `test_rate_limit.py` | 응답·오류 형식, CSRF, 요청 제한, 의견 |
-| `test_api_football.py`, `test_sync_runner.py`, `test_feedback_notifications.py` | 외부 API 클라이언트, 수집 실행기, 디스코드 알림 |
+| `test_api_football.py`, `test_sync_runner.py`, `test_feedback_notifications.py` | 외부 API 클라이언트·공유 예산 규칙, 수집 실행기, 디스코드 알림 |
+| `test_api_quota_db.py` | 공유 예산 동시성·전송 간격(DB, 임시 스키마에서만 — `KICKTAB_DB_TESTS=1`) |
 | `test_schedule_rules.py`, `test_schedule_sources.py`, `test_schedule_db.py` | 경기 일정·뉴스 |
 | `test_match_detail.py`, `test_review_window.py`, `test_review_regressions.py` | 경기 상세, 평가 가능 판정, TOP 5·상세 회귀 |
 | `test_results_db.py` | 지난 경기 |
