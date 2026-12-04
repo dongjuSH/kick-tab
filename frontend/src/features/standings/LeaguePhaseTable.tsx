@@ -9,6 +9,7 @@ import { dataStatus, tableBands } from "./model";
 import { standingsQuery } from "./queries";
 import { BandLegend, BasisNote, StandingsGrid } from "./StandingsTable";
 import { useCompetitionLabel } from "./useCompetitionLabel";
+import { ScrollHint } from "@/components/common/ScrollHint";
 
 /**
  * UEFA league phase (LEAG-002 rule 6; Figma 61:1653 PC / 61:2355 mobile): all 36 teams in the
@@ -61,7 +62,7 @@ export function LeaguePhaseTable({ league, season }: { league: number; season: n
           <StateMessage title={emptyTitle} />
         ) : (
           <div className="flex flex-col gap-3">
-            <p className="text-small text-fg-muted lg:hidden">좌우로 밀어 전체 기록 보기</p>
+            <ScrollHint fitsFrom="md" />
             <StandingsGrid rows={rows} bands={bands} caption={`${name} 리그 페이즈 순위`} />
             <BandLegend bands={bands} />
           </div>

@@ -275,8 +275,11 @@ def test_without_smtp_nothing_is_sent_or_logged(monkeypatch, caplog):
 def test_code_mail_says_code_and_validity():
     message = mailer.code_message("from@example.com", "to@example.com", "signup", "123456")
     assert message["Subject"] == "[KickTab] 회원가입 인증번호"
-    body = message.get_content()
+    body = message.get_body(("plain",)).get_content()
     assert "123456" in body and "10분" in body
+    page = message.get_body(("html",)).get_content()
+    assert "123456" in page and "10분" in page and "logo-mail.png" in page
+    assert "회원가입 인증번호" in page
 
 
 def test_cookies_are_secure_outside_local(monkeypatch):

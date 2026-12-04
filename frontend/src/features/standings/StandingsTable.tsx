@@ -14,6 +14,7 @@ import { teamName } from "@/lib/format/match";
 import { type Band, bandOf, dataStatus, numberText, rangeText, signed, tableBands } from "./model";
 import { standingsQuery } from "./queries";
 import { useCompetitionLabel } from "./useCompetitionLabel";
+import { ScrollHint } from "@/components/common/ScrollHint";
 
 /**
  * Column orders (Figma 53:1353 PC / 53:2047 mobile): PC 순위·팀·경기·승·무·패·득실·승점·
@@ -22,6 +23,8 @@ import { useCompetitionLabel } from "./useCompetitionLabel";
  */
 const GRID =
   "grid items-center grid-cols-[36px_108px_44px_148px_40px_36px_36px_36px_48px] " +
+  // Tablets (768px+): the same order without sideways scrolling; the team takes the rest.
+  "md:grid-cols-[40px_minmax(0,1fr)_48px_148px_44px_40px_40px_40px_52px] " +
   "lg:grid-cols-[44px_minmax(0,1fr)_repeat(6,44px)_160px] " +
   "xl:grid-cols-[44px_minmax(0,1fr)_repeat(6,56px)_160px]";
 const ORDER = {
@@ -138,7 +141,7 @@ export function StandingsTable({ league, season }: { league: number; season: num
           <StateMessage title={emptyTitle} description={emptyDescription} />
         ) : (
           <div className="flex flex-col gap-3">
-            <p className="text-small text-fg-muted lg:hidden">좌우로 밀어 전체 기록 보기</p>
+            <ScrollHint fitsFrom="md" />
             {data.groups.map((group) => {
               const bands = tableBands(league, group.rows.length, data.complete);
               return (
@@ -166,8 +169,8 @@ export function StandingsTable({ league, season }: { league: number; season: num
 export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRow[]; bands: readonly Band[]; caption: string }) {
   return (
     // Phones scroll the table sideways inside the area (guide §6.6); the page never scrolls.
-    <div className="-mx-4 overflow-x-auto px-4 lg:mx-0 lg:px-0" tabIndex={0} aria-label={`${caption} 표`}>
-      <div role="table" aria-label={caption} className="min-w-[532px] lg:min-w-0">
+    <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0" tabIndex={0} aria-label={`${caption} 표`}>
+      <div role="table" aria-label={caption} className="min-w-[532px] md:min-w-0">
         <div role="rowgroup">
           <div role="row" className={cx(GRID, bandRowClass(null), "rounded-control bg-subtle")}>
             <span role="columnheader" className={HEAD}>순위</span>

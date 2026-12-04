@@ -30,6 +30,17 @@ export const metadata: Metadata = {
   },
   description: "해외 축구 경기 일정·결과·순위·뉴스를 한 곳에서 확인하세요.",
   applicationName: "KickTab",
+  // Shared links (KakaoTalk, messengers) show app/opengraph-image.png; its address must be
+  // absolute (2026-12-04 사용자 요청).
+  metadataBase: new URL("https://kicktab.app"),
+  openGraph: {
+    type: "website",
+    siteName: "KickTab",
+    locale: "ko_KR",
+    title: "KickTab - 해외 축구의 모든 순간, 한 탭에서",
+    description: "해외 축구 경기 일정·결과·순위·뉴스를 한 곳에서 확인하세요.",
+  },
+  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

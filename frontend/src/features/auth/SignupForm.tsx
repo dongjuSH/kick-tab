@@ -210,8 +210,10 @@ export function SignupForm() {
         <fieldset className="flex flex-col gap-2">
           <legend className="sr-only">필수 확인</legend>
           {CONFIRMATIONS.map(({ key, label, document }) => (
-            <div key={key} className="flex flex-col">
-              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body text-fg lg:min-h-6">
+            // '보기' sits at the end of its own row, a link-looking target (2026-12-04 검수: on
+            // a line of its own under the box it read as loose grey text).
+            <div key={key} className="flex items-center justify-between gap-2">
+              <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-body text-fg lg:min-h-6">
                 <input
                   type="checkbox"
                   className="size-4 accent-[var(--kt-text-primary)]"
@@ -220,7 +222,12 @@ export function SignupForm() {
                 />
                 {label}
               </label>
-              {document && <LegalLink document={document} className="pl-6 text-body text-fg-muted" />}
+              {document && (
+                <LegalLink
+                  document={document}
+                  className="inline-flex min-h-11 shrink-0 items-center px-1 text-small text-fg-secondary underline underline-offset-2 hover:text-action lg:min-h-6"
+                />
+              )}
             </div>
           ))}
         </fieldset>
