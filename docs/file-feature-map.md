@@ -166,7 +166,7 @@ apps/
 | `reviews.py` | 평가 목록·작성 가능 판정·작성·반응 |
 | `accounts.py` | 인증번호, 가입, 로그인·세션 회전, 비밀번호 찾기·변경, 탈퇴 |
 | `auth_security.py` | 비밀번호 해시, 접근 토큰, 인증번호 해시, 닉네임·비밀번호 규칙·금칙어 |
-| `mailer.py` | 인증번호 메일 발송(Resend SMTP) |
+| `mailer.py` | 인증번호 메일 발송(Resend SMTP, 텍스트 본문 + 사이트 디자인 HTML — 로고는 `public/brand/logo-mail.png`) |
 | `turnstile.py` | 인증번호 요청 전 Cloudflare Turnstile 토큰 확인(Siteverify, 비밀 키가 없으면 로컬은 건너뛰고 운영은 거절) |
 | `member_favorites.py` | 회원 관심 팀 조회·등록(10팀)·해제 |
 | `moderation.py` | 평가 작성 제한 설정·해제 |
@@ -193,7 +193,7 @@ apps/
 | `top5.py` | TOP 5 월요일 자동 선정·수동 복구·중단 정리 |
 | `retention.py` | 보관 기간 정리 작업 |
 | `images.py` | 엠블럼·국기 복사(매일, 공급사 대체 그림 내리기), 이미지 내리기·되돌리기(수동) |
-| `player_photos.py` | 선수 사진 대조·저장과 검색 이름 조회(매일) |
+| `player_photos.py` | 선수 사진 대조·저장과 검색 이름 조회(매일, 생년월일 40개 묶음마다 저장까지 마침, `audit=1` 보이는 사진 재점검, `before=` 멈춘 재점검 이어서 실행) |
 
 ### `app/providers/`, `app/notifications/` 외부 연동
 
@@ -279,6 +279,7 @@ apps/
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
 | `image-credits/page.tsx` | `/image-credits` 이미지 출처(권리 안내·선수 사진 출처·검색) |
 | `not-found.tsx`, `favicon.ico` | 없는 주소 안내, 파비콘 |
+| `opengraph-image.png`, `opengraph-image.alt.txt` | 링크 공유 미리보기 이미지(1200×630, 카카오톡·메신저), 대체 문구 — 주소는 `layout.tsx`의 `metadataBase` 기준 |
 
 ### `src/components/ui/` 기본 부품
 
@@ -288,7 +289,7 @@ apps/
 | `Dialog.tsx` | 팝업·하단 시트(포커스 가두기·복귀) |
 | `DataState.tsx` | 로딩·빈 결과·일부 미제공·실패·다시 확인 상태 표시 |
 | `Pagination.tsx` | 페이지 버튼 « ‹ 번호 › » |
-| `Tabs.tsx` | 탭 |
+| `Tabs.tsx` | 탭(`fill`: 좁은 칸에서 탭을 같은 폭으로 — 선수 순위 유형) |
 | `Badge.tsx`, `chip.tsx` | 배지, 필터 칩 |
 | `Icon.tsx`, `Skeleton.tsx`, `cx.ts` | 선 아이콘(화살표·메뉴·닫기·검색·정보, 인라인 SVG — 2026-12-03 파일 아이콘 대체), 로딩 자리, 클래스 결합 |
 
@@ -298,6 +299,7 @@ apps/
 | --- | --- |
 | `MatchCard.tsx`, `MatchStatusBadge.tsx` | 경기 카드, 경기 상태 배지 |
 | `TeamCrest.tsx` | 팀 엠블럼(없으면 회색 원)·선수 사진(없으면 실루엣, 위쪽 기준 원형 자르기) |
+| `ScrollHint.tsx` | 가로로 밀리는 표 위 안내 '↔ 좌우로 밀어 전체 기록 보기'(같은 부모의 `data-scroll-x` 표가 실제로 넘칠 때만 표시 — 리그 순위·UEFA 리그 페이즈·선수단) |
 | `RecentForm.tsx` | 최근 5경기 승무패 |
 | `SearchCombobox.tsx` | 공용 검색 입력·후보 목록(팀 검색·선수 검색이 같이 씀) |
 | `TeamSearch.tsx` | 팀 검색 입력(별칭·후보) |
