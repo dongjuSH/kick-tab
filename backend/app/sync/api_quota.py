@@ -7,7 +7,6 @@ counted against the provider's quota and takes no budget here; the day's total o
 """
 
 import logging
-from datetime import UTC, datetime
 
 from app.providers.api_football import ApiFootballBudgetUnavailable
 from app.providers.api_quota import QuotaUnavailable, default_quota
@@ -22,16 +21,25 @@ logger = logging.getLogger(__name__)
 )
 def seed_api_quota(ctx: JobContext) -> None:
     client = ctx.api_football()
-    used, limit = client.provider_usage()
+    quota = default_quota()
     # Unlike a response header, the seed must be stored: a failure fails the run (Codex 검증
-    # 2026-12-04 N2), and success is recorded only with the total read back.
+    # 2026-12-04 N2), and success is recorded only with the total read back. The day is the
+    # database's, read before and after the provider's answer; if midnight passed in between
+    # the count could belong to either day, so it is read again (N7).
     try:
-        stored = default_quota().seed(datetime.now(UTC).date(), used)
+        for _ in range(2):
+            day = quota.today()
+            used, limit = client.provider_usage()
+            if quota.today() == day:
+                break
+        else:
+            raise ApiFootballBudgetUnavailable("API-Football budget not seeded: the day changed")
+        stored = quota.seed(day, used)
     except QuotaUnavailable as exc:
         raise ApiFootballBudgetUnavailable(f"API-Football budget not seeded: {exc}") from None
     if stored < used:
         raise ApiFootballBudgetUnavailable(
             f"API-Football budget not seeded: stored {stored} < provider {used}"
         )
-    ctx.recorded.update(provider_used=used, stored_total=stored)
+    ctx.recorded.update(provider_used=used, stored_total=stored, day=day.isoformat())
     logger.info("API-Football budget seeded: provider %d of %d, stored %d", used, limit, stored)
