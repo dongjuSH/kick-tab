@@ -49,6 +49,9 @@ THUMB_HOSTS = frozenset({"thumb.wikimedia.org", "upload.wikimedia.org"})
 THUMB_WIDTH = 120
 DATES_PER_QUERY = 40  # ~3 MB answers: 100 dates (~8.5 MB) were cut off on the server
 RETRY_PAUSE = 10.0  # seconds before asking once more for a body that is not JSON
+# Seconds before a continued request of the same call: the job's own pause (1 s for Commons)
+# only spaces the calls, not the pages of one answer (Codex 재검토 2026-12-04).
+CONTINUE_PAUSE = 1.0
 FILES_PER_QUERY = 50
 # Names in Latin-script languages, where API-Football's spellings are found.
 NAME_LANGUAGES = ("en", "es", "pt", "fr", "de", "it", "nl", "mul")
@@ -573,6 +576,7 @@ class Wikimedia:
             if "continue" not in data:
                 break
             cont = data["continue"]
+            time.sleep(CONTINUE_PAUSE)
         found = {}
         for name in requested:
             title = aliases.get(f"File:{name}", f"File:{name}")
@@ -680,6 +684,7 @@ class Wikimedia:
             if "continue" not in data:
                 return found
             cont = data["continue"]
+            time.sleep(CONTINUE_PAUSE)
 
     def thumbnail(self, url: str) -> tuple[bytes, str]:
         """The thumbnail file, read with the same type and size limits as every image

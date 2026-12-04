@@ -377,7 +377,9 @@ def _audit_kept(session: Session, wiki: Wikimedia, now: datetime, params: dict,
         chunk = rows[start:start + FILES_PER_QUERY]
         names = [row.commons_file for row in chunk]
         time.sleep(COMMONS_INTERVAL)
-        pages = wiki.files(names)
+        # Commons answers a deleted file with a page marked missing (or leaves it out).
+        pages = {name: page for name, page in wiki.files(names).items()
+                 if not page.get("missing")}
         counts["audit_unchecked"] += sum(name not in pages for name in names)
         time.sleep(COMMONS_INTERVAL)
         depicts = _depictions(wiki, names, pages)
