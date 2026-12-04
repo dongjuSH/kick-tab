@@ -94,10 +94,11 @@ _EXTRACTED_FROM = re.compile(
 # Wikitext whose templates are never run: comments (an unclosed one runs to the end) and
 # nowiki, pre, source and similar spans, with attributes or spaces in the tag (Codex 검토
 # 2026-12-04: '<nowiki >{{Extracted from|…}}</nowiki>' and '<pre>' were taken as an original).
-# A self-closing '<nowiki/>' hides nothing.
+# A self-closing '<nowiki/>' or '<nowiki / >' hides nothing (Codex 재검토 2026-12-04).
 _HIDDEN = re.compile(
     r"<!--.*?(?:-->|\Z)"
-    r"|<(nowiki|pre|syntaxhighlight|source|math|includeonly)(?:\s[^>]*)?(?<!/)>.*?(?:</\1\s*>|\Z)",
+    r"|<(nowiki|pre|syntaxhighlight|source|math|includeonly)(?:\s(?:[^>/]|/(?!\s*>))*)?>"
+    r".*?(?:</\1\s*>|\Z)",
     re.IGNORECASE | re.DOTALL,
 )
 _QID = re.compile(r"Q\d+")
@@ -370,21 +371,34 @@ def judge_crop(crop: Mapping[str, Any], original: Mapping[str, Any]) -> FileCred
     return replace(credit, original_page=source.source_page)
 
 
-def _author_words(text: str | None) -> set[str]:
-    """Words of an author line in their own script ('山田太郎', 'José'), 2+ characters."""
+def _written_words(text: str | None) -> list[str]:
+    """Words as written ('山田太郎', 'josé'): NFKC, case folded, split at anything not a letter
+    or digit."""
     plain = unicodedata.normalize("NFKC", html.unescape(text or "")).casefold()
-    return {w for w in re.split(r"[\W_]+", plain) if len(w) >= 2}
+    return [w for w in re.split(r"[\W_]+", plain) if w]
+
+
+def _other_script(word: str) -> bool:
+    """The word has letters outside the Latin script ('山田太郎', 'Иванов')."""
+    return any(ch.isalpha() and not unicodedata.name(ch, "").startswith("LATIN") for ch in word)
 
 
 def _credits_author(original: str | None, crop: str | None) -> bool:
-    """Every word of the original's author appears in the crop's author — compared with
-    accents folded to Latin letters and, for names in other scripts, as written (Codex 검토
-    2026-12-04: '山田太郎' had no Latin tokens and was always refused)."""
-    for words in (lambda t: {w for w in name_tokens(t) if len(w) >= 2}, _author_words):
-        wanted = words(original)
-        if wanted and wanted <= words(crop):
-            return True
-    return False
+    """Every word of the original's author appears in the crop's author, initials included:
+    Latin words with accents folded ('José' = 'Jose'), words in other scripts as written.
+    Dropping one part of a mixed credit ('山田太郎 / John Smith' -> 'John Smith') or changing
+    an initial ('A. Smith' -> 'B. Smith') fails (Codex 재검토 2026-12-04)."""
+    words = _written_words(original)
+    if not words:
+        return False
+    latin, written = name_tokens(crop), set(_written_words(crop))
+    for word in words:
+        if _other_script(word):
+            if word not in written:
+                return False
+        elif not name_tokens(word) <= latin:
+            return False
+    return True
 
 
 def depicted(entity: Mapping[str, Any]) -> set[str]:
@@ -404,11 +418,15 @@ def _words_in(file: str) -> tuple[set[str], str]:
     return set(words), "".join(words)
 
 
-def _named(label: str, words: set[str], compact: str) -> bool:
+def _named(label: str, words: set[str], compact: str, written: str) -> bool:
     """The file name carries this person's first and last name ('Chris Willock',
-    'ChrisWillock'), or a one-word name of 4+ letters as a word."""
+    'ChrisWillock'), or a one-word name of 4+ letters as a word. A name in another script
+    ('山田太郎') is looked for as written, without spaces (`written`: the file name so)."""
+    script = "".join(w for w in _written_words(label) if _other_script(w))
+    if len(script) >= 2 and script in written:
+        return True
     parts = _ordered_tokens(label)
-    if not parts:  # no Latin letters (e.g. '山田太郎'): a file name cannot be compared
+    if not parts:  # nothing in Latin letters to compare
         return False
     if len(parts) == 1:
         return len(parts[0]) >= 4 and parts[0] in words
@@ -427,7 +445,8 @@ def depicts_someone_else(depicts: set[str], people: Mapping[str, set[str]], qid:
     if qid in depicts or full_name_matches(player, [file.rsplit(".", 1)[0]]):
         return False
     words, compact = _words_in(file)
-    return any(_named(label, words, compact)
+    written = "".join(_written_words(file.rsplit(".", 1)[0]))
+    return any(_named(label, words, compact, written)
                for other in depicts - {qid} for label in people.get(other, ()))
 
 
