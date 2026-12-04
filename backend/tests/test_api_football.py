@@ -317,7 +317,8 @@ def test_seed_job_raises_todays_total_to_the_provider_count(memory_quota, monkey
     monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder, quota=memory_quota))
     job.seed_api_quota(ctx)
     assert memory_quota.total() == 1766
-    assert ctx.recorded == {"provider_used": 1766, "stored_total": 1766}
+    assert ctx.recorded == {"provider_used": 1766, "stored_total": 1766,
+                            "day": memory_quota.today().isoformat()}
 
 
 def test_a_seed_that_is_not_stored_fails_the_run(monkeypatch):
@@ -400,8 +401,9 @@ class FakeClock:
 
 
 def _scripted_quota(clock, claims, sleeps=None):
-    """A DbQuota whose slot booking is scripted: each claim is (wait, commit delay); the
-    clock moves by the commit delay before the claim returns, as a slow commit would."""
+    """A DbQuota whose slot booking is scripted: each claim is (wait, commit delay) or
+    (wait, commit delay, clock read delay); the clock moves by the read delay while the DB
+    clock is read and by the commit delay before the claim returns."""
     from app.providers.api_quota import DbQuota
 
     taken = []
@@ -410,12 +412,16 @@ def _scripted_quota(clock, claims, sleeps=None):
         clock.now += seconds + (sleeps.pop(0) if sleeps else 0.0)
 
     class Scripted(DbQuota):
-        def _claim_slot(self, interval, max_wait):
-            wait, delay = claims.pop(0)
-            target = clock.now + wait
+        def _claim_slot(self, interval, grace, max_wait):
+            wait, delay, read = (*claims.pop(0), 0.0)[:3]
+            if max_wait is not None and wait > max_wait:
+                raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
+            before = clock.now
+            clock.now += read
+            after = clock.now
             clock.now += delay
-            taken.append(target)
-            return target, date(2026, 12, 4)
+            taken.append(after + wait)
+            return after + wait, before + wait + grace, date(2026, 12, 4)
 
     return Scripted(engine_factory=lambda: None, sleep=sleep, clock=clock), taken
 
@@ -444,6 +450,51 @@ def test_a_late_wake_up_takes_a_new_slot(monkeypatch):
     quota, taken = _scripted_quota(clock, [(0.24, 0.0), (0.24, 0.0)], sleeps=[0.5, 0.0])
     quota.take_slot(None)
     assert len(taken) == 2 and clock.now == pytest.approx(taken[1])
+
+
+def test_a_slow_clock_read_uses_up_the_slots_window(monkeypatch):
+    """Codex N1 잔여 (2nd): the DB read its clock somewhere in a 0.4 s answer; the slot could
+    have been at either end, more than the 0.12 s grace apart, so it is not used."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, taken = _scripted_quota(clock, [(0.24, 0.0, 0.4), (0.24, 0.0, 0.01)])
+    quota.take_slot(None)
+    assert len(taken) == 2 and clock.now == pytest.approx(taken[1])
+
+
+def test_a_page_wait_covers_every_retry(monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    # The first slot expired while its commit took 3.5 s: no new slot after the 3 s.
+    quota, taken = _scripted_quota(clock, [(2.0, 3.5), (0.0, 0.0)])
+    with pytest.raises(QuotaDenied, match="within the page's wait"):
+        quota.take_slot(3.0)
+    assert len(taken) == 1
+    # 2.5 s were spent; a new slot 2 s away would end past the 3 s, so it is refused too.
+    quota, taken = _scripted_quota(clock, [(2.0, 2.5), (2.0, 0.0)])
+    with pytest.raises(QuotaDenied, match="away"):
+        quota.take_slot(3.0)
+    assert len(taken) == 1
+
+
+def test_seed_reads_the_provider_again_when_the_db_day_changes(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.providers import api_quota
+    from app.sync import api_quota as job
+    from app.sync.registry import JobContext
+
+    days = iter([date(2026, 12, 4), date(2026, 12, 5), date(2026, 12, 5), date(2026, 12, 5)])
+    quota = MemoryQuota(today=lambda: next(days))
+    monkeypatch.setattr(api_quota, "_default", quota)
+    body = {"errors": [], "results": 1, "paging": {},
+            "response": {"requests": {"current": 3, "limit_day": 7500}}}
+    recorder = Recorder(httpx.Response(200, json=body), httpx.Response(200, json=body))
+    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
+    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder))
+    job.seed_api_quota(ctx)
+    assert len(recorder.requests) == 2 and ctx.recorded["day"] == "2026-12-05"
+    assert quota.used == {(date(2026, 12, 5), "total"): 3}
 
 
 def test_slots_that_keep_expiring_send_nothing(monkeypatch):

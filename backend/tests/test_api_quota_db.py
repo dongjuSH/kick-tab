@@ -217,26 +217,109 @@ def _send_times(quota, workers: int) -> list[float]:
     return sorted(sent)
 
 
+class SlowDb:
+    """An engine stand-in that slows the send-pace transaction at the database boundary (SQL
+    events and the transaction's commit), not inside DbQuota, so the same test runs against
+    any version of DbQuota (Codex N6). `applied` shows that each delay really happened."""
+
+    def __init__(self, interval: float, *, commit_until: float | None = None,
+                 read_delay: float = 0.0) -> None:
+        from app.db.session import get_engine
+
+        self.engine = get_engine()
+        self.interval = interval
+        self.commit_until = commit_until
+        self.read_delay = read_delay
+        self.local = threading.local()
+        self.guard = threading.Lock()
+        self.applied: list[str] = []
+
+    def __enter__(self):
+        from sqlalchemy import event
+
+        event.listen(self.engine, "before_cursor_execute", self._before)
+        event.listen(self.engine, "after_cursor_execute", self._after)
+        return self
+
+    def __exit__(self, *exc):
+        from sqlalchemy import event
+
+        event.remove(self.engine, "before_cursor_execute", self._before)
+        event.remove(self.engine, "after_cursor_execute", self._after)
+
+    def __call__(self):
+        return self  # used as DbQuota's engine_factory
+
+    def connect(self):
+        return self.engine.connect()
+
+    def _before(self, conn, cursor, statement, params, context, executemany):
+        if "api_send_pace SET next_at" in statement:
+            self.local.next_at = params["next"]
+
+    def _after(self, conn, cursor, statement, params, context, executemany):
+        reads_clock = "clock_timestamp()" in statement and (
+            "api_send_pace" in statement or statement.strip() == "SELECT clock_timestamp()")
+        if self.read_delay and reads_clock:
+            with self.guard:
+                first = "read" not in self.applied
+                if first:
+                    self.applied.append("read")
+            if first:  # only the very first clock read answers late
+                time.sleep(self.read_delay)
+
+    def begin(self):
+        from contextlib import contextmanager
+        from datetime import timedelta
+
+        @contextmanager
+        def transaction():
+            self.local.next_at = None
+            with self.engine.begin() as conn:
+                yield conn
+            next_at = self.local.next_at
+            if self.commit_until is None or next_at is None or getattr(
+                    self.local, "delayed", False):
+                return
+            # The commit answers late: `commit_until` minus the time left to this slot, so a
+            # client that slept its whole wait again after the commit would leave at the same
+            # moment as every other one.
+            with self.engine.connect() as conn:
+                left = conn.execute(text("SELECT EXTRACT(EPOCH FROM (:slot - clock_timestamp()))"),
+                                    {"slot": next_at - timedelta(seconds=self.interval)}
+                                    ).scalar_one()
+            self.local.delayed = True
+            with self.guard:
+                self.applied.append("commit")
+            time.sleep(max(0.0, self.commit_until - max(0.0, float(left))))
+
+        return transaction()
+
+
 def test_late_commit_answers_do_not_release_requests_together(schema, monkeypatch):
-    """Codex N1 잔여, deterministic: each client's first slot commit answers so late that,
-    had the wait been slept again after it, all six would leave at the same moment
-    (commit delay = 1.5 s - wait). Expired slots are taken again and the sends stay spaced."""
+    """Codex N1 잔여, deterministic: each client's first slot commit answers 1.5 s minus its
+    wait late, so a client sleeping its wait again after the commit would leave together
+    with the others. Expired slots are taken again and the sends stay spaced."""
     monkeypatch.setattr(settings, "api_football_per_minute", 300)  # 0.2 s, grace 0.1 s
-    local = threading.local()
-
-    class LateCommit(DbQuota):
-        def _claim_slot(self, interval, max_wait):
-            target, day = super()._claim_slot(interval, max_wait)
-            if not getattr(local, "delayed", False):
-                local.delayed = True
-                time.sleep(1.5 - max(0.0, target - time.monotonic()))
-            return target, day
-
-    quota = LateCommit(schema=schema)
-    sent = _send_times(quota, 6)
+    with SlowDb(0.2, commit_until=1.5) as db:
+        sent = _send_times(DbQuota(db, schema=schema), 6)
     gaps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+    assert db.applied.count("commit") == 6
     assert len(sent) == 6 and min(gaps) > 0.08  # interval less the grace, less timing noise
     assert _rows(schema)["total"][0] == 6  # taking slots again charged no extra budget
+
+
+def test_a_slow_clock_answer_does_not_release_requests_together(schema, monkeypatch):
+    """Codex N1 잔여 (2nd), deterministic: the first DB clock read answers 0.4 s late while
+    the others wait on the pace lock. The slot could have been anywhere in those 0.4 s,
+    more than the grace, so it is not used; the sends stay spaced."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)  # 0.24 s, grace 0.12 s
+    with SlowDb(0.24, read_delay=0.4) as db:
+        sent = _send_times(DbQuota(db, schema=schema), 6)
+    gaps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+    assert db.applied == ["read"]
+    assert len(sent) == 6 and min(gaps) > 0.09
+    assert _rows(schema)["total"][0] == 6
 
 
 def test_a_slot_reports_its_own_utc_day(schema):
