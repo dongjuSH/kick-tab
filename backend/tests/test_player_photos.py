@@ -288,6 +288,55 @@ def test_job_matches_checks_licenses_and_keeps_one_photo(monkeypatch):
     assert ctx.other_api_requests == 3
 
 
+def test_a_refusal_midway_keeps_the_photos_of_the_dates_already_asked(monkeypatch):
+    # 2026-12-04: WDQS 429 on the 23rd query used to lose every photo found before it.
+    from app.sync import player_photos as job
+    from app.sync.registry import JobContext, JobPartialFailure
+
+    first = SimpleNamespace(id=7, name="A. First", firstname="Ann", lastname="First",
+                            birth_date=date(1998, 1, 1))
+    second = SimpleNamespace(id=8, name="B. Second", firstname="Ben", lastname="Second",
+                             birth_date=date(1999, 1, 1))
+    monkeypatch.setattr(job, "_targets", lambda *a: [first, second])
+    monkeypatch.setattr(job, "DATES_PER_QUERY", 1)
+    monkeypatch.setattr(job.time, "sleep", lambda _: None)
+    records: list[tuple] = []
+    monkeypatch.setattr(job, "_record", lambda s, pid, status, now, **kw: records.append(
+        (pid, status)))
+    monkeypatch.setattr(job, "save_asset", lambda session, storage, **kw: SimpleNamespace(
+        stored=True))
+    monkeypatch.setattr(job, "ImageStorage", lambda: SimpleNamespace(
+        ensure_bucket=lambda: False, close=lambda: None))
+
+    class FakeWiki:
+        requests = 0
+
+        def candidates(self, dates):
+            if dates != [date(1998, 1, 1)]:
+                raise WikimediaError("query.wikidata.org: HTTP 429")
+            return {date(1998, 1, 1): {"Q7": Candidate("Q7", {"Ann First"}, {"First.jpg"})}}
+
+        def files(self, names):
+            good = page()
+            good["title"] = "File:First.jpg"
+            return {"First.jpg": good}
+
+        def thumbnail(self, url):
+            return b"jpeg", "image/jpeg"
+
+        def depictions(self, names):
+            return {}
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(job, "Wikimedia", FakeWiki)
+    with pytest.raises(JobPartialFailure, match="HTTP 429"):
+        job.sync_player_photos(JobContext(session=SimpleNamespace(commit=lambda: None),
+                                          params={}))
+    assert records == [(7, "matched")]
+
+
 def test_author_signatures_are_trimmed():
     assert pp.author_text('<a href="x">Steindy</a> (<a href="y">talk</a>) 19:34, 2 June 2013 '
                           "(UTC)") == "Steindy"
