@@ -1,5 +1,6 @@
 """ORM models. Import every model here so Alembic sees the full metadata."""
 
+from app.models.api_quota import ApiQuotaDay, ApiSendPace
 from app.models.feedback import Feedback
 from app.models.fixture import Fixture
 from app.models.image_asset import ImageAsset
@@ -41,6 +42,8 @@ from app.models.user import (
 )
 
 __all__ = [
+    "ApiQuotaDay",
+    "ApiSendPace",
     "AuthIdentity",
     "EmailVerification",
     "MemberFavorite",

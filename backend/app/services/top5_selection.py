@@ -23,7 +23,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 from queue import Empty, Queue
 from time import monotonic, sleep
@@ -61,6 +61,8 @@ logger = logging.getLogger(__name__)
 Trigger = Literal["scheduled", "manual"]
 SessionFactory = Callable[[], Session]
 ClientFactory = Callable[[], ApiFootballClient]
+# TOP 5 has the highest budget priority also when called without a job (10 SEO A).
+LIVE_CLIENT: ClientFactory = partial(ApiFootballClient, bucket="live")
 Clock = Callable[[], datetime]
 
 PROMPT_VERSION = "2026-11-23.1"
@@ -920,7 +922,7 @@ def run_attempt(
     trigger: Trigger,
     *,
     session_factory: SessionFactory,
-    client_factory: ClientFactory = ApiFootballClient,
+    client_factory: ClientFactory = LIVE_CLIENT,
     generate: Callable[[str, float], tuple[LlmSelection, dict[str, Any]]] = gemini_generate,
     alert: Callable[[Top5DelayNotice], bool] = notify_top5_delay,
     now: datetime | None = None,

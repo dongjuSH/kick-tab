@@ -9,14 +9,14 @@ from pydantic import SecretStr
 
 from app.providers.api_football import (
     ApiFootballBudgetExceeded,
+    ApiFootballBudgetUnavailable,
     ApiFootballClient,
     ApiFootballConfigError,
     ApiFootballResponseError,
     ApiFootballStopped,
     ApiFootballUnavailable,
-    DailyBudget,
-    MinuteRateLimiter,
 )
+from app.providers.api_quota import MemoryQuota, QuotaDenied, QuotaUnavailable
 
 KEY = "test-secret-key-123"
 OK_BODY = {
@@ -42,12 +42,12 @@ class Recorder:
         return item
 
 
-def make_client(recorder, *, budget=None, limiter=None, sleeps=None, key=KEY):
+def make_client(recorder, *, quota=None, sleeps=None, key=KEY, **kwargs):
     return ApiFootballClient(
         SecretStr(key),
         base_url="https://api-football.test",
-        limiter=limiter or MinuteRateLimiter(250, sleep=lambda _: None),
-        budget=budget or DailyBudget(7000),
+        quota=quota or MemoryQuota(7000),
+        **kwargs,
         transport=httpx.MockTransport(recorder),
         sleep=(sleeps.append if sleeps is not None else (lambda _: None)),
     )
@@ -64,15 +64,15 @@ def test_success_returns_response_and_records_quota():
             },
         )
     )
-    budget = DailyBudget(7000)
-    with make_client(recorder, budget=budget) as client:
+    quota = MemoryQuota(7000)
+    with make_client(recorder, quota=quota) as client:
         result = client.get("/fixtures", {"date": "2026-11-01"})
     assert result.response == [{"id": 1}]
     assert result.results == 1
     assert client.request_count == 1
     assert result.quota["x-ratelimit-requests-remaining"] == "7400"
-    # Budget aligns with the provider's counter (7500 - 7400 = 100 used today).
-    assert budget.used == 100
+    # The day's total rises to the provider's own count (its 7,500 limit - 7,400 = 100).
+    assert quota.total() == 100
     request = recorder.requests[0]
     assert request.headers["x-apisports-key"] == KEY
     assert KEY not in str(request.url)
@@ -126,8 +126,7 @@ def test_http_429_stops_without_retry():
 
 def test_daily_budget_blocks_before_any_network_call():
     recorder = Recorder(httpx.Response(200, json=OK_BODY), httpx.Response(200, json=OK_BODY))
-    budget = DailyBudget(1)
-    with make_client(recorder, budget=budget) as client:
+    with make_client(recorder, quota=MemoryQuota(1)) as client:
         client.get("/fixtures")
         with pytest.raises(ApiFootballBudgetExceeded):
             client.get("/fixtures")
@@ -135,30 +134,130 @@ def test_daily_budget_blocks_before_any_network_call():
 
 
 def test_daily_budget_resets_on_new_utc_day():
-    days = iter([date(2026, 10, 31)] * 2 + [date(2026, 11, 1)] * 2)
-    budget = DailyBudget(1, today=lambda: next(days))
-    budget.consume()
-    with pytest.raises(ApiFootballBudgetExceeded):
-        budget.consume()
-    budget.consume()  # new day
-    assert budget.used == 1
+    days = iter([date(2026, 10, 31)] * 2 + [date(2026, 11, 1)])
+    quota = MemoryQuota(1, today=lambda: next(days))
+    quota.reserve("scheduled")
+    with pytest.raises(QuotaDenied):
+        quota.reserve("scheduled")
+    assert quota.reserve("scheduled") == date(2026, 11, 1)  # a new day starts at zero
 
 
-def test_minute_limiter_waits_for_the_oldest_request_to_expire():
-    now = [0.0]
-    waits: list[float] = []
+def test_retries_each_take_a_slot_and_a_unit_of_budget():
+    quota = MemoryQuota(7000)
+    recorder = Recorder(httpx.ConnectError("boom"), httpx.Response(200, json=OK_BODY))
+    with make_client(recorder, quota=quota) as client:
+        client.get("/fixtures")
+    assert quota.total() == 2 and quota.slots == 2 and client.request_count == 2
 
-    def sleep(seconds):
-        waits.append(seconds)
-        now[0] += seconds
 
-    limiter = MinuteRateLimiter(2, clock=lambda: now[0], sleep=sleep)
-    limiter.acquire()
-    now[0] = 10.0
-    limiter.acquire()
-    now[0] = 20.0
-    limiter.acquire()  # must wait until t=60
-    assert waits == [40.0]
+def test_lower_priorities_stop_at_their_line_and_cap():
+    """live up to 7,000 · scheduled below 6,000 · view below 4,500 and 300 of its own ·
+    backfill below 3,000 and 1,500 of its own (10 SEO A)."""
+    day = date(2026, 12, 5)
+    quota = MemoryQuota(today=lambda: day)
+
+    def at(total, **own):
+        quota.used = {(day, "total"): total, **{(day, b): n for b, n in own.items()}}
+
+    at(2999)
+    quota.reserve("backfill")
+    with pytest.raises(QuotaDenied, match="line"):
+        quota.reserve("backfill")  # the day reached 3,000 first: its own 1,500 is not owed
+    at(100, backfill=1500)
+    with pytest.raises(QuotaDenied, match="cap"):
+        quota.reserve("backfill")
+    at(4499, view=10)
+    quota.reserve("view")
+    with pytest.raises(QuotaDenied, match="line"):
+        quota.reserve("view")
+    at(100, view=300)
+    with pytest.raises(QuotaDenied, match="cap"):
+        quota.reserve("view")
+    at(5999)
+    quota.reserve("scheduled")
+    with pytest.raises(QuotaDenied):
+        quota.reserve("scheduled")
+    quota.reserve("live")  # the last 1,000 are kept for live scores and TOP 5
+    at(7000)
+    with pytest.raises(QuotaDenied):
+        quota.reserve("live")
+    assert quota.denied[(day, "view", "cap")] == 1
+
+
+def test_a_budget_store_that_cannot_be_reached_sends_nothing():
+    class Broken(MemoryQuota):
+        def reserve(self, bucket):
+            raise QuotaUnavailable("down")
+
+    recorder = Recorder(httpx.Response(200, json=OK_BODY))
+    with make_client(recorder, quota=Broken()) as client:
+        with pytest.raises(ApiFootballBudgetUnavailable):
+            client.get("/fixtures")
+    assert recorder.requests == [] and client.request_count == 0
+
+
+def test_a_page_that_would_wait_too_long_for_a_slot_gives_up_without_sending():
+    class Busy(MemoryQuota):
+        def take_slot(self, max_wait):
+            assert max_wait == 3.0
+            raise QuotaDenied("API-Football send slot is 9.0s away")
+
+    recorder = Recorder(httpx.Response(200, json=OK_BODY))
+    quota = Busy()
+    with make_client(recorder, quota=quota, bucket="view", max_wait=3.0) as client:
+        with pytest.raises(ApiFootballBudgetExceeded):
+            client.get("/fixtures")
+    assert recorder.requests == [] and quota.total() == 0
+
+
+def test_the_provider_count_only_raises_the_reserved_day():
+    day = [date(2026, 12, 5)]
+    quota = MemoryQuota(today=lambda: day[0])
+    quota.reserve("scheduled")
+    quota.observe(date(2026, 12, 5), 7500, 7000)
+    assert quota.total() == 500
+    quota.observe(date(2026, 12, 5), 7500, 7400)  # a lower count never lowers the total
+    assert quota.total() == 500
+    day[0] = date(2026, 12, 6)
+    quota.observe(date(2026, 12, 5), 7500, 1000)  # a late answer from yesterday
+    assert quota.total(date(2026, 12, 5)) == 500 and quota.total() == 0
+
+
+def test_buckets_follow_the_job_and_the_page():
+    import threading
+    from types import SimpleNamespace
+
+    from app.providers.api_football import view_client
+    from app.sync.registry import JobContext, job_bucket
+
+    assert job_bucket("fixtures_live") == job_bucket("top5_weekly") == "live"
+    assert job_bucket("top5_retry") == job_bucket("top5") == "live"
+    assert job_bucket("fixtures") == job_bucket("player_stats") == "scheduled"
+    assert job_bucket("") == "scheduled"
+    page = view_client()
+    assert (page.bucket, page.max_wait) == ("view", 3.0)
+    page.close()
+    # TOP 5 hands ctx.api_football to a worker thread: the client there is still 'live'.
+    ctx = JobContext(session=SimpleNamespace(), params={}, job="top5_weekly")
+    made = []
+    worker = threading.Thread(target=lambda: made.append(ctx.api_football()))
+    worker.start()
+    worker.join()
+    assert made[0].bucket == "live"
+    ctx.close()
+    with pytest.raises(ValueError):
+        ApiFootballClient(SecretStr(KEY), bucket="other")
+
+
+def test_status_reads_todays_count_without_spending_budget():
+    quota = MemoryQuota(7000)
+    body = {"errors": [], "results": 1, "paging": {},
+            "response": {"requests": {"current": 1766, "limit_day": 7500}}}
+    recorder = Recorder(httpx.Response(200, json=body))
+    with make_client(recorder, quota=quota) as client:
+        assert client.provider_usage() == (1766, 7500)
+    assert recorder.requests[0].url.path == "/status"
+    assert quota.total() == 0 and quota.slots == 1
 
 
 def test_missing_key_never_sends_a_request():
@@ -201,3 +300,18 @@ def test_auth_and_rate_limit_statuses_stop_even_without_json(status, response_kw
             client.get("/fixtures")
     assert len(recorder.requests) == 1
     assert client.request_count == 1
+
+
+def test_seed_job_raises_todays_total_to_the_provider_count(memory_quota, monkeypatch):
+    from types import SimpleNamespace
+
+    from app.sync import api_quota as job
+    from app.sync.registry import JobContext
+
+    body = {"errors": [], "results": 1, "paging": {},
+            "response": {"requests": {"current": 1766, "limit_day": 7500}}}
+    recorder = Recorder(httpx.Response(200, json=body))
+    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
+    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder, quota=memory_quota))
+    job.seed_api_quota(ctx)
+    assert memory_quota.total() == 1766 and ctx.recorded == {"provider_used": 1766}

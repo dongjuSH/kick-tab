@@ -108,7 +108,7 @@ def run_job(
         status, error = "succeeded", None
         try:
             with session_factory() as job_session:
-                ctx = JobContext(session=job_session, params=merged)
+                ctx = JobContext(session=job_session, params=merged, job=name)
                 try:
                     spec.func(ctx)
                 finally:

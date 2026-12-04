@@ -21,7 +21,8 @@ from app.main import app
 from app.models.fixture import Fixture
 from app.models.reference import TeamCompetitionSeason
 from app.models.standings import LeagueSync, PlayerRanking, PlayerSeasonStat, Standing
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.sync.registry import JobContext, JobPartialFailure
 from app.sync.standings import sync_player_rankings, sync_player_stats, sync_standings
 
@@ -55,8 +56,7 @@ def _fake_client(handler):
         client = ApiFootballClient(
             SecretStr("test"),
             transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000),
-            budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
         self._clients.append(client)
         return client

@@ -23,7 +23,8 @@ from app.models.fixture import Fixture
 from app.models.reference import CompetitionSeason
 from app.models.review import Review, ReviewReaction
 from app.models.top_matches import Top5Attempt, Top5Publication, Top5Week
-from app.providers.api_football import ApiFootballClient, DailyBudget, MinuteRateLimiter
+from app.providers.api_football import ApiFootballClient
+from app.providers.api_quota import MemoryQuota
 from app.providers.gemini import LlmError
 from app.services import top5_selection
 from app.services.reviews import list_reviews
@@ -85,7 +86,7 @@ def empty_client() -> ApiFootballClient:
 
     return ApiFootballClient(
         SecretStr("test-key"), transport=httpx.MockTransport(handler),
-        limiter=MinuteRateLimiter(1000), budget=DailyBudget(1000),
+        quota=MemoryQuota(1000),
     )
 
 
@@ -154,7 +155,7 @@ def test_stored_standings_replace_the_provider_request(factory):
 
         return ApiFootballClient(
             SecretStr("test-key"), transport=httpx.MockTransport(handler),
-            limiter=MinuteRateLimiter(1000), budget=DailyBudget(1000),
+            quota=MemoryQuota(1000),
         )
 
     with factory() as session:
