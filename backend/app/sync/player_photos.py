@@ -191,7 +191,7 @@ def sync_player_photos(ctx: JobContext) -> None:
     counts: dict[str, int] = defaultdict(int)
     try:
         if str(params.get("audit", "")) == "1":
-            withdrawn = _audit_kept(session, wiki, now, params)
+            withdrawn = _audit_kept(session, wiki, now, params, counts)
             counts["withdrawn"] = len(withdrawn)
             players = _targets(session, params, now, also=withdrawn)
         if players:
@@ -354,10 +354,14 @@ class _Seen:
         return judge_file(self.pages[name]) if name in self.pages else "file missing"
 
 
-def _audit_kept(session: Session, wiki: Wikimedia, now: datetime, params: dict) -> list[int]:
-    """Kept photos on screen checked with the depicts test. A failing one is taken down
-    (AUDIT_REASON) only while it is still the active file checked, and only then is its row set
-    to no_photo. Returns the players withdrawn (asked again in the same run)."""
+def _audit_kept(session: Session, wiki: Wikimedia, now: datetime, params: dict,
+                counts: dict[str, int]) -> list[int]:
+    """Kept photos on screen checked with the depicts test, under each file's current name (a
+    file moved after it was kept keeps its structured data under the new name — Codex 재검토
+    2026-12-04). A failing one is taken down (AUDIT_REASON) only while it is still the active
+    file checked, and only then is its row set to no_photo. A file Commons no longer has is
+    counted as `audit_unchecked` and left as it is. Returns the players withdrawn (asked again
+    in the same run)."""
     query = (select(PlayerPhoto.player_id, PlayerPhoto.wikidata_qid, PlayerPhoto.commons_file,
                     Player.name, Player.firstname, Player.lastname, ImageAsset.sha256)
              .join(Player, Player.id == PlayerPhoto.player_id)
@@ -371,13 +375,20 @@ def _audit_kept(session: Session, wiki: Wikimedia, now: datetime, params: dict) 
     withdrawn: list[int] = []
     for start in range(0, len(rows), FILES_PER_QUERY):
         chunk = rows[start:start + FILES_PER_QUERY]
+        names = [row.commons_file for row in chunk]
         time.sleep(COMMONS_INTERVAL)
-        depicts = wiki.depictions(row.commons_file for row in chunk)
+        pages = wiki.files(names)
+        counts["audit_unchecked"] += sum(name not in pages for name in names)
+        time.sleep(COMMONS_INTERVAL)
+        depicts = _depictions(wiki, names, pages)
         people = _people(wiki, depicts)
         for row in chunk:
+            if row.commons_file not in pages:
+                continue
             player = PlayerNames(row.name, row.firstname, row.lastname)
             if not depicts_someone_else(depicts.get(row.commons_file, set()), people,
-                                        row.wikidata_qid, row.commons_file, player):
+                                        row.wikidata_qid,
+                                        _canonical(row.commons_file, pages), player):
                 continue
             if not withdraw_asset(session, "player_photo", str(row.player_id), row.sha256,
                                   AUDIT_REASON, now=now):
