@@ -739,3 +739,69 @@ def test_audit_withdraws_only_the_active_file_it_checked_and_asks_again(monkeypa
     assert withdrawn == [("2", "sha2", job.AUDIT_REASON), ("4", "sha4", job.AUDIT_REASON)]
     assert records == [(2, "no_photo")]  # player 4 left as the person left it
     assert asked == [[], [2]]  # the withdrawn player is asked again in the same run
+
+
+# --- 2026-12-04: Codex 교차 검토 반영 --------------------------------------------------------
+
+def test_a_label_without_latin_letters_is_no_match_and_no_error():
+    player = PlayerNames("T. Yamada", "Taro", "Yamada")
+    assert not pp.depicts_someone_else({"Q9"}, {"Q9": {"山田太郎"}}, "Q1", "Yamada.jpg", player)
+    assert not pp.depicts_someone_else({"Q9"}, {"Q9": {"--"}}, "Q1", "Yamada.jpg", player)
+
+
+def test_wikitext_that_is_never_run_names_no_original():
+    tpl = "{{Extracted from|Old.jpg}}"
+    for hidden in (f"<nowiki >{tpl}</nowiki>", f"<NOWIKI class='x'>{tpl}</nowiki >",
+                   f"<pre>{tpl}</pre>", f"<!-- {tpl}", f"<nowiki>{tpl}"):
+        assert pp.extracted_from(hidden) is None, hidden
+    # A self-closing nowiki hides nothing after it.
+    assert pp.extracted_from(f"<nowiki/>{tpl}") == "Old.jpg"
+    assert pp.extracted_from(f"<pre>{tpl}</pre>{{{{Extracted from|New.jpg}}}}") == "New.jpg"
+
+
+def test_a_photographer_in_another_script_is_credited_when_kept():
+    reviewed = credited("山田太郎", credit="Flickr", categories=REVIEWED)
+    kept = credited("山田太郎, cropped by Cropper", credit="Flickr")
+    assert isinstance(pp.judge_crop(kept, reviewed), FileCredit)
+    dropped = credited("Cropper", credit="Flickr")
+    assert pp.judge_crop(dropped, reviewed) == "original author not credited"
+
+
+class RedirectWiki(BatchWiki):
+    """Saliakas's item names 'Old.jpg', moved to 'Chris Willock.jpg': its depicts live under
+    the new name only."""
+
+    known = {"Old.jpg": named("Chris Willock.jpg")}
+
+    def candidates(self, dates):
+        return {date(1996, 9, 12): {"Q2": Candidate("Q2", {"Manolis Saliakas"}, {"Old.jpg"})}}
+
+    def depictions(self, names):
+        return {"Chris Willock.jpg": {"Q3"}} if "Chris Willock.jpg" in set(names) else {}
+
+    def people(self, qids):
+        return {"Q3": {"Chris Willock"}}
+
+    def originals(self, names):
+        return {}
+
+
+def test_a_moved_file_is_checked_under_its_current_name(monkeypatch):
+    from app.sync.registry import JobContext
+
+    job, records, saved = _job_env(monkeypatch, _batch_players()[1:2])
+    monkeypatch.setattr(job, "Wikimedia", RedirectWiki)
+    job.sync_player_photos(JobContext(session=SimpleNamespace(commit=lambda: None), params={}))
+    assert [r[:3] for r in records] == [(2, "no_photo", None)]
+    assert saved == []
+
+
+def test_recheck_ambiguous_still_asks_the_players_the_audit_withdrew():
+    from app.sync import player_photos as job
+
+    asked = []
+    session = SimpleNamespace(execute=lambda q: [(7,), (8,)],
+                              scalars=lambda q: asked.append(q) or [])
+    job._targets(session, {"recheck": "ambiguous"}, datetime(2026, 12, 4, tzinfo=UTC), also=[8])
+    sql = str(asked[0].compile(compile_kwargs={"literal_binds": True}))
+    assert "status = 'ambiguous' OR players.id IN (8)" in sql

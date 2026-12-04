@@ -114,7 +114,8 @@ def _targets(session: Session, params: dict, now: datetime,
         .order_by(Player.id)
     )
     if recheck == "ambiguous":
-        query = query.where(PlayerPhoto.status == "ambiguous")
+        # Players the audit just withdrew are asked too (Codex 검토 2026-12-04).
+        query = query.where(or_(PlayerPhoto.status == "ambiguous", Player.id.in_(list(also))))
     if "limit" in params:
         query = query.limit(int(params["limit"]))
     return list(session.scalars(query))
@@ -258,7 +259,7 @@ def _keep_photos(session: Session, wiki: Wikimedia, storage: ImageStorage,
         names = [f for _, item in batch for f in _files_of(item)]
         pages = wiki.files(names)
         time.sleep(COMMONS_INTERVAL)
-        depicts = wiki.depictions(names)
+        depicts = _depictions(wiki, names, pages)
         people = _people(wiki, depicts)
         for index, (player, item) in enumerate(batch, 1):
             seen = _Seen(pages, depicts, people, item.qid, _names(player))
@@ -307,6 +308,22 @@ def _keep_photos(session: Session, wiki: Wikimedia, storage: ImageStorage,
         session.commit()
 
 
+def _canonical(name: str, pages: dict[str, dict]) -> str:
+    """The file's name after Commons resolved redirects and spelling ('Old.jpg' moved to
+    'Chris Willock.jpg'); the asked name when Commons did not answer for it."""
+    page = pages.get(name)
+    return str(page["title"]).removeprefix("File:") if page and page.get("title") else name
+
+
+def _depictions(wiki: Wikimedia, names: list[str],
+                pages: dict[str, dict]) -> dict[str, set[str]]:
+    """Depicts per asked name, read under each file's current name: a moved file keeps its
+    structured data under the new name only (Codex 검토 2026-12-04)."""
+    canon = {name: _canonical(name, pages) for name in names}
+    found = wiki.depictions(set(canon.values()))
+    return {name: found[c] for name, c in canon.items() if c in found}
+
+
 def _people(wiki: Wikimedia, depicts: dict[str, set[str]]) -> dict[str, set[str]]:
     """Every item these files depict that is a person, with their names (asked only when there
     are any). Our own players are included: in one batch, A's photo may depict B (Codex 검토);
@@ -331,8 +348,8 @@ class _Seen:
     def judge(self, name: str) -> FileCredit | str:
         """Refused when it is another person's photo (a wrong Wikidata image), otherwise by
         the license rules."""
-        if depicts_someone_else(self.depicts.get(name, set()), self.people, self.qid, name,
-                                self.player):
+        if depicts_someone_else(self.depicts.get(name, set()), self.people, self.qid,
+                                _canonical(name, self.pages), self.player):
             return "depicts someone else"
         return judge_file(self.pages[name]) if name in self.pages else "file missing"
 
@@ -383,7 +400,10 @@ def _other_routes(wiki: Wikimedia, player: Player, item: Candidate, seen: _Seen,
                if seen.judge(n) in (OUTSIDE_UNREVIEWED, REVIEW_PENDING)]
     if outside:
         time.sleep(COMMONS_INTERVAL)
-        crops = wiki.originals(outside)
+        # The crop's page is read under its current name (a redirect page names no original).
+        asked = {_canonical(n, pages): n for n in outside}
+        crops = {asked[c]: original for c, original in wiki.originals(asked).items()
+                 if c in asked}
         if crops:
             time.sleep(COMMONS_INTERVAL)
             originals = wiki.files(set(crops.values()))
