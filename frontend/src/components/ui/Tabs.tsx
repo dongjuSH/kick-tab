@@ -81,7 +81,9 @@ export function Tabs<T extends string>({
               onClick={() => !item.disabled && onChange(item.value)}
               onKeyDown={(event) => onKeyDown(event, index)}
               className={cx(
-                "flex h-11 items-center justify-center border-b-2 text-body whitespace-nowrap",
+                // The outline is drawn inside the tab: the 44px scrolling row would clip it (Codex
+                // 검토 2026-12-04).
+                "flex h-11 items-center justify-center border-b-2 text-body whitespace-nowrap focus-visible:-outline-offset-3",
                 fill ? "min-w-0 flex-1 px-1" : "shrink-0 px-3",
                 item.disabled
                   ? "cursor-not-allowed border-transparent text-fg-muted opacity-50"

@@ -91,8 +91,15 @@ _EXTRACTED_FROM = re.compile(
     r"cropped(?:[ _]from)?)\s*\|\s*(?:1\s*=\s*)?([^|{}\n]+?)\s*[|}]",
     re.IGNORECASE,
 )
-# Wikitext that is not shown: comments and nowiki spans never name an original.
-_HIDDEN = re.compile(r"<!--.*?-->|<nowiki>.*?</nowiki>", re.IGNORECASE | re.DOTALL)
+# Wikitext whose templates are never run: comments (an unclosed one runs to the end) and
+# nowiki, pre, source and similar spans, with attributes or spaces in the tag (Codex 검토
+# 2026-12-04: '<nowiki >{{Extracted from|…}}</nowiki>' and '<pre>' were taken as an original).
+# A self-closing '<nowiki/>' hides nothing.
+_HIDDEN = re.compile(
+    r"<!--.*?(?:-->|\Z)"
+    r"|<(nowiki|pre|syntaxhighlight|source|math|includeonly)(?:\s[^>]*)?(?<!/)>.*?(?:</\1\s*>|\Z)",
+    re.IGNORECASE | re.DOTALL,
+)
 _QID = re.compile(r"Q\d+")
 _LICENSE_RE = re.compile(r"cc-(by|by-sa)-(\d(?:\.\d)?)(?:-[a-z]{2,})?")
 _LETTERS = str.maketrans({"ø": "o", "đ": "d", "ł": "l", "ß": "ss", "æ": "ae", "œ": "oe",
@@ -358,10 +365,26 @@ def judge_crop(crop: Mapping[str, Any], original: Mapping[str, Any]) -> FileCred
     if _meta(crop, "License").strip().lower() != _meta(original, "License").strip().lower():
         return "license differs from original"
     # The photographer must stay credited, not only the person who cropped the photo.
-    author = {t for t in name_tokens(source.author) if len(t) >= 2}
-    if not author or not author <= name_tokens(credit.author):
+    if not _credits_author(source.author, credit.author):
         return "original author not credited"
     return replace(credit, original_page=source.source_page)
+
+
+def _author_words(text: str | None) -> set[str]:
+    """Words of an author line in their own script ('山田太郎', 'José'), 2+ characters."""
+    plain = unicodedata.normalize("NFKC", html.unescape(text or "")).casefold()
+    return {w for w in re.split(r"[\W_]+", plain) if len(w) >= 2}
+
+
+def _credits_author(original: str | None, crop: str | None) -> bool:
+    """Every word of the original's author appears in the crop's author — compared with
+    accents folded to Latin letters and, for names in other scripts, as written (Codex 검토
+    2026-12-04: '山田太郎' had no Latin tokens and was always refused)."""
+    for words in (lambda t: {w for w in name_tokens(t) if len(w) >= 2}, _author_words):
+        wanted = words(original)
+        if wanted and wanted <= words(crop):
+            return True
+    return False
 
 
 def depicted(entity: Mapping[str, Any]) -> set[str]:
@@ -385,6 +408,8 @@ def _named(label: str, words: set[str], compact: str) -> bool:
     """The file name carries this person's first and last name ('Chris Willock',
     'ChrisWillock'), or a one-word name of 4+ letters as a word."""
     parts = _ordered_tokens(label)
+    if not parts:  # no Latin letters (e.g. '山田太郎'): a file name cannot be compared
+        return False
     if len(parts) == 1:
         return len(parts[0]) >= 4 and parts[0] in words
     first, last = parts[0], parts[-1]
