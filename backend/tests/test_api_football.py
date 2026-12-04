@@ -207,7 +207,8 @@ def test_a_page_that_would_wait_too_long_for_a_slot_gives_up_without_sending():
     with make_client(recorder, quota=quota, bucket="view", max_wait=3.0) as client:
         with pytest.raises(ApiFootballBudgetExceeded):
             client.get("/fixtures")
-    assert recorder.requests == [] and quota.total() == 0
+    # The budget was reserved before the slot (counted, conservatively); nothing was sent.
+    assert recorder.requests == [] and quota.total() == 1
 
 
 def test_the_provider_count_only_raises_the_reserved_day():
@@ -314,4 +315,80 @@ def test_seed_job_raises_todays_total_to_the_provider_count(memory_quota, monkey
     ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
     monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder, quota=memory_quota))
     job.seed_api_quota(ctx)
-    assert memory_quota.total() == 1766 and ctx.recorded == {"provider_used": 1766}
+    assert memory_quota.total() == 1766
+    assert ctx.recorded == {"provider_used": 1766, "stored_total": 1766}
+
+
+def test_a_seed_that_is_not_stored_fails_the_run(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.providers import api_quota
+    from app.sync import api_quota as job
+    from app.sync.registry import JobContext
+
+    class Unstored(MemoryQuota):
+        def seed(self, day, provider_used):
+            raise QuotaUnavailable("OperationalError")
+
+    monkeypatch.setattr(api_quota, "_default", Unstored())
+    body = {"errors": [], "results": 1, "paging": {},
+            "response": {"requests": {"current": 825, "limit_day": 7500}}}
+    recorder = Recorder(httpx.Response(200, json=body))
+    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
+    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder))
+    with pytest.raises(ApiFootballBudgetUnavailable, match="not seeded"):
+        job.seed_api_quota(ctx)
+    assert ctx.recorded == {}  # no success recorded
+
+
+def test_the_request_leaves_right_after_its_slot():
+    """Budget first, slot last: nothing stands between the slot and the send (Codex N1)."""
+    events: list[str] = []
+
+    class Logged(MemoryQuota):
+        def reserve(self, bucket):
+            events.append("reserve")
+            return super().reserve(bucket)
+
+        def take_slot(self, max_wait):
+            events.append("slot")
+
+    def handler(request):
+        events.append("send")
+        return httpx.Response(200, json=OK_BODY)
+
+    with make_client(handler, quota=Logged(7000)) as client:
+        client.get("/fixtures")
+    assert events == ["reserve", "slot", "send"]
+
+
+def test_a_day_that_changes_while_waiting_for_a_slot_is_reserved_again(monkeypatch):
+    from app.providers import api_football as module
+
+    days = iter([date(2026, 12, 4), date(2026, 12, 5)])
+    quota = MemoryQuota(7000, today=lambda: next(days))
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return __import__("datetime").datetime(2026, 12, 5, 0, 0, 1, tzinfo=tz)
+
+    monkeypatch.setattr(module, "datetime", Clock)
+    recorder = Recorder(httpx.Response(200, json=OK_BODY))
+    with make_client(recorder, quota=quota) as client:
+        client.get("/fixtures")
+    assert quota.used[(date(2026, 12, 4), "total")] == 1
+    assert quota.used[(date(2026, 12, 5), "total")] == 1 and quota.slots == 2
+
+
+def test_a_caller_deadline_stops_the_client_before_it_sends():
+    quota = MemoryQuota(7000)
+    recorder = Recorder(httpx.Response(200, json=OK_BODY))
+    over = iter([False, True])  # passes before reserving, over once the slot came
+    with make_client(recorder, quota=quota) as client:
+        client.should_stop = lambda: next(over)
+        with pytest.raises(ApiFootballStopped):
+            client.get("/fixtures")
+        with pytest.raises(ApiFootballStopped):
+            client.get("/fixtures")  # stays stopped
+    assert recorder.requests == [] and quota.total() == 1

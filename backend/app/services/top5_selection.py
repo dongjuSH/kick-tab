@@ -966,6 +966,9 @@ def run_attempt(
 
         def counted_client() -> ApiFootballClient:
             client = client_factory()
+            # No new provider request once the attempt is over (Codex 검증 2026-12-04 N3):
+            # checked before reserving and again after waiting for a send slot.
+            client.should_stop = lambda: cancelled.is_set() or clock() >= deadline
             clients.append(client)
             return client
 
