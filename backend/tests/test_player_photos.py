@@ -163,8 +163,10 @@ def test_an_outside_source_needs_a_passed_review_and_an_author():
     assert judge_file(non_free) == "non-free"
 
 
-def test_commons_client_follows_continuation_and_names_itself():
+def test_commons_client_follows_continuation_and_names_itself(monkeypatch):
     calls: list[httpx.Request] = []
+    pauses: list[float] = []
+    monkeypatch.setattr(pp.time, "sleep", lambda s: pauses.append(s))
 
     def handler(request: httpx.Request) -> httpx.Response:
         calls.append(request)
@@ -185,6 +187,7 @@ def test_commons_client_follows_continuation_and_names_itself():
     assert pages["A_b.jpg"]["categories_all"] == ["Category:One", "Category:Two"]
     assert pages["A_b.jpg"]["imageinfo"] == [{"mime": "x"}]
     assert calls[0].url.params["iiurlwidth"] == "120" and wiki.requests == 2
+    assert pauses == [pp.CONTINUE_PAUSE]  # the continued page waits too (Codex 재검토)
 
 
 def test_wikimedia_refusals_stop_without_retrying():
@@ -372,7 +375,10 @@ def test_korean_names_come_from_label_aliases_and_redirects():
         ["Q2", "Q1"])
 
 
-def test_redirects_follow_continuation():
+def test_redirects_follow_continuation(monkeypatch):
+    pauses: list[float] = []
+    monkeypatch.setattr(pp.time, "sleep", lambda s: pauses.append(s))
+
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "ko.wikipedia.org"
         if "rdcontinue" not in request.url.params:
@@ -384,7 +390,7 @@ def test_redirects_follow_continuation():
 
     wiki = Wikimedia(transport=httpx.MockTransport(handler))
     assert wiki.redirects(["엘링 홀란"]) == {"엘링 홀란": ["엘링 할란드", "엘링 홀란드"]}
-    assert wiki.requests == 2
+    assert wiki.requests == 2 and pauses == [pp.CONTINUE_PAUSE]
 
 
 def test_names_step_stores_one_row_per_spelling_and_marks_the_label(monkeypatch):
@@ -854,7 +860,8 @@ def test_audit_checks_a_moved_file_under_its_new_name_and_counts_a_gone_one(monk
                         withdrawn.append(subject) or True)
     monkeypatch.setattr(job, "_record", lambda *a, **kw: None)
     wiki = SimpleNamespace(
-        files=lambda names: {"Old.jpg": {"title": "File:Chris Willock.jpg"}},
+        files=lambda names: {"Old.jpg": {"title": "File:Chris Willock.jpg"},
+                             "Gone.jpg": {"title": "File:Gone.jpg", "missing": True}},
         depictions=lambda names: ({"Chris Willock.jpg": {"Q7"}}
                                   if "Chris Willock.jpg" in set(names) else {}),
         people=lambda qids: {"Q7": {"Chris Willock"}})
