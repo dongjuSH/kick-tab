@@ -7,6 +7,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
+from app.config import settings
 from app.providers.api_football import (
     ApiFootballBudgetExceeded,
     ApiFootballBudgetUnavailable,
@@ -352,6 +353,7 @@ def test_the_request_leaves_right_after_its_slot():
 
         def take_slot(self, max_wait):
             events.append("slot")
+            return super().take_slot(max_wait)
 
     def handler(request):
         events.append("send")
@@ -362,23 +364,94 @@ def test_the_request_leaves_right_after_its_slot():
     assert events == ["reserve", "slot", "send"]
 
 
-def test_a_day_that_changes_while_waiting_for_a_slot_is_reserved_again(monkeypatch):
-    from app.providers import api_football as module
-
-    days = iter([date(2026, 12, 4), date(2026, 12, 5)])
+def test_a_slot_on_the_next_utc_day_is_counted_in_that_day():
+    """Codex N5: the days compared are the reservation's and the slot's, both on the database
+    clock; the app clock plays no part. Reserve 12/4 (23:59:59.8), slot 12/5 (00:00:00.09):
+    the request is counted in 12/5, where it is sent."""
+    days = iter([date(2026, 12, 4),   # reserve
+                 date(2026, 12, 5),   # slot
+                 date(2026, 12, 5),   # reserve again, after the slot passed
+                 date(2026, 12, 5)])  # new slot
     quota = MemoryQuota(7000, today=lambda: next(days))
-
-    class Clock:
-        @staticmethod
-        def now(tz):
-            return __import__("datetime").datetime(2026, 12, 5, 0, 0, 1, tzinfo=tz)
-
-    monkeypatch.setattr(module, "datetime", Clock)
     recorder = Recorder(httpx.Response(200, json=OK_BODY))
     with make_client(recorder, quota=quota) as client:
         client.get("/fixtures")
-    assert quota.used[(date(2026, 12, 4), "total")] == 1
+    assert quota.used[(date(2026, 12, 4), "total")] == 1  # spent, conservatively
     assert quota.used[(date(2026, 12, 5), "total")] == 1 and quota.slots == 2
+    assert len(recorder.requests) == 1
+
+
+def test_a_day_that_keeps_changing_sends_nothing():
+    days = iter([date(2026, 12, d) for d in (1, 2, 3, 4, 5, 6, 7)])
+    quota = MemoryQuota(7000, today=lambda: next(days))
+    recorder = Recorder(httpx.Response(200, json=OK_BODY))
+    with make_client(recorder, quota=quota) as client:
+        with pytest.raises(ApiFootballBudgetUnavailable, match="kept changing"):
+            client.get("/fixtures")
+    assert recorder.requests == []
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 100.0
+
+    def __call__(self):
+        return self.now
+
+
+def _scripted_quota(clock, claims, sleeps=None):
+    """A DbQuota whose slot booking is scripted: each claim is (wait, commit delay); the
+    clock moves by the commit delay before the claim returns, as a slow commit would."""
+    from app.providers.api_quota import DbQuota
+
+    taken = []
+
+    def sleep(seconds):
+        clock.now += seconds + (sleeps.pop(0) if sleeps else 0.0)
+
+    class Scripted(DbQuota):
+        def _claim_slot(self, interval, max_wait):
+            wait, delay = claims.pop(0)
+            target = clock.now + wait
+            clock.now += delay
+            taken.append(target)
+            return target, date(2026, 12, 4)
+
+    return Scripted(engine_factory=lambda: None, sleep=sleep, clock=clock), taken
+
+
+def test_a_slot_whose_commit_answered_late_is_taken_again(monkeypatch):
+    """Codex N1 잔여: the wait is counted from the slot's own time, and a slot that has passed
+    by more than half an interval when the commit answers is dropped, not used late."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)  # 0.24 s, grace 0.12 s
+    clock = FakeClock()
+    quota, taken = _scripted_quota(clock, [(0.24, 1.0), (0.24, 0.0)])
+    assert quota.take_slot(None) == date(2026, 12, 4)
+    assert len(taken) == 2 and clock.now == pytest.approx(taken[1])  # left at the new slot
+
+
+def test_a_slot_reached_within_its_grace_is_used_without_waiting_again(monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, taken = _scripted_quota(clock, [(0.24, 0.30)])  # commit 0.06 s after the slot
+    quota.take_slot(None)
+    assert len(taken) == 1 and clock.now == pytest.approx(taken[0] + 0.06)  # no extra wait
+
+
+def test_a_late_wake_up_takes_a_new_slot(monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, taken = _scripted_quota(clock, [(0.24, 0.0), (0.24, 0.0)], sleeps=[0.5, 0.0])
+    quota.take_slot(None)
+    assert len(taken) == 2 and clock.now == pytest.approx(taken[1])
+
+
+def test_slots_that_keep_expiring_send_nothing(monkeypatch):
+    monkeypatch.setattr(settings, "api_football_per_minute", 250)
+    clock = FakeClock()
+    quota, _ = _scripted_quota(clock, [(0.0, 1.0)] * 3)
+    with pytest.raises(QuotaUnavailable, match="kept expiring"):
+        quota.take_slot(None)
 
 
 def test_a_caller_deadline_stops_the_client_before_it_sends():

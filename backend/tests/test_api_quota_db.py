@@ -189,3 +189,62 @@ def test_seed_returns_the_stored_total(schema):
     day = quota.reserve("scheduled")
     assert quota.seed(day, 825) == 825
     assert quota.seed(day, 10) == 825  # never lowered
+
+
+def _send_times(quota, workers: int) -> list[float]:
+    import httpx
+    from pydantic import SecretStr
+
+    from app.providers.api_football import ApiFootballClient
+
+    sent: list[float] = []
+    guard = threading.Lock()
+    barrier = threading.Barrier(workers)
+
+    def handler(request):
+        with guard:
+            sent.append(time.monotonic())
+        return httpx.Response(200, json={"errors": [], "results": 0, "paging": {},
+                                         "response": []})
+
+    def one():
+        barrier.wait()
+        with ApiFootballClient(SecretStr("k"), base_url="https://api-football.test",
+                               quota=quota, transport=httpx.MockTransport(handler)) as client:
+            client.get("/status")
+
+    _run(workers, 1, one)
+    return sorted(sent)
+
+
+def test_late_commit_answers_do_not_release_requests_together(schema, monkeypatch):
+    """Codex N1 잔여, deterministic: each client's first slot commit answers so late that,
+    had the wait been slept again after it, all six would leave at the same moment
+    (commit delay = 1.5 s - wait). Expired slots are taken again and the sends stay spaced."""
+    monkeypatch.setattr(settings, "api_football_per_minute", 300)  # 0.2 s, grace 0.1 s
+    local = threading.local()
+
+    class LateCommit(DbQuota):
+        def _claim_slot(self, interval, max_wait):
+            target, day = super()._claim_slot(interval, max_wait)
+            if not getattr(local, "delayed", False):
+                local.delayed = True
+                time.sleep(1.5 - max(0.0, target - time.monotonic()))
+            return target, day
+
+    quota = LateCommit(schema=schema)
+    sent = _send_times(quota, 6)
+    gaps = [b - a for a, b in zip(sent, sent[1:], strict=False)]
+    assert len(sent) == 6 and min(gaps) > 0.08  # interval less the grace, less timing noise
+    assert _rows(schema)["total"][0] == 6  # taking slots again charged no extra budget
+
+
+def test_a_slot_reports_its_own_utc_day(schema):
+    """The day comes from the slot's time on the database clock (Codex N5)."""
+    from app.db.session import get_engine
+
+    with get_engine().begin() as conn:
+        expected = conn.execute(text(
+            f'UPDATE "{schema}".api_send_pace SET next_at = clock_timestamp() + '
+            "interval '0.3 seconds' RETURNING (next_at AT TIME ZONE 'UTC')::date")).scalar_one()
+    assert DbQuota(schema=schema).take_slot(None) == expected

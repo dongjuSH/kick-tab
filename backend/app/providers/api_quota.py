@@ -16,6 +16,11 @@ Rules kept from the design review:
 - The reservation is committed in its own short transaction before the request is sent and is
   never returned (a dead process or a failed store still counts). Retries reserve again.
 - No lock is held while waiting for a slot or for the provider's answer.
+- A send slot is good only until half an interval past its time: a slot whose commit answered
+  late or whose sleeper woke late is dropped and a new one taken (the budget is not charged
+  again), so delayed clients cannot all leave at once (Codex 검증 2026-12-04 N1 잔여).
+- The day of a request is the UTC day of its slot on the database clock; the app clock is
+  never compared with it (N5).
 - The day is the UTC day of the database clock (the provider resets at 00:00 UTC), read again
   after the row locks are taken.
 - If the budget store cannot be reached, nothing is sent (no fallback to a local counter).
@@ -40,6 +45,7 @@ logger = logging.getLogger(__name__)
 
 BUCKETS = ("live", "scheduled", "view", "backfill")
 LOCK_TIMEOUT = "2s"
+SLOT_TRIES = 3
 
 
 class QuotaDenied(Exception):
@@ -82,8 +88,9 @@ def refusal(rule: Rule, total: int, own: int) -> str | None:
 
 
 class Quota(Protocol):
-    def take_slot(self, max_wait: float | None) -> None:
-        """Wait for this request's send slot; QuotaDenied when it is further than max_wait."""
+    def take_slot(self, max_wait: float | None) -> date:
+        """Wait for this request's send slot and return the slot's UTC day (database clock);
+        QuotaDenied when it is further than max_wait."""
 
     def reserve(self, bucket: str) -> date:
         """Count one request for the bucket; returns the UTC day it counted in."""
@@ -115,9 +122,10 @@ class MemoryQuota:
         self.slots = 0
         self._lock = threading.Lock()
 
-    def take_slot(self, max_wait: float | None) -> None:
+    def take_slot(self, max_wait: float | None) -> date:
         with self._lock:
             self.slots += 1
+            return self.today()
 
     def reserve(self, bucket: str) -> date:
         with self._lock:
@@ -159,6 +167,7 @@ class DbQuota:
         *,
         schema: str | None = None,
         sleep: Callable[[float], None] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         if engine_factory is None:
             from app.db.session import get_engine
@@ -169,31 +178,50 @@ class DbQuota:
         self._days = f"{prefix}api_quota_days"
         self._pace = f"{prefix}api_send_pace"
         self._sleep = sleep
+        self._clock = clock
 
-    def take_slot(self, max_wait: float | None) -> None:
-        interval = timedelta(seconds=send_interval())
+    def take_slot(self, max_wait: float | None) -> date:
+        interval = send_interval()
+        grace = interval / 2
+        for _ in range(SLOT_TRIES):
+            target, day = self._claim_slot(interval, max_wait)
+            if self._clock() > target + grace:
+                continue  # the commit answered after the slot had passed: take a new one
+            wait = target - self._clock()
+            if wait > 0:
+                self._sleep(wait)  # outside the transaction: no lock is held while waiting
+            if self._clock() <= target + grace:
+                return day
+            # woke up too late for this slot: take a new one
+        raise QuotaUnavailable("API-Football send slot kept expiring")
+
+    def _claim_slot(self, interval: float, max_wait: float | None) -> tuple[float, date]:
+        """Book the next slot; returns its time on this process's clock and its UTC day."""
         try:
             with self._engine_factory().begin() as conn:
                 conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-                row = conn.execute(text(
-                    f"SELECT next_at, clock_timestamp() AS now FROM {self._pace} "
+                next_at = conn.execute(text(
+                    f"SELECT next_at FROM {self._pace} "
                     "WHERE provider = 'api_football' FOR UPDATE"
-                )).one_or_none()
-                if row is None:
+                )).scalar_one_or_none()
+                if next_at is None:
                     raise QuotaUnavailable("API-Football send pace row is missing")
-                start = max(row.next_at, row.now)
-                wait = (start - row.now).total_seconds()
+                now = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
+                # Read once the lock is held: the slot can only be later on the DB clock
+                # than this, so counting the wait from here never sends early.
+                seen = self._clock()
+                start = max(next_at, now)
+                wait = (start - now).total_seconds()
                 if max_wait is not None and wait > max_wait:
                     raise QuotaDenied(f"API-Football send slot is {wait:.1f}s away")
                 conn.execute(
                     text(f"UPDATE {self._pace} SET next_at = :next "
                          "WHERE provider = 'api_football'"),
-                    {"next": start + interval},
+                    {"next": start + timedelta(seconds=interval)},
                 )
         except SQLAlchemyError as exc:
             raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
-        if wait > 0:
-            self._sleep(wait)  # outside the transaction: no lock is held while waiting
+        return seen + wait, start.astimezone(UTC).date()
 
     def reserve(self, bucket: str) -> date:
         rule = rules()[bucket]
