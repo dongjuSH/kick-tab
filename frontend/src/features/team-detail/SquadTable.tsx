@@ -28,6 +28,7 @@ import {
 } from "./model";
 import { teamSquadQuery } from "./queries";
 import { AREA } from "./TeamMatches";
+import { ScrollHint } from "@/components/common/ScrollHint";
 
 const COLUMNS: readonly { key: SortKey; label: string; className: string }[] = [
   { key: "name", label: "선수명", className: "min-w-36 text-left" },
@@ -104,10 +105,10 @@ export function SquadTable({ teamId }: { teamId: number }) {
                 {missing.map(competitionName).join(" · ")} 기록을 아직 확인하지 못해 합계에서 빠져 있습니다.
               </p>
             )}
-            <p className="text-small text-fg-muted lg:hidden">↔ 좌우로 밀어 보기 · 열 제목을 눌러 정렬</p>
+            <ScrollHint fitsFrom="md" extra="열 제목을 눌러 정렬" />
             {/* Only the table scrolls sideways on phones; the page itself never does. */}
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] border-collapse text-label">
+            <div className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0">
+              <table className="w-full min-w-[680px] border-collapse text-label md:min-w-0">
                 <caption className="sr-only">
                   현재 선수단과 {season} 지원 대회 합계, {sortCaption(sort)}
                 </caption>

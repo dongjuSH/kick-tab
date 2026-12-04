@@ -32,7 +32,9 @@ const RIGHTS_NOTICE =
  */
 function operatorText(): string {
   const { name, representative, email, address } = siteOperator;
-  const parts = [name, representative && `대표 ${representative}`, email && `문의 ${email}`, address];
+  // The name always carries its label (2026-12-04 검수: the server's value is the bare name).
+  const operator = name && (name.startsWith("운영자") ? name : `운영자 ${name}`);
+  const parts = [operator, representative && `대표 ${representative}`, email && `문의 ${email}`, address];
   return parts.some(Boolean) ? parts.filter(Boolean).join(" · ") : "운영자 정보는 서비스 공개 전에 안내합니다.";
 }
 

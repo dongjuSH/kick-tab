@@ -3,6 +3,7 @@
 import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ChipLabel, chipClass } from "@/components/ui/chip";
+import { cx } from "@/components/ui/cx";
 import { NEWS_BADGE_LABELS, NewsCard } from "@/components/common/NewsCard";
 import { Button } from "@/components/ui/Button";
 import { DataState } from "@/components/ui/DataState";
@@ -57,14 +58,16 @@ export function MainNews() {
       className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
     >
       <h2 id="news-title" className="text-subtitle font-bold">주요 뉴스</h2>
-      <div className="-mx-1 overflow-x-auto px-1 py-1 [scrollbar-width:none]" role="group" aria-label="뉴스 분류">
+      {/* As wide as the cards below (2026-12-04 사용자 검수); the outline is drawn inside the
+          chips so the row's edge never clips it, like the standings chips. */}
+      <div className="overflow-x-auto py-0.5 [scrollbar-width:none]" role="group" aria-label="뉴스 분류">
         <div className="flex w-max gap-2">
           {[null, ...BADGES].map((value) => (
             <button
               key={value ?? "all"}
               type="button"
               aria-pressed={badge === value}
-              className={chipClass(badge === value)}
+              className={cx(chipClass(badge === value), "focus-visible:-outline-offset-3")}
               onClick={() => setBadge(value)}
             >
               <ChipLabel>{value ? NEWS_BADGE_LABELS[value] : "전체"}</ChipLabel>
