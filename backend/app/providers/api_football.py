@@ -14,7 +14,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, date, datetime
+from datetime import date
 from typing import Any
 
 import httpx
@@ -230,16 +230,19 @@ class ApiFootballClient:
         """One unit of the day's budget, then a send slot, then the request leaves at once.
 
         The slot comes last so nothing (no budget lock, no DB round trip) stands between the
-        slot and the send: a request delayed while reserving cannot reuse a slot that passed
-        (Codex 검증 2026-12-04 N1). The reservation is never charged twice; only when the UTC
-        day changed while waiting for the slot is the new day's budget reserved as well."""
+        slot and the send (Codex 검증 2026-12-04 N1). Days are compared on the database clock
+        only (N5): when the slot falls on a later UTC day than the reservation, that day's
+        budget is reserved once the slot has passed (the earlier unit stays spent,
+        conservatively) and a new slot is taken."""
         try:
             self._check_stop()
             day = self.quota.reserve(self.bucket)
-            self.quota.take_slot(self.max_wait)
-            if datetime.now(UTC).date() != day:
+            for _ in range(3):
+                if self.quota.take_slot(self.max_wait) == day:
+                    break
                 day = self.quota.reserve(self.bucket)
-                self.quota.take_slot(self.max_wait)
+            else:
+                raise QuotaUnavailable("API-Football budget day kept changing")
             self._check_stop()
             return day
         except QuotaDenied as exc:
