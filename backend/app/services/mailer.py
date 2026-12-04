@@ -7,6 +7,7 @@ sent and the request fails (503): no code is ever written to a log. Automatic te
 their own recording sender instead.
 """
 
+import html
 import logging
 import smtplib
 import ssl
@@ -24,6 +25,11 @@ SUBJECTS = {
     "password_reset": "[KickTab] 비밀번호 찾기 인증번호",
 }
 PURPOSE_TEXT = {"signup": "회원가입", "password_reset": "비밀번호 찾기"}
+SITE_URL = "https://kicktab.app"
+# A PNG (mail clients do not show SVG) served by the frontend (public/brand).
+LOGO_URL = f"{SITE_URL}/brand/logo-mail.png"
+VALIDITY = "인증번호는 10분 동안 유효하며, 다시 받으면 이전 번호는 사용할 수 없습니다."
+IGNORE = "요청하지 않으셨다면 이 메일을 무시해 주세요."
 
 
 class EmailSendError(Exception):
@@ -42,10 +48,58 @@ def code_message(sender: str, to: str, purpose: str, code: str) -> EmailMessage:
     message.set_content(
         f"KickTab {PURPOSE_TEXT[purpose]} 인증번호입니다.\n\n"
         f"인증번호: {code}\n\n"
-        "인증번호는 10분 동안 유효하며, 다시 받으면 이전 번호는 사용할 수 없습니다.\n"
-        "요청하지 않으셨다면 이 메일을 무시해 주세요.\n"
+        f"{VALIDITY}\n{IGNORE}\n\nKickTab · {SITE_URL}\n"
     )
+    message.add_alternative(code_html(purpose, code), subtype="html")
     return message
+
+
+def code_html(purpose: str, code: str) -> str:
+    """The same message in the site's look (2026-12-04 사용자 요청): logo, a white card on the
+    canvas colour, the code in the action blue. Tables and inline styles only — what mail
+    clients keep; the text part stays for clients without HTML."""
+    title = html.escape(f"{PURPOSE_TEXT[purpose]} 인증번호")
+    purpose_text = html.escape(PURPOSE_TEXT[purpose])
+    font = ("'Noto Sans KR','Apple SD Gothic Neo','Malgun Gothic',"
+            "-apple-system,'Segoe UI',sans-serif")
+    return f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>{title}</title></head>
+<body style="margin:0;padding:0;background:#F8FAFC;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+ style="background:#F8FAFC;">
+<tr><td align="center" style="padding:32px 16px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"
+ style="max-width:480px;background:#FFFFFF;border:1px solid #E2E8F0;border-radius:12px;
+ border-top:4px solid #2563EB;font-family:{font};color:#0F172A;">
+<tr><td style="padding:28px 28px 0;">
+<a href="{SITE_URL}" style="text-decoration:none;"><img src="{LOGO_URL}" width="154"
+ height="36" alt="KickTab"
+ style="display:block;border:0;font-size:22px;font-weight:700;color:#0F172A;"></a>
+</td></tr>
+<tr><td style="padding:24px 28px 0;">
+<h1 style="margin:0;font-size:20px;line-height:28px;font-weight:700;color:#0F172A;">{title}</h1>
+<p style="margin:8px 0 0;font-size:15px;line-height:24px;color:#475569;">
+KickTab {purpose_text} 인증번호입니다. 아래 번호를 화면에 입력해 주세요.</p>
+</td></tr>
+<tr><td style="padding:20px 28px 0;">
+<div style="background:#EFF6FF;border:1px solid #DBEAFE;border-radius:8px;padding:18px 0;
+ text-align:center;font-size:32px;line-height:40px;font-weight:700;letter-spacing:8px;
+ color:#2563EB;">{html.escape(code)}</div>
+</td></tr>
+<tr><td style="padding:16px 28px 0;font-size:13px;line-height:20px;color:#64748B;">
+{html.escape(VALIDITY)}<br>{html.escape(IGNORE)}
+</td></tr>
+<tr><td style="padding:24px 28px 28px;">
+<div style="border-top:1px solid #E2E8F0;padding-top:16px;font-size:12px;line-height:18px;
+ color:#94A3B8;">해외 축구의 모든 순간, 한 탭에서 ·
+<a href="{SITE_URL}" style="color:#2563EB;text-decoration:none;">kicktab.app</a></div>
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body></html>
+"""
 
 
 @dataclass(frozen=True)

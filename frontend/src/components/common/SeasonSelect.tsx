@@ -105,7 +105,7 @@ export function SeasonSelect({
       </button>
 
       {open && (
-        <div className="absolute left-0 top-full z-30 mt-1 w-[260px] max-w-[calc(100vw-2rem)] rounded-card border border-line bg-surface p-4 shadow-lg">
+        <div className="absolute left-0 top-full z-30 mt-1 w-full sm:w-[260px] sm:max-w-[calc(100vw-2rem)] rounded-card border border-line bg-surface p-4 shadow-lg">
           <p id={`${id}-label`} className="mb-2 text-label text-fg-secondary">
             시즌 선택
           </p>

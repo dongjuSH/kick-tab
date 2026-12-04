@@ -202,9 +202,9 @@ export function ResultsSection() {
           beside the competition picker, like the main schedule's filter row. */}
       <div className="flex items-center">
         {seasons.data ? (
-          // Figma 53:995 / 61:883: 175px on mobile, 220px from sm; shrinks at 320px.
+          // Full width on phones, 220px from sm — the same as the league standings (2026-12-04
+          // 사용자 검수: one season picker looks one way everywhere).
           <SeasonSelect
-            className="min-w-0 max-w-[175px] sm:max-w-[220px]"
             seasons={seasons.data}
             value={unsupported ? null : season}
             onChange={(next) => params.update({ season: next })}
@@ -217,7 +217,7 @@ export function ResultsSection() {
             </Button>
           </p>
         ) : (
-          <Skeleton className="h-11 w-full max-w-[175px] sm:max-w-[220px]" />
+          <Skeleton className="h-11 w-full sm:w-[220px]" />
         )}
       </div>
 
