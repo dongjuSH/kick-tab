@@ -8,20 +8,10 @@ import { Badge } from "@/components/ui/Badge";
 import { cx } from "@/components/ui/cx";
 import type { MatchInfo, TeamRef } from "@/lib/api/types";
 import { formatKstDateTime, formatKstTime } from "@/lib/format/kst";
-import { competitionName, penaltyText, scoreText, teamName } from "@/lib/format/match";
+import { competitionName, penaltyText, roundText, scoreText, teamName } from "@/lib/format/match";
 
 // Flag a live score when its age passes this threshold, even while refetches fail.
 const STALE_LIVE_MS = 3 * 60_000;
-
-/** "Regular Season - 11" -> "11라운드", "League Stage - 4" -> "리그 페이즈 4차전"; other
- * stages (cup rounds) keep the provider wording. */
-function roundText(round: string | null): string | null {
-  if (!round) return null;
-  const regular = /^Regular Season - (\d+)$/.exec(round);
-  if (regular) return `${regular[1]}라운드`;
-  const league = /^League Stage - (\d+)$/.exec(round);
-  return league ? `리그 페이즈 ${league[1]}차전` : round;
-}
 
 function TeamIdentity({ team, name, linked }: { team: TeamRef; name: string; linked: boolean }) {
   return (

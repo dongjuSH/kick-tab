@@ -10,7 +10,14 @@ title:
 - a player ranking: its list collected and at least one entry the page shows (0 is never
   shown, `GET /player-rankings`);
 - a UEFA knockout stage: at least one stored match of that stage (placeholders only — "대진
-  미정" — are left out; `GET /standings/knockouts`).
+  미정" — are left out; `GET /standings/knockouts`);
+- a match (SEO D): a stored match of a supported season in an active competition with both
+  teams stored (`GET /fixtures/{id}`), except cancelled matches (their page stays and is not
+  noindex — only the sitemap leaves them out) and matches of an unknown status;
+- past results (SEO D): the first page of a supported season, and of that season with one
+  competition it offers, when `GET /results` answers 200 with matches — a competition in scope
+  was collected (else 503) and at least one finished match is stored. Later pages are not
+  listed: they are found through the page links (guide §10.6 Q6).
 Membership not yet known for some league is reported in `meta.partial` (the listed teams are
 still certain); a store that cannot be read is 503, never an empty list.
 """
@@ -19,7 +26,7 @@ from collections import defaultdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, aliased
 
@@ -30,9 +37,9 @@ from app.models.reference import Competition, CompetitionSeason, Team
 from app.models.standings import LeagueSync, Player, PlayerRanking, PlayerSeasonStat, Standing
 from app.schemas.common import ApiModel
 from app.schemas.schedule import SeasonItem
-from app.seed.competitions import UEFA_IDS
+from app.seed.competitions import COMPETITION_IDS, UEFA_IDS
 from app.services.knockouts import ROUNDS, STAGES
-from app.services.results import season_coverage, supported_seasons
+from app.services.results import SeasonCoverage, season_coverage, supported_seasons
 from app.services.standings import (
     GOALKEEPER,
     STANDINGS_IDS,
@@ -46,6 +53,9 @@ Db = Annotated[Session, Depends(get_db)]
 UNKNOWN = "사이트맵 목록을 지금 만들 수 없습니다. 잠시 후 다시 시도해 주세요."
 # Ranking types in the page's order; "goals" is the page's default (no `type` in its address).
 RANKING_TYPES = ("goals", "assists", "yellow", "red", "saves")
+# Match statuses whose page is listed (guide §10.6 D, Q1·Q2): cancelled matches keep their page
+# but are left out here; an unknown status is not stated as anything.
+LISTED_STATUSES = ("scheduled", "live", "finished", "postponed", "abandoned")
 
 
 class SitemapTable(ApiModel):
@@ -57,10 +67,21 @@ class SitemapTable(ApiModel):
     stages: list[str]
 
 
+class SitemapResults(ApiModel):
+    season: int
+    # One competition of the season; null = the whole season.
+    competition: int | None
+
+
 class SitemapData(ApiModel):
     seasons: list[SeasonItem]
     teams: list[int]
     tables: list[SitemapTable]
+    # Match ids, ascending.
+    matches: list[int]
+    # First pages of past results, newest season first, the whole season before its
+    # competitions (in the competitions' order).
+    results: list[SitemapResults]
 
 
 class SitemapResponse(ApiModel):
@@ -172,6 +193,60 @@ def _with_knockouts(db: Session, seasons: list[int]) -> set[tuple[int, int, str]
     return {(league, season, stage_of[round_name]) for league, season, round_name in rows}
 
 
+def _matches(db: Session, seasons: list[int]) -> list[int]:
+    home, away = aliased(Team), aliased(Team)
+    return list(
+        db.scalars(
+            select(Fixture.id)
+            .join(Competition, Competition.id == Fixture.competition_id)
+            .join(home, home.id == Fixture.home_team_id)
+            .join(away, away.id == Fixture.away_team_id)
+            .where(
+                Competition.active,
+                Fixture.season.in_(seasons),
+                Fixture.status.in_(LISTED_STATUSES),
+            )
+            .order_by(Fixture.id)
+        )
+    )
+
+
+def _finished(db: Session, seasons: list[int]) -> dict[tuple[int, int], int]:
+    """Finished matches the past results list shows, per (season, competition)."""
+    home, away = aliased(Team), aliased(Team)
+    rows = db.execute(
+        select(Fixture.season, Fixture.competition_id, func.count())
+        .join(Competition, Competition.id == Fixture.competition_id)
+        .join(home, home.id == Fixture.home_team_id)
+        .join(away, away.id == Fixture.away_team_id)
+        .where(Competition.active, Fixture.season.in_(seasons), Fixture.status == "finished")
+        .group_by(Fixture.season, Fixture.competition_id)
+    ).all()
+    return {(season, league): count for season, league, count in rows}
+
+
+def _results(
+    seasons: list[int], coverage: dict[int, SeasonCoverage], finished: dict[tuple[int, int], int]
+) -> list[SitemapResults]:
+    listed = []
+    for season in seasons:
+        loaded = [
+            league
+            for league in coverage[season].available_ids
+            if league not in coverage[season].never_loaded_ids and league in COMPETITION_IDS
+        ]
+        if not loaded:
+            continue  # `GET /results` answers 503 (never collected)
+        if any(count for (year, _), count in finished.items() if year == season):
+            listed.append(SitemapResults(season=season, competition=None))
+        listed.extend(
+            SitemapResults(season=season, competition=league)
+            for league in loaded
+            if finished.get((season, league), 0) > 0
+        )
+    return listed
+
+
 def build_sitemap(db: Session) -> SitemapResponse:
     seasons = supported_seasons(db)
     ids = [item.season for item in seasons]
@@ -181,7 +256,8 @@ def build_sitemap(db: Session) -> SitemapResponse:
     top_lists = _with_top_list(db, ids)
     saves = _with_saves(db, ids)
     knockouts = _with_knockouts(db, ids)
-    never_loaded = {season: set(season_coverage(db, season).never_loaded_ids) for season in ids}
+    coverage = {season: season_coverage(db, season) for season in ids}
+    never_loaded = {season: set(coverage[season].never_loaded_ids) for season in ids}
 
     tables = []
     for season in ids:
@@ -207,7 +283,13 @@ def build_sitemap(db: Session) -> SitemapResponse:
     known = set(db.scalars(select(Team.id).where(Team.id.in_(members)))) if members else set()
     partial = ["teams"] if unsynced_leagues(db) else []
     return SitemapResponse(
-        data=SitemapData(seasons=seasons, teams=sorted(known), tables=tables),
+        data=SitemapData(
+            seasons=seasons,
+            teams=sorted(known),
+            tables=tables,
+            matches=_matches(db, ids),
+            results=_results(ids, coverage, _finished(db, ids)),
+        ),
         meta={"partial": partial},
     )
 
