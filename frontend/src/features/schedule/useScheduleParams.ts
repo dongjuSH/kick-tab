@@ -2,8 +2,12 @@
 
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useSyncExternalStore } from "react";
+import { useServerToday } from "@/lib/api/ServerData";
 import { kstTodayIso } from "@/lib/format/kst";
 import type { DateAvailability } from "./DateBar";
+import { competitionIds, teamParam } from "./model";
+
+export { defaultMatchDate } from "./model";
 
 const DAY_MS = 86_400_000;
 const KST_OFFSET_MS = 9 * 3_600_000; // KST has no daylight saving time
@@ -32,9 +36,11 @@ function subscribeKstMidnight(onChange: () => void) {
   };
 }
 
-/** Today's KST date, re-rendering when it changes. */
+/** Today's KST date, re-rendering when it changes. The server render and the hydrating
+ *  render use the date the server rendered for (SEO B). */
 function useKstToday(): string {
-  return useSyncExternalStore(subscribeKstMidnight, kstTodayIso, kstTodayIso);
+  const serverToday = useServerToday();
+  return useSyncExternalStore(subscribeKstMidnight, kstTodayIso, () => serverToday ?? kstTodayIso());
 }
 
 export interface ScheduleParams {
@@ -46,19 +52,6 @@ export interface ScheduleParams {
   /** Selected competition ids; empty = every competition. */
   competitions: number[];
   team: number | null;
-}
-
-function ids(value: string | null): number[] {
-  if (!value) return [];
-  return [...new Set(value.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0))];
-}
-
-/**
- * Default match day of the date view (SCH-002, 2026-11-19): today when it has a match,
- * otherwise the nearest later match day; null when the period has no today/future date.
- */
-export function defaultMatchDate(dates: readonly string[], today: string): string | null {
-  return dates.find((date) => date >= today) ?? null;
 }
 
 /**
@@ -121,13 +114,11 @@ export function useScheduleParams() {
   const pathname = usePathname();
 
   const today = useKstToday();
-  const team = Number(params.get("team"));
-
   const state: ScheduleParams = {
     today,
     date: params.get("date") || null,
-    competitions: ids(params.get("competitions")),
-    team: Number.isInteger(team) && team > 0 ? team : null,
+    competitions: competitionIds(params.get("competitions")),
+    team: teamParam(params.get("team")),
   };
 
   /**

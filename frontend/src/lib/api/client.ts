@@ -1,4 +1,5 @@
 import { ApiError, networkError, toApiError } from "./errors";
+import { serverGet } from "./server-get";
 
 const CSRF_HEADER = "X-KickTab-Client";
 const CSRF_VALUE = "web";
@@ -62,6 +63,10 @@ export async function apiFetch<T, M = Record<string, unknown>>(
   options: ApiRequestOptions = {},
 ): Promise<ApiEnvelope<T, M>> {
   const method = options.method ?? "GET";
+  // Server render: public stored data only (SEO B), never the browser's session.
+  if (typeof window === "undefined") {
+    return serverGet<ApiEnvelope<T, M>>(buildUrl(path, options.query), method);
+  }
   const headers = new Headers(options.headers);
   headers.set("Accept", "application/json");
   if (UNSAFE_METHODS.has(method)) headers.set(CSRF_HEADER, CSRF_VALUE);

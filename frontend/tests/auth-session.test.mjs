@@ -30,7 +30,8 @@ function browserSession(fetch) {
   });
   const cache = new Map();
   function load(request, parent = root) {
-    if (request === "react") return {};
+    // The browser build of React: `cache` only memoizes inside a server render.
+    if (request === "react") return { cache: (fn) => fn };
     const file = `${request.startsWith("@/") ? path.join(root, request.slice(2)) : path.resolve(parent, request)}.ts`;
     if (cache.has(file)) return cache.get(file).exports;
     const loaded = { exports: {} };

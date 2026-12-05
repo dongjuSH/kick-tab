@@ -92,3 +92,7 @@ export type PasswordChange = Schemas["PasswordChangeRequest"];
 export type EmailCodeSent = Schemas["EmailCodeSent"];
 export type EmailCodeVerified = Schemas["EmailCodeVerified"];
 export type VerificationPurpose = Schemas["EmailCodeRequest"]["purpose"];
+
+// SEO C sitemap list (GET /sitemap).
+export type SitemapData = Schemas["SitemapData"];
+export type SitemapResponse = Schemas["SitemapResponse"];

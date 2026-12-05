@@ -3,28 +3,9 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 import type { RankingType } from "@/lib/api/types";
-import { DEFAULT_LEAGUE, LEAGUES, UEFA, isRankingType, isStage, isUefa, type UefaStage } from "./model";
+import { isUefa, parseStandingsUrl, type StandingsUrl, type UefaStage } from "./model";
 
-export interface StandingsParams {
-  /** Competition from the URL (default Premier League); null when the URL names another one. */
-  league: number | null;
-  /** Season from the URL; null = not given (the current season). */
-  season: number | null;
-  /** The URL named something that is not a season number (shown as unsupported). */
-  seasonInvalid: boolean;
-  /** UEFA stage (default the league phase); unused for the five leagues. */
-  stage: UefaStage;
-  /** The URL named a stage that does not exist (shown, never replaced). */
-  stageInvalid: boolean;
-  type: RankingType;
-  /** The URL named a ranking type that does not exist (shown, never replaced). */
-  typeInvalid: boolean;
-}
-
-function positive(value: string | null): number | null {
-  if (value === null || value === "") return null;
-  return /^[1-9]\d{0,9}$/.test(value) ? Number(value) : Number.NaN;
-}
+export type StandingsParams = StandingsUrl;
 
 type Change = Partial<{ league: number; season: number; stage: UefaStage }>;
 
@@ -41,20 +22,7 @@ export function useStandingsParams() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const rawLeague = positive(params.get("league"));
-  const season = positive(params.get("season"));
-  const rawStage = params.get("stage");
-  const rawType = params.get("type");
-  const known = [...LEAGUES, ...UEFA].some((c) => c.id === rawLeague);
-  const state: StandingsParams = {
-    league: rawLeague === null ? DEFAULT_LEAGUE : known ? rawLeague : null,
-    season: Number.isNaN(season) ? null : season,
-    seasonInvalid: Number.isNaN(season),
-    stage: isStage(rawStage) ? rawStage : "league",
-    stageInvalid: rawStage !== null && rawStage !== "" && !isStage(rawStage),
-    type: isRankingType(rawType) ? rawType : "goals",
-    typeInvalid: rawType !== null && rawType !== "" && !isRankingType(rawType),
-  };
+  const state: StandingsParams = parseStandingsUrl((key) => params.get(key));
 
   const href = useCallback(
     (change: Change & { type?: RankingType }) => {
@@ -79,10 +47,15 @@ export function useStandingsParams() {
     [href, router],
   );
 
-  /** Same table, another list: no server round trip and no extra Back step (guide §3.1). */
+  /**
+   * Same table, another list: no extra Back step (guide §3.1). Each ranking type is a page of
+   * its own in search results (SEO C), so the address change goes through the router: the
+   * page title, canonical and shared-link title follow the new type (a bare history change
+   * would leave the previous ones). Scroll position stays.
+   */
   const selectType = useCallback(
-    (type: RankingType) => window.history.replaceState(null, "", href({ type })),
-    [href],
+    (type: RankingType) => router.replace(href({ type }), { scroll: false }),
+    [href, router],
   );
 
   return { ...state, uefa: state.league !== null && isUefa(state.league), select, selectType };

@@ -38,7 +38,9 @@ export function NewsCard({ article, now }: { article: NewsItem; now: Date }) {
         </span>
       )}
       <h3 className="text-body font-bold text-fg">{article.title}</h3>
-      <p className="mt-auto text-caption text-fg-muted">
+      {/* The server render and the browser read the clock a moment apart (SEO B): the
+          relative time may differ by a step and is taken from the browser's next render. */}
+      <p className="mt-auto text-caption text-fg-muted" suppressHydrationWarning>
         {article.sourceDomain} · {formatRelativeKst(article.publishedAt, now)} · 원문 보기 ↗
         <span className="sr-only"> (새 창)</span>
       </p>

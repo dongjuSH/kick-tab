@@ -6,8 +6,6 @@ import { Button } from "@/components/ui/Button";
 import { StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { seasonsQuery } from "@/features/results/queries";
-import { SectionSkeleton } from "@/features/schedule/ScheduleSection";
-import { useHydrated } from "@/lib/hooks/useHydrated";
 import { ChipRow } from "./ChipRow";
 import { KnockoutStage } from "./KnockoutStage";
 import { LeaguePhaseTable } from "./LeaguePhaseTable";
@@ -29,12 +27,9 @@ import { useStandingsParams } from "./useStandingsParams";
  * at ten again. An unsupported competition, season or stage is reported and never replaced.
  */
 export function StandingsSection() {
-  const hydrated = useHydrated();
   const params = useStandingsParams();
   const seasons = useQuery(seasonsQuery);
   const label = useCompetitionLabel();
-
-  if (!hydrated) return <SectionSkeleton />;
 
   const unsupportedSeason =
     params.seasonInvalid ||

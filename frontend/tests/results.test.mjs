@@ -81,6 +81,9 @@ test("unreadable team, competitions and page are reported, not dropped or reset"
   assert.equal(invalid("competitions=39,abc"), '["competitions"]');
   assert.equal(invalid("competitions=39,"), '["competitions"]');
   assert.equal(invalid("page=0"), '["page"]');
+  // The API's last page is 10000 (later pages are 422): reported here too (SEO C, Codex N4).
+  assert.equal(invalid("page=10001"), '["page"]');
+  assert.equal(invalid("page=10000"), "[]");
   assert.equal(invalid("page=x&team=-1"), '["team","page"]');
   assert.equal(invalid("team=4.5"), '["team"]');
   // Omitted or empty conditions are simply "every team / competition, first page".

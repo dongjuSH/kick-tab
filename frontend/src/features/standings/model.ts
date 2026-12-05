@@ -61,6 +61,10 @@ export const RANKING_TYPES: readonly { value: RankingType; label: string }[] = [
   { value: "saves", label: "선방" },
 ];
 
+export function rankingLabel(type: RankingType): string {
+  return RANKING_TYPES.find((t) => t.value === type)?.label ?? "";
+}
+
 export function isRankingType(value: string | null): value is RankingType {
   return RANKING_TYPES.some((t) => t.value === value);
 }
@@ -161,4 +165,44 @@ export function legRows(
     // Nothing stored for the tie yet: the legs to come are still 1차전 and 2차전.
     return { label: tie.legs.length === 0 ? `${index + 1}차전` : "남은 경기", leg };
   });
+}
+
+/** The standings page state written in its URL (LEAG-002, guide §6.6). */
+export interface StandingsUrl {
+  /** Competition from the URL (default Premier League); null when the URL names another one. */
+  league: number | null;
+  /** Season from the URL; null = not given (the current season). */
+  season: number | null;
+  /** The URL named something that is not a season number (shown as unsupported). */
+  seasonInvalid: boolean;
+  /** UEFA stage (default the league phase); unused for the five leagues. */
+  stage: UefaStage;
+  /** The URL named a stage that does not exist (shown, never replaced). */
+  stageInvalid: boolean;
+  type: RankingType;
+  /** The URL named a ranking type that does not exist (shown, never replaced). */
+  typeInvalid: boolean;
+}
+
+function positive(value: string | null): number | null {
+  if (value === null || value === "") return null;
+  return /^[1-9]\d{0,9}$/.test(value) ? Number(value) : Number.NaN;
+}
+
+/** Reads the URL the same way in the browser and in the server render (SEO B). */
+export function parseStandingsUrl(get: (key: string) => string | null): StandingsUrl {
+  const rawLeague = positive(get("league"));
+  const season = positive(get("season"));
+  const rawStage = get("stage");
+  const rawType = get("type");
+  const known = COMPETITIONS.some((c) => c.id === rawLeague);
+  return {
+    league: rawLeague === null ? DEFAULT_LEAGUE : known ? rawLeague : null,
+    season: Number.isNaN(season) ? null : season,
+    seasonInvalid: Number.isNaN(season),
+    stage: isStage(rawStage) ? rawStage : "league",
+    stageInvalid: rawStage !== null && rawStage !== "" && !isStage(rawStage),
+    type: isRankingType(rawType) ? rawType : "goals",
+    typeInvalid: rawType !== null && rawType !== "" && !isRankingType(rawType),
+  };
 }
