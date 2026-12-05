@@ -19,6 +19,8 @@
 
 ## 2026-12-05 (토)
 
+- **10** SEO B·C 커밋·운영 배포 — `main` 병합 후 배포, 없는 주소가 500이던 문제(운영 `--hostname 127.0.0.1` + HTTPS에서 not-found 재작성이 외부 요청으로 나감)를 `skipProxyUrlNormalize`로 고쳐 재배포(회귀 테스트는 이전 설정에서 실패 확인).
+  - 운영 확인: 없는 팀·경기·순위 404, 주요 페이지 canonical·noindex, robots.txt, 사이트맵 196개 주소 모두 200, 오류 로그 없음, 수집 스케줄러 변화 없음. 이 수정의 Codex 교차 검증은 아직.
 - **10** SEO C 구현(커밋 전, Codex 교차 검증 대기) — Codex 설계 검토 반영: 검색어·선택한 팀은 noindex(팀 제거 canonical 아님), 기록 종류 전환을 `router.replace`로(제목·canonical 갱신), 메타데이터·본문 조회 공유(React `cache`), `htmlLimitedBots`는 기본 목록 유지 + Googlebot·Daum·카카오, 원래 noindex는 조회 실패에도 유지, 메인 canonical은 메인에서만, 사이트맵 일괄 조회·보관(1시간/partial 5분)·동시 갱신 공유·10초 제한·`lastmod` 생략. 백엔드 `GET /sitemap`(DB 전용), 프런트 `pageMetadata`·`indexing.ts`·`robots.ts`·`/sitemap.xml`·메인 `WebSite` JSON-LD·소유 확인 환경 변수. 주소 해석 함수 분리(팀 탐색·지난 경기·이미지 출처 `url.ts`).
   - Codex 교차 검증 반영 — N1(즉시): `/results?season=1990`·`?competitions=99999`가 API 404·422인데 색인 허용 → `/seasons`·`/competitions`로 제공 시즌·대회와 그 시즌 데이터 여부를 확인해 noindex(읽기 실패면 주소만으로). N2: 목록 형식이 아닌 응답(`meta` 누락 등)이 500·보관본 미복구 → 응답 검증부터 XML 생성까지 실패 처리 안에서, 완성된 XML만 보관본 교체. N3: partial 목록도 `max-age=600` → 서버가 다시 만들 때까지 남은 시간(최대 600, partial 300, 갱신 실패 후 0). 단위 152·통합 28·tsc·lint·빌드 통과, 새 회귀 테스트 3개는 수정 전 로직에서 실패 확인.
   - Codex 재검증 통과(N1~N3 해결, 즉시 수정 없음) — 권장 반영: N4 지난 경기 쪽 번호가 API 상한 10000을 넘으면 화면·메타데이터 모두 무효 조건(이전엔 422인데 색인 허용), N5 사이트맵 보관 시간을 단조 시계로 재고 시계 역행 시 만료 처리. 총 개수를 넘는 빈 쪽은 D에서 처리(허용). 단위 153·통합 28·tsc·lint·빌드 통과, 새 테스트는 수정 전 로직에서 실패 확인. C 교차 검증 완료, B와 함께 커밋·배포 대기.
