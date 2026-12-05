@@ -18,6 +18,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   htmlLimitedBots: HTML_LIMITED_BOTS,
+  // The proxy (src/proxy.ts) sees the address the router itself compares rewrites with. Without
+  // this, `next start --hostname 127.0.0.1` behind HTTPS gives the proxy https://localhost:…, the
+  // router https://127.0.0.1:…, and the not-found rewrite leaves as an outside request (500).
+  skipProxyUrlNormalize: true,
   async rewrites() {
     return [
       {
