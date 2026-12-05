@@ -14,7 +14,7 @@ import pytest
 from sqlalchemy import text
 
 from app.config import settings
-from app.providers.api_quota import DbQuota, QuotaDenied
+from app.providers.api_quota import DbQuota, QuotaDenied, QuotaUnavailable
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("KICKTAB_DB_TESTS") != "1",
@@ -132,18 +132,6 @@ def test_a_page_does_not_wait_for_a_far_slot_and_takes_none(schema, monkeypatch)
         quota.take_slot(3.0)  # the refused page did not push the next slot further away
 
 
-def test_provider_count_raises_the_total_only(schema):
-    from datetime import UTC, datetime
-
-    quota = DbQuota(schema=schema)
-    day = quota.reserve("scheduled")
-    quota.observe(day, 7500, 7000)
-    quota.observe(day, 7500, 7400)
-    assert _rows(schema)["total"][0] == 500 and _rows(schema)["scheduled"][0] == 1
-    quota.observe(datetime(2000, 1, 1, tzinfo=UTC).date(), 7500, 0)  # not today: ignored
-    assert _rows(schema)["total"][0] == 500
-
-
 def test_requests_leave_spaced_even_when_reserving_is_slow(schema, monkeypatch):
     """Codex N1: clients delayed on the budget lock must not reuse slots that passed; the
     real send times (not take_slot's return) are measured."""
@@ -184,11 +172,35 @@ def test_requests_leave_spaced_even_when_reserving_is_slow(schema, monkeypatch):
     assert len(sent) == 12 and min(gaps) > 0.06
 
 
-def test_seed_returns_the_stored_total(schema):
+def test_reconcile_keeps_reservations_made_while_asking(schema):
+    """Codex 설계 검토, on Postgres: 100 ours; /status reads 105 while 10 more are reserved;
+    the total ends at 115 and only the total row is touched."""
     quota = DbQuota(schema=schema)
-    day = quota.reserve("scheduled")
-    assert quota.seed(day, 825) == 825
-    assert quota.seed(day, 10) == 825  # never lowered
+    for _ in range(100):
+        day = quota.reserve("scheduled")
+    before = quota.total(day)
+    for _ in range(10):
+        quota.reserve("scheduled")
+    result = quota.reconcile(day, 105, before)
+    assert (before, result.total_at_apply, result.added, result.stored) == (100, 110, 5, 115)
+    assert _rows(schema)["scheduled"][0] == 110
+    assert quota.reconcile(day, 50, quota.total(day)).stored == 115  # never lowered
+
+
+def test_reconcile_refuses_another_day(schema):
+    from datetime import date
+
+    quota = DbQuota(schema=schema)
+    with pytest.raises(QuotaUnavailable, match="day changed"):
+        quota.reconcile(date(2000, 1, 1), 10, 0)
+    assert _rows(schema) == {}
+
+
+def test_db_now_is_utc(schema):
+    from datetime import UTC
+
+    quota = DbQuota(schema=schema)
+    assert quota.db_now().tzinfo == UTC and quota.total(quota.db_now().date()) == 0
 
 
 def _send_times(quota, workers: int) -> list[float]:

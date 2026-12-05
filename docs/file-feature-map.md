@@ -184,7 +184,7 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `registry.py`, `runner.py` | 작업 등록, 실행(잠금·`sync_runs` 기록·일부 실패 요약, 작업이 남긴 기록 `ctx.recorded`를 `params`에 저장), 작업 이름으로 API-Football 예산 단계 결정(`job_bucket`) |
-| `api_quota.py` | 공유 예산 전환 첫날 오늘 사용량 맞추기(`api_quota_seed`, 수동) |
+| `api_quota.py` | 공유 예산을 공급사 `/status`와 대조(`api_quota_seed`, 전환 때 수동·매시 50분 자동, 자정 앞뒤 2분 제외) |
 | `scheduler.py` | 자동 실행 일정(`SCHEDULER_ENABLED`일 때 한 서버에서만) |
 | `__main__.py`, `jobs.py` | 수동 실행 명령 `python -m app.sync <작업>`, 작업 모듈 모음 |
 | `reference.py` | 대회·팀 기준 데이터, 팀 별칭 |

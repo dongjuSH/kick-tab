@@ -24,8 +24,10 @@ Rules kept from the design review:
 - The day is the UTC day of the database clock (the provider resets at 00:00 UTC), read again
   after the row locks are taken.
 - If the budget store cannot be reached, nothing is sent (no fallback to a local counter).
-- The provider's own count (limit - remaining in its headers) raises the day's total, never
-  lowers it, and is applied only to the day the request was reserved in.
+- The day's total is our own count of reservations (conservative: a reservation that never
+  left still counts). Response headers do not change it: right after 00:00 UTC they were seen
+  still carrying the previous day's count (2026-12-05, Codex 설계 검토). Use outside the shared
+  budget is added hourly from /status by `reconcile` (app/sync/api_quota.py).
 """
 
 import logging
@@ -95,15 +97,24 @@ class Quota(Protocol):
     def reserve(self, bucket: str) -> date:
         """Count one request for the bucket; returns the UTC day it counted in."""
 
-    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
-        """The provider's own count for the day, from its response headers (best effort)."""
+    def db_now(self) -> datetime:
+        """Now on the budget's clock (UTC); its date is the day the budget counts in."""
 
-    def today(self) -> date:
-        """Today's UTC day on the budget's clock."""
+    def total(self, day: date) -> int:
+        """The day's total so far (0 when nothing was counted)."""
 
-    def seed(self, day: date, provider_used: int) -> int:
-        """Raise the day's total to the provider's count and return the stored total; raises
-        QuotaUnavailable when it could not be stored (the switch must not go on)."""
+    def reconcile(self, day: date, provider_used: int, before: int) -> "Reconciled":
+        """Add use the provider counted beyond ours: `before` is the day's total read just
+        before the provider was asked. Adds max(0, provider_used - before) to the total as it
+        is now, so reservations made while waiting for the answer are kept. Raises
+        QuotaUnavailable when it could not be stored or the day has changed."""
+
+
+@dataclass(frozen=True)
+class Reconciled:
+    total_at_apply: int  # the day's total when the correction was applied
+    added: int
+    stored: int
 
 
 class MemoryQuota:
@@ -115,11 +126,13 @@ class MemoryQuota:
         *,
         rule_set: dict[str, Rule] | None = None,
         today: Callable[[], date] = lambda: datetime.now(UTC).date(),
+        now: Callable[[], datetime] | None = None,
     ) -> None:
         self.rules = rule_set or (
             {b: Rule(limit) for b in BUCKETS} if limit is not None else rules()
         )
         self.today = today
+        self._now = now
         self.used: dict[tuple[date, str], int] = {}
         self.denied: dict[tuple[date, str, str], int] = {}
         self.slots = 0
@@ -144,18 +157,18 @@ class MemoryQuota:
             self.used[(day, bucket)] = own + 1
             return day
 
-    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
-        with self._lock:
-            if day != self.today():
-                return
-            key = (day, "total")
-            self.used[key] = max(self.used.get(key, 0), provider_limit - remaining)
+    def db_now(self) -> datetime:
+        if self._now is not None:
+            return self._now()
+        return datetime.combine(self.today(), datetime.min.time(), UTC) + timedelta(hours=12)
 
-    def seed(self, day: date, provider_used: int) -> int:
+    def reconcile(self, day: date, provider_used: int, before: int) -> Reconciled:
         with self._lock:
             key = (day, "total")
-            self.used[key] = max(self.used.get(key, 0), provider_used)
-            return self.used[key]
+            current = self.used.get(key, 0)
+            added = max(0, provider_used - before)
+            self.used[key] = current + added
+            return Reconciled(current, added, current + added)
 
     def total(self, day: date | None = None) -> int:
         return self.used.get((day or self.today(), "total"), 0)
@@ -213,15 +226,24 @@ class DbQuota:
         if deadline is not None and self._clock() > deadline:
             raise QuotaDenied("API-Football send slot not reached within the page's wait")
 
-    def today(self) -> date:
-        """Today's UTC day on the database clock (the day the budget counts in)."""
+    def db_now(self) -> datetime:
         try:
             with self._engine_factory().connect() as conn:
-                return conn.execute(
-                    text("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")
-                ).scalar_one()
+                now = conn.execute(text("SELECT clock_timestamp()")).scalar_one()
         except SQLAlchemyError as exc:
             raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
+        return now.astimezone(UTC)
+
+    def total(self, day: date) -> int:
+        try:
+            with self._engine_factory().connect() as conn:
+                used = conn.execute(
+                    text(f"SELECT used FROM {self._days} WHERE day = :day AND bucket = 'total'"),
+                    {"day": day},
+                ).scalar_one_or_none()
+        except SQLAlchemyError as exc:
+            raise QuotaUnavailable(f"API-Football budget store: {type(exc).__name__}") from None
+        return used or 0
 
     def _claim_slot(
         self, interval: float, grace: float, deadline: float | None
@@ -306,10 +328,7 @@ class DbQuota:
                 )
             return day, reason
 
-    def observe(self, day: date, provider_limit: int, remaining: int) -> None:
-        provider_used = provider_limit - remaining
-        if provider_used < 0:
-            return
+    def reconcile(self, day: date, provider_used: int, before: int) -> Reconciled:
         try:
             with self._engine_factory().begin() as conn:
                 conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
@@ -317,41 +336,28 @@ class DbQuota:
                     text("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date")
                 ).scalar_one()
                 if today != day:
-                    return  # a late answer: the provider counted it in a day we cannot tell
+                    raise QuotaUnavailable("API-Football budget day changed before reconciling")
                 conn.execute(
                     text(f"INSERT INTO {self._days} (day, bucket) VALUES (:day, 'total') "
                          "ON CONFLICT DO NOTHING"),
                     {"day": day},
                 )
-                conn.execute(
-                    text(f"UPDATE {self._days} SET used = GREATEST(used, :n), "
-                         "provider_used = GREATEST(COALESCE(provider_used, 0), :n), "
-                         "updated_at = clock_timestamp() "
-                         "WHERE day = :day AND bucket = 'total'"),
-                    {"day": day, "n": provider_used},
-                )
-        except SQLAlchemyError as exc:
-            # The reservation already counted this request; a missed raise is logged only.
-            logger.warning("API-Football provider count not stored: %s", type(exc).__name__)
-
-    def seed(self, day: date, provider_used: int) -> int:
-        try:
-            with self._engine_factory().begin() as conn:
-                conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
-                conn.execute(
-                    text(f"INSERT INTO {self._days} (day, bucket) VALUES (:day, 'total') "
-                         "ON CONFLICT DO NOTHING"),
+                current = conn.execute(
+                    text(f"SELECT used FROM {self._days} WHERE day = :day AND bucket = 'total' "
+                         "FOR UPDATE"),
                     {"day": day},
-                )
-                return conn.execute(
-                    text(f"UPDATE {self._days} SET used = GREATEST(used, :n), "
+                ).scalar_one()
+                added = max(0, provider_used - before)
+                stored = conn.execute(
+                    text(f"UPDATE {self._days} SET used = used + :added, "
                          "provider_used = GREATEST(COALESCE(provider_used, 0), :n), "
                          "updated_at = clock_timestamp() "
                          "WHERE day = :day AND bucket = 'total' RETURNING used"),
-                    {"day": day, "n": provider_used},
+                    {"day": day, "added": added, "n": provider_used},
                 ).scalar_one()
         except SQLAlchemyError as exc:
-            raise QuotaUnavailable(f"API-Football budget seed: {type(exc).__name__}") from None
+            raise QuotaUnavailable(f"API-Football budget reconcile: {type(exc).__name__}") from None
+        return Reconciled(current, added, stored)
 
 
 _default: Quota | None = None

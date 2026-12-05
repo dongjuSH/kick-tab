@@ -72,8 +72,8 @@ def test_success_returns_response_and_records_quota():
     assert result.results == 1
     assert client.request_count == 1
     assert result.quota["x-ratelimit-requests-remaining"] == "7400"
-    # The day's total rises to the provider's own count (its 7,500 limit - 7,400 = 100).
-    assert quota.total() == 100
+    # Headers are kept for diagnosis only: the day's total is our one reservation.
+    assert quota.total() == 1
     request = recorder.requests[0]
     assert request.headers["x-apisports-key"] == KEY
     assert KEY not in str(request.url)
@@ -212,17 +212,19 @@ def test_a_page_that_would_wait_too_long_for_a_slot_gives_up_without_sending():
     assert recorder.requests == [] and quota.total() == 1
 
 
-def test_the_provider_count_only_raises_the_reserved_day():
-    day = [date(2026, 12, 5)]
-    quota = MemoryQuota(today=lambda: day[0])
-    quota.reserve("scheduled")
-    quota.observe(date(2026, 12, 5), 7500, 7000)
-    assert quota.total() == 500
-    quota.observe(date(2026, 12, 5), 7500, 7400)  # a lower count never lowers the total
-    assert quota.total() == 500
-    day[0] = date(2026, 12, 6)
-    quota.observe(date(2026, 12, 5), 7500, 1000)  # a late answer from yesterday
-    assert quota.total(date(2026, 12, 5)) == 500 and quota.total() == 0
+def test_quota_headers_neither_count_nor_stop():
+    """2026-12-05: right after 00:00 UTC the headers still carried the previous day's count
+    (1,517 used while /status said 35). A large count does not raise the total, and a
+    remaining of 0 on a successful answer does not stop the next request (Codex 설계 검토)."""
+    stale = {"x-ratelimit-requests-limit": "7500", "x-ratelimit-requests-remaining": "0"}
+    recorder = Recorder(httpx.Response(200, json=OK_BODY, headers=stale),
+                        httpx.Response(200, json=OK_BODY, headers=stale))
+    quota = MemoryQuota(7000)
+    with make_client(recorder, quota=quota) as client:
+        client.get("/fixtures")
+        client.get("/fixtures")
+        assert client.last_quota["x-ratelimit-requests-remaining"] == "0"
+    assert len(recorder.requests) == 2 and quota.total() == 2
 
 
 def test_buckets_follow_the_job_and_the_page():
@@ -304,43 +306,130 @@ def test_auth_and_rate_limit_statuses_stop_even_without_json(status, response_kw
     assert client.request_count == 1
 
 
-def test_seed_job_raises_todays_total_to_the_provider_count(memory_quota, monkeypatch):
-    from types import SimpleNamespace
-
-    from app.sync import api_quota as job
-    from app.sync.registry import JobContext
-
-    body = {"errors": [], "results": 1, "paging": {},
-            "response": {"requests": {"current": 1766, "limit_day": 7500}}}
-    recorder = Recorder(httpx.Response(200, json=body))
-    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
-    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder, quota=memory_quota))
-    job.seed_api_quota(ctx)
-    assert memory_quota.total() == 1766
-    assert ctx.recorded == {"provider_used": 1766, "stored_total": 1766,
-                            "day": memory_quota.today().isoformat()}
+def _status(current, limit=7500):
+    return httpx.Response(200, json={"errors": [], "results": 1, "paging": {},
+                                     "response": {"requests": {"current": current,
+                                                               "limit_day": limit}}})
 
 
-def test_a_seed_that_is_not_stored_fails_the_run(monkeypatch):
+def _run_reconcile(monkeypatch, quota, *responses):
     from types import SimpleNamespace
 
     from app.providers import api_quota
     from app.sync import api_quota as job
     from app.sync.registry import JobContext
 
+    monkeypatch.setattr(api_quota, "_default", quota)
+    first = responses[0]
+    handler = callable(first) and not isinstance(first, httpx.Response)
+    recorder = first if handler else Recorder(*responses)
+    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
+    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder, quota=quota))
+    return job.seed_api_quota, ctx, recorder
+
+
+def test_reconcile_adds_what_the_provider_counted_beyond_ours(monkeypatch):
+    quota = MemoryQuota(7000)
+    day = quota.today()
+    quota.used[(day, "total")] = 100
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, _status(130))
+    run(ctx)
+    assert quota.total() == 130
+    assert ctx.recorded == {"day": day.isoformat(), "total_before": 100, "provider_used": 130,
+                            "provider_limit": 7500, "total_at_apply": 100, "added": 30,
+                            "stored_total": 130}
+
+
+def test_reconcile_keeps_reservations_made_while_asking(monkeypatch):
+    """Codex 설계 검토: ours 100, 5 used outside, /status reads 105 while 10 of ours are
+    reserved. GREATEST(110, 105) would lose the outside 5; 110 + (105 - 100) keeps them."""
+    quota = MemoryQuota(7000)
+    day = quota.today()
+    quota.used[(day, "total")] = 100
+
+    def handler(request):
+        for _ in range(10):
+            quota.reserve("scheduled")
+        return _status(105)
+
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, handler)
+    run(ctx)
+    assert quota.total() == 115 and ctx.recorded["added"] == 5
+
+
+def test_reconcile_never_lowers_the_total(monkeypatch):
+    quota = MemoryQuota(7000)
+    quota.used[(quota.today(), "total")] = 5
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, _status(0))  # a valid 0
+    run(ctx)
+    assert quota.total() == 5 and ctx.recorded["added"] == 0
+
+
+@pytest.mark.parametrize("requests", [
+    {"current": True, "limit_day": 7500},
+    {"current": 3.9, "limit_day": 7500},
+    {"current": "5", "limit_day": 7500},
+    {"current": -1, "limit_day": 7500},
+    {"current": 8000, "limit_day": 7500},
+    {"current": 0, "limit_day": 0},
+    {"current": 5},
+    None,
+])
+def test_reconcile_refuses_counts_that_are_not_plain_integers_in_range(monkeypatch, requests):
+    quota = MemoryQuota(7000)
+    body = {"errors": [], "results": 1, "paging": {}, "response": {"requests": requests}}
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, httpx.Response(200, json=body))
+    with pytest.raises(ApiFootballResponseError):
+        run(ctx)
+    assert quota.used == {} and ctx.recorded == {}
+
+
+def test_reconcile_stops_when_the_plan_limit_is_below_the_budget(monkeypatch):
+    quota = MemoryQuota(7000)
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, _status(10, limit=100))
+    with pytest.raises(ApiFootballBudgetUnavailable, match="below the budget"):
+        run(ctx)
+    assert quota.used == {} and ctx.recorded == {}
+
+
+@pytest.mark.parametrize("moments", [
+    [(0, 1, 0)],                 # just after 00:00 UTC: not even asked
+    [(23, 59, 0)],               # just before
+    [(23, 57, 0), (23, 58, 30)],  # the answer came inside the guard
+])
+def test_reconcile_stores_nothing_near_utc_midnight(monkeypatch, moments):
+    from datetime import UTC, datetime
+
+    times = iter([datetime(2026, 12, 5, h, m, sec, tzinfo=UTC) for h, m, sec in moments])
+    quota = MemoryQuota(7000, today=lambda: date(2026, 12, 5), now=lambda: next(times))
+    run, ctx, recorder = _run_reconcile(monkeypatch, quota, _status(50))
+    with pytest.raises(ApiFootballBudgetUnavailable, match="00:00 UTC"):
+        run(ctx)
+    assert len(recorder.requests) == len(moments) - 1
+    assert quota.used == {} and ctx.recorded == {}
+
+
+def test_a_reconcile_that_is_not_stored_fails_the_run(monkeypatch):
     class Unstored(MemoryQuota):
-        def seed(self, day, provider_used):
+        def reconcile(self, day, provider_used, before):
             raise QuotaUnavailable("OperationalError")
 
-    monkeypatch.setattr(api_quota, "_default", Unstored())
-    body = {"errors": [], "results": 1, "paging": {},
-            "response": {"requests": {"current": 825, "limit_day": 7500}}}
-    recorder = Recorder(httpx.Response(200, json=body))
-    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
-    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder))
-    with pytest.raises(ApiFootballBudgetUnavailable, match="not seeded"):
-        job.seed_api_quota(ctx)
+    run, ctx, _ = _run_reconcile(monkeypatch, Unstored(7000), _status(825))
+    with pytest.raises(ApiFootballBudgetUnavailable, match="not reconciled"):
+        run(ctx)
     assert ctx.recorded == {}  # no success recorded
+
+
+def test_reconcile_runs_hourly_at_fifty_past_and_is_caught_up_after_a_restart():
+    from apscheduler.triggers.cron import CronTrigger
+
+    from app.sync.registry import JOBS
+    from app.sync.scheduler import _catch_up_eligible, build_scheduler
+
+    assert JOBS["api_quota_seed"].schedule == {"trigger": "cron", "minute": 50}
+    job = build_scheduler().get_job("api_quota_seed")
+    assert isinstance(job.trigger, CronTrigger)
+    assert _catch_up_eligible("api_quota_seed", job.trigger)  # guarded near 00:00 UTC
 
 
 def test_the_request_leaves_right_after_its_slot():
@@ -509,24 +598,23 @@ def test_a_page_whose_commit_answers_after_its_deadline_does_not_send(monkeypatc
         quota.take_slot(3.0)
 
 
-def test_seed_reads_the_provider_again_when_the_db_day_changes(monkeypatch):
-    from types import SimpleNamespace
-
-    from app.providers import api_quota
-    from app.sync import api_quota as job
-    from app.sync.registry import JobContext
-
-    days = iter([date(2026, 12, 4), date(2026, 12, 5), date(2026, 12, 5), date(2026, 12, 5)])
-    quota = MemoryQuota(today=lambda: next(days))
-    monkeypatch.setattr(api_quota, "_default", quota)
-    body = {"errors": [], "results": 1, "paging": {},
-            "response": {"requests": {"current": 3, "limit_day": 7500}}}
-    recorder = Recorder(httpx.Response(200, json=body), httpx.Response(200, json=body))
-    ctx = JobContext(session=SimpleNamespace(), params={}, job="api_quota_seed")
-    monkeypatch.setattr(ctx, "api_football", lambda: make_client(recorder))
-    job.seed_api_quota(ctx)
+def test_reconcile_asks_again_when_the_db_day_changes(monkeypatch):
+    # Reads in order: start, the /status send slot, end (then again).
+    days = iter([date(2026, 12, d) for d in (4, 4, 5, 5, 5, 5)])
+    quota = MemoryQuota(7000, today=lambda: next(days))
+    run, ctx, recorder = _run_reconcile(monkeypatch, quota, _status(3), _status(3))
+    run(ctx)
     assert len(recorder.requests) == 2 and ctx.recorded["day"] == "2026-12-05"
     assert quota.used == {(date(2026, 12, 5), "total"): 3}
+
+
+def test_reconcile_fails_when_the_day_keeps_changing(monkeypatch):
+    days = iter([date(2026, 12, d) for d in (1, 1, 2, 3, 3, 4)])
+    quota = MemoryQuota(7000, today=lambda: next(days))
+    run, ctx, _ = _run_reconcile(monkeypatch, quota, _status(3), _status(3))
+    with pytest.raises(ApiFootballBudgetUnavailable, match="day changed"):
+        run(ctx)
+    assert quota.used == {} and ctx.recorded == {}
 
 
 def test_slots_that_keep_expiring_send_nothing(monkeypatch):
