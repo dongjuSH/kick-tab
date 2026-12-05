@@ -57,7 +57,7 @@ before(async () => {
   const health = await fetch(`${UPSTREAM}/api/v1/competitions`).catch(() => null);
   assert.ok(health?.ok, `a local backend must answer at ${UPSTREAM}`);
   await new Promise((resolve) => relay.listen(RELAY_PORT, "127.0.0.1", resolve));
-  app = spawn(process.execPath, [path.join(APP, "node_modules/next/dist/bin/next"), "start", "-p", String(APP_PORT)], {
+  app = spawn(process.execPath, [path.join(APP, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "-p", String(APP_PORT)], {
     cwd: APP,
     env: { ...process.env, BACKEND_ORIGIN: `http://127.0.0.1:${RELAY_PORT}` },
     stdio: "ignore",
@@ -130,6 +130,19 @@ test("pages that do not exist answer 404 before rendering", async () => {
     assert.match(result.raw, /noindex/, pathname);
     assert.match(result.html, /페이지를 찾을 수 없습니다/, pathname);
   }
+});
+
+// Production runs `next start --hostname 127.0.0.1` behind Caddy, which adds X-Forwarded-Proto:
+// https. The not-found rewrite must stay inside this server there too (it once went out as an
+// outside request to https://localhost and answered 500).
+test("behind the HTTPS proxy a page that does not exist is still 404", async () => {
+  for (const pathname of ["/teams/999999999", "/teams/abc", "/matches/999999999", "/standings?league=99999"]) {
+    const result = await page(pathname, { headers: { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "kicktab.app" } });
+    assert.equal(result.status, 404, pathname);
+    assert.match(result.html, /페이지를 찾을 수 없습니다/, pathname);
+  }
+  const team = await page("/teams/40", { headers: { "X-Forwarded-Proto": "https", "X-Forwarded-Host": "kicktab.app" } });
+  assert.equal(team.status, 200, "a real team still renders behind the proxy");
 });
 
 test("a malformed address is 404 without asking the backend", async () => {
