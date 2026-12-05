@@ -19,6 +19,7 @@
 
 ## 2026-12-05 (토)
 
+- **10** 검색 엔진 등록 — 사용자가 Google 서치 콘솔(도메인 속성)·네이버 서치어드바이저 소유 확인, 사이트맵 제출(Google 성공·196개), 메인·순위·팀 탐색 수집 요청. 네이버 값 입력 후 운영 프런트 재빌드(16:34), `<head>` 확인 태그 확인.
 - **10** SEO B·C 커밋·운영 배포 — `main` 병합 후 배포, 없는 주소가 500이던 문제(운영 `--hostname 127.0.0.1` + HTTPS에서 not-found 재작성이 외부 요청으로 나감)를 `skipProxyUrlNormalize`로 고쳐 재배포(회귀 테스트는 이전 설정에서 실패 확인).
   - 운영 확인: 없는 팀·경기·순위 404, 주요 페이지 canonical·noindex, robots.txt, 사이트맵 196개 주소 모두 200, 오류 로그 없음, 수집 스케줄러 변화 없음. 이 수정의 Codex 교차 검증은 아직.
 - **10** SEO C 구현(커밋 전, Codex 교차 검증 대기) — Codex 설계 검토 반영: 검색어·선택한 팀은 noindex(팀 제거 canonical 아님), 기록 종류 전환을 `router.replace`로(제목·canonical 갱신), 메타데이터·본문 조회 공유(React `cache`), `htmlLimitedBots`는 기본 목록 유지 + Googlebot·Daum·카카오, 원래 noindex는 조회 실패에도 유지, 메인 canonical은 메인에서만, 사이트맵 일괄 조회·보관(1시간/partial 5분)·동시 갱신 공유·10초 제한·`lastmod` 생략. 백엔드 `GET /sitemap`(DB 전용), 프런트 `pageMetadata`·`indexing.ts`·`robots.ts`·`/sitemap.xml`·메인 `WebSite` JSON-LD·소유 확인 환경 변수. 주소 해석 함수 분리(팀 탐색·지난 경기·이미지 출처 `url.ts`).
