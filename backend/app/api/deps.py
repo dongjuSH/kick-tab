@@ -13,6 +13,13 @@ from app.core.rate_limit import Limit, RateLimiter, client_ip, rate_key, retry_a
 CSRF_HEADER = "X-KickTab-Client"
 CSRF_HEADER_VALUE = "web"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# Server rendering asks for stored data only (10 SEO B): a crawler opening pages must not
+# start provider supplements. Sent by a browser it only skips the supplement (no access change).
+STORED_ONLY_HEADER = "X-KickTab-Stored-Only"
+
+
+def stored_only(request: Request) -> bool:
+    return request.headers.get(STORED_ONLY_HEADER) == "1"
 
 
 def require_csrf(request: Request) -> None:

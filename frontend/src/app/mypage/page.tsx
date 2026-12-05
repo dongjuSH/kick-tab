@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { NOINDEX, pageMetadata } from "@/lib/seo/metadata";
 import { MyPage } from "@/features/mypage/MyPage";
 
-export const metadata: Metadata = { title: "마이페이지" };
+// Not for search results (SEO C): a sign-in form or the reader's own page.
+export const metadata: Metadata = pageMetadata({ title: "마이페이지", indexing: NOINDEX });
 
 /**
  * `/mypage` (chat 09): member-only page; the session decides what is drawn (client). Like the

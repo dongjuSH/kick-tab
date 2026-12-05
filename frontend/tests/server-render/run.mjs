@@ -1,0 +1,434 @@
+/* Server render check (SEO B and C, guide §10.6) against the production build.
+ *
+ *   npm run build && npm run test:render
+ *
+ * Starts `next start` with BACKEND_ORIGIN pointing at a small relay in this file. The relay
+ * passes requests on to a running local backend (BACKEND_UPSTREAM, default
+ * http://127.0.0.1:8000; its schedulers must be off) and can break chosen paths: an error
+ * status, a delay, or a body that is not JSON. Every request the Next server sends is recorded,
+ * so the test also checks that server reads carry the stored-only header and never the
+ * visitor's cookie. Only GETs reach the backend; nothing is written. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import http from "node:http";
+import path from "node:path";
+import { after, before, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+
+const APP = fileURLToPath(new URL("../..", import.meta.url));
+const UPSTREAM = (process.env.BACKEND_UPSTREAM ?? "http://127.0.0.1:8000").replace(/\/+$/, "");
+const RELAY_PORT = Number(process.env.RENDER_RELAY_PORT ?? 3199);
+const APP_PORT = Number(process.env.RENDER_APP_PORT ?? 3198);
+const BASE = `http://127.0.0.1:${APP_PORT}`;
+const UA = {
+  person: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36",
+  googlebot: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)",
+  yeti: "Mozilla/5.0 (compatible; Yeti/1.1; +https://naver.me/spd)",
+};
+
+/** Path rules: [test(pathAndQuery) → { status?, delay?, body? }]. */
+let faults = [];
+let seen = [];
+
+const relay = http.createServer(async (req, res) => {
+  seen.push({ url: req.url, method: req.method, headers: req.headers });
+  const fault = faults.find((rule) => rule.match(req.url));
+  if (fault?.delay) await new Promise((resolve) => setTimeout(resolve, fault.delay));
+  if (fault?.status || fault?.body !== undefined) {
+    res.writeHead(fault.status ?? 200, { "Content-Type": fault.body === undefined ? "application/json" : "text/plain" });
+    res.end(fault.body ?? JSON.stringify({ error: { code: "INTERNAL_ERROR", message: "테스트 오류" } }));
+    return;
+  }
+  try {
+    const upstream = await fetch(UPSTREAM + req.url, {
+      method: req.method,
+      headers: Object.fromEntries(Object.entries(req.headers).filter(([key]) => key !== "host" && key !== "connection")),
+    });
+    res.writeHead(upstream.status, { "Content-Type": upstream.headers.get("content-type") ?? "application/json" });
+    res.end(Buffer.from(await upstream.arrayBuffer()));
+  } catch {
+    res.writeHead(502).end();
+  }
+});
+
+let app;
+
+before(async () => {
+  const health = await fetch(`${UPSTREAM}/api/v1/competitions`).catch(() => null);
+  assert.ok(health?.ok, `a local backend must answer at ${UPSTREAM}`);
+  await new Promise((resolve) => relay.listen(RELAY_PORT, "127.0.0.1", resolve));
+  app = spawn(process.execPath, [path.join(APP, "node_modules/next/dist/bin/next"), "start", "-p", String(APP_PORT)], {
+    cwd: APP,
+    env: { ...process.env, BACKEND_ORIGIN: `http://127.0.0.1:${RELAY_PORT}` },
+    stdio: "ignore",
+  });
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(`${BASE}/terms`).then((r) => r.ok, () => false)) return;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  assert.fail("next start did not answer");
+});
+
+after(() => {
+  app?.kill();
+  relay.close();
+});
+
+beforeEach(() => {
+  faults = [];
+  seen = [];
+});
+
+const fault = (pattern, rule) => faults.push({ match: (url) => pattern.test(url), ...rule });
+
+async function page(pathname, { ua = UA.person, headers = {} } = {}) {
+  const response = await fetch(BASE + pathname, { headers: { "User-Agent": ua, ...headers }, redirect: "manual" });
+  const raw = await response.text();
+  return { status: response.status, headers: response.headers, raw, html: raw.replace(/<script[\s\S]*?<\/script>/g, "") };
+}
+
+const count = (html, re) => (html.match(re) ?? []).length;
+const backendReads = () => seen.filter((r) => r.url.startsWith("/api/v1/"));
+
+for (const [who, ua] of Object.entries(UA)) {
+  test(`${who}: main, standings and team pages carry their content in the HTML`, async () => {
+    const home = await page("/", { ua });
+    assert.equal(home.status, 200);
+    assert.match(home.html, /id="schedule-title"[^>]*>전체 경기 일정</);
+    assert.ok(count(home.html, /원문 보기 ↗/g) > 0, "news cards");
+    assert.ok(count(home.html, /aria-label="[^"]+ 상위 \d+팀"/g) === 1, "league summary");
+
+    const standings = await page("/standings", { ua });
+    assert.equal(standings.status, 200);
+    assert.ok(count(standings.html, /href="\/teams\/\d+"/g) >= 20, "table rows with team links");
+
+    const team = await page("/teams/40", { ua });
+    assert.equal(team.status, 200);
+    assert.match(team.html, /<h1 id="team-name"[^>]*>[^<]+</);
+    assert.ok(count(team.html, /href="\/matches\/\d+"/g) > 0, "team matches");
+    assert.equal(/noindex/.test(home.raw + standings.raw + team.raw), false);
+  });
+}
+
+test("server reads ask for stored data only and never pass the visitor's cookie", async () => {
+  await page("/teams/40", { headers: { Cookie: "kt_access=visitor-token" } });
+  await page("/");
+  const reads = backendReads();
+  assert.ok(reads.length > 3);
+  for (const read of reads) {
+    assert.equal(read.method, "GET", read.url);
+    assert.equal(read.headers["x-kicktab-stored-only"], "1", read.url);
+    assert.equal(read.headers.cookie, undefined, read.url);
+    assert.equal(read.headers.authorization, undefined, read.url);
+  }
+});
+
+test("pages that do not exist answer 404 before rendering", async () => {
+  for (const pathname of ["/teams/999999999", "/matches/999999999", "/standings?league=99999", "/standings?season=1990"]) {
+    const result = await page(pathname);
+    assert.equal(result.status, 404, pathname);
+    assert.match(result.raw, /noindex/, pathname);
+    assert.match(result.html, /페이지를 찾을 수 없습니다/, pathname);
+  }
+});
+
+test("a malformed address is 404 without asking the backend", async () => {
+  for (const pathname of ["/teams/abc", "/teams/0", "/matches/1e3", "/standings?league=abc", "/standings?season=-1"]) {
+    seen = [];
+    const result = await page(pathname);
+    assert.equal(result.status, 404, pathname);
+    assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/page-status")).length, 0, pathname);
+  }
+});
+
+test("a backend error or no answer is 503 with Retry-After, never 404", async () => {
+  fault(/^\/api\/v1\/page-status/, { status: 500 });
+  for (const pathname of ["/teams/40", "/matches/1", "/standings"]) {
+    const result = await page(pathname);
+    assert.equal(result.status, 503, pathname);
+    assert.equal(result.headers.get("retry-after"), "60");
+    assert.match(result.headers.get("cache-control") ?? "", /no-store/);
+    assert.match(result.html, /잠시 페이지를 불러올 수 없습니다/);
+    assert.match(result.raw, /noindex/);
+  }
+});
+
+test("a slow status answer is 503 (timeout), not 404", async () => {
+  fault(/^\/api\/v1\/page-status/, { delay: 2_500 });
+  const started = Date.now();
+  const result = await page("/teams/40");
+  assert.equal(result.status, 503);
+  assert.ok(Date.now() - started < 2_400, "answered at the proxy timeout");
+});
+
+test("people and crawlers get the same status", async () => {
+  fault(/^\/api\/v1\/page-status/, { status: 500 });
+  for (const ua of Object.values(UA)) assert.equal((await page("/teams/40", { ua })).status, 503);
+  faults = [];
+  for (const ua of Object.values(UA)) assert.equal((await page("/teams/999999999", { ua })).status, 404);
+});
+
+test("status OK but the team read fails: 200 with the area's error message, never empty", async () => {
+  fault(/^\/api\/v1\/teams\/40(\?|$)/, { status: 500 });
+  const result = await page("/teams/40");
+  assert.equal(result.status, 200);
+  assert.match(result.html, /팀 정보를 불러오지 못했습니다/);
+  assert.equal(/noindex/.test(result.raw), false);
+});
+
+test("status OK but the read is not JSON or too slow: the area's error message", async () => {
+  fault(/^\/api\/v1\/standings\?/, { body: "<html>proxy error</html>" });
+  const broken = await page("/standings");
+  assert.equal(broken.status, 200);
+  assert.match(broken.html, /순위를 불러오지 못했습니다|정보를 불러오지 못했습니다/);
+  faults = [];
+  fault(/^\/api\/v1\/teams\/40\/fixtures/, { delay: 3_500 });
+  const slow = await page("/teams/40");
+  assert.equal(slow.status, 200);
+  assert.match(slow.html, /<h1 id="team-name"/);
+  assert.match(slow.html, /불러오지 못했습니다/);
+});
+
+test("main page: a news failure stays in the news area", async () => {
+  fault(/^\/api\/v1\/news\?/, { status: 500 });
+  const result = await page("/");
+  assert.equal(result.status, 200);
+  assert.match(result.html, /뉴스를 불러오지 못했습니다/);
+  assert.match(result.html, /id="schedule-title"/);
+  assert.ok(count(result.html, /aria-label="[^"]+ 상위 \d+팀"/g) === 1, "league summary still shown");
+});
+
+test("main page: a backend outage is still 200 with each area's error", async () => {
+  fault(/^\/api\/v1\//, { status: 500 });
+  const result = await page("/");
+  assert.equal(result.status, 200);
+  assert.match(result.html, /뉴스를 불러오지 못했습니다/);
+  assert.match(result.html, /리그 순위를 불러오지 못했습니다/);
+});
+
+test("router prefetches are not checked; the visit itself is", async () => {
+  await fetch(`${BASE}/teams/999999999`, { headers: { RSC: "1", "Next-Router-Prefetch": "1" } });
+  assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/page-status")).length, 0);
+  const visit = await fetch(`${BASE}/teams/999999999`, { headers: { RSC: "1" } });
+  assert.equal(visit.status, 404);
+});
+
+test("the main page follows the URL: a team view and an out-of-period date", async () => {
+  const teamView = await page("/?team=40");
+  assert.equal(teamView.status, 200);
+  assert.match(teamView.html, /id="schedule-title"[^>]*>팀 경기 일정</);
+  assert.ok(seen.some((r) => r.url.startsWith("/api/v1/fixtures/team?team=40")));
+  seen = [];
+  const outside = await page("/?date=2000-01-01");
+  assert.equal(outside.status, 200);
+  assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/fixtures?date=")).length, 0, "never asked");
+});
+
+test("the plain standings address is checked as the default league (Codex N1)", async () => {
+  fault(/^\/api\/v1\/page-status\?(?=.*kind=standings)(?=.*[?&]league=39(&|$))/, { status: 500 });
+  for (const pathname of ["/standings", "/standings?league=", "/standings?league=39", "/standings?season=2025"]) {
+    assert.equal((await page(pathname)).status, 503, pathname);
+  }
+  assert.equal((await page("/standings?league=140")).status, 200, "another league is not affected");
+});
+
+test("a status answer that is not the backend's own is 503 (Codex N2)", async () => {
+  fault(/^\/api\/v1\/page-status/, { status: 200, body: "<html>gateway</html>" });
+  assert.equal((await page("/teams/40")).status, 503);
+  faults = [];
+  fault(/^\/api\/v1\/page-status/, { status: 404, body: "<html>not here</html>" });
+  assert.equal((await page("/teams/40")).status, 503, "an HTML 404 in between is never 'no such team'");
+});
+
+// ---------------------------------------------------------------- SEO C: metadata, robots, sitemap
+
+const SITE = "https://kicktab.app";
+const BOTS = {
+  googlebot: UA.googlebot,
+  yeti: UA.yeti,
+  bingbot: "Mozilla/5.0 (compatible; bingbot/2.0; +http://www.bing.com/bingbot.htm)",
+  kakao: "facebookexternalhit/1.1; kakaotalk-scrap/1.0; +https://devtalk.kakao.com/t/scrap/33984",
+};
+const decode = (text) => text.replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+
+/** The page's metadata as a crawler reads it: from <head> only (bots) or the whole page. */
+function meta(raw, { headOnly = true } = {}) {
+  const part = headOnly ? raw.slice(0, raw.indexOf("</head>")) : raw;
+  const all = (re) => [...part.matchAll(re)].map((m) => decode(m[1]));
+  return {
+    titles: all(/<title>([^<]*)<\/title>/g),
+    canonicals: all(/<link rel="canonical" href="([^"]*)"/g),
+    robots: all(/<meta name="robots" content="([^"]*)"/g),
+    ogTitles: all(/<meta property="og:title" content="([^"]*)"/g),
+    ogUrls: all(/<meta property="og:url" content="([^"]*)"/g),
+    ogImages: all(/<meta property="og:image" content="([^"]*)"/g),
+    twitterTitles: all(/<meta name="twitter:title" content="([^"]*)"/g),
+  };
+}
+
+/** Addresses compared as URLs ("https://kicktab.app" and ".../" are the same address). */
+const href = (value) => new URL(value).href;
+
+function assertIndexed(m, canonical, label) {
+  assert.equal(m.titles.length, 1, `${label}: one title`);
+  assert.deepEqual(m.canonicals.map(href), [href(SITE + canonical)], `${label}: canonical`);
+  assert.deepEqual(m.robots, [], `${label}: no robots tag`);
+  assert.deepEqual(m.ogTitles, m.titles, `${label}: og:title`);
+  assert.deepEqual(m.twitterTitles, m.titles, `${label}: twitter:title`);
+  assert.deepEqual(m.ogUrls.map(href), [href(SITE + canonical)], `${label}: og:url`);
+  assert.deepEqual(m.ogImages, [`${SITE}/opengraph-image.png`], `${label}: shared-link image kept`);
+}
+
+function assertHidden(m, label) {
+  assert.equal(m.titles.length, 1, `${label}: one title`);
+  assert.deepEqual(m.canonicals, [], `${label}: no canonical`);
+  assert.equal(m.robots.length, 1, `${label}: one robots tag`);
+  assert.match(m.robots[0], /noindex/, label);
+}
+
+test("C: search and preview bots get title, canonical and Open Graph in <head>, once", async () => {
+  for (const [who, ua] of Object.entries(BOTS)) {
+    const team = meta((await page("/teams/40?tab=squad", { ua })).raw);
+    assertIndexed(team, "/teams/40", `${who} team`);
+    assert.match(team.titles[0], /^\S.* 경기 일정·결과·선수단 \| 킥탭$/, who);
+    const standings = meta((await page("/standings?type=assists&league=39&utm_source=x", { ua })).raw);
+    assertIndexed(standings, "/standings?league=39&season=2026&type=assists", `${who} standings`);
+    assert.equal(standings.titles[0], "2026-27 프리미어리그 순위·도움 순위 | 킥탭", who);
+    const home = meta((await page("/", { ua })).raw);
+    assertIndexed(home, "/", `${who} home`);
+    assert.equal(home.titles[0], "KickTab(킥탭) — 해외 축구 일정·결과·순위");
+  }
+});
+
+test("C: people get the same metadata once (streamed after the shell)", async () => {
+  const team = meta((await page("/teams/40")).raw, { headOnly: false });
+  assertIndexed(team, "/teams/40", "person team");
+  const stage = meta((await page("/standings?league=2&season=2025&stage=r16&type=saves")).raw, { headOnly: false });
+  assertIndexed(stage, "/standings?league=2&season=2025&stage=r16&type=saves", "person stage");
+  assert.equal(stage.titles[0], "2025-26 UEFA 챔피언스리그 16강 대진·시즌 선방 순위 | 킥탭");
+});
+
+test("C: list pages state their metadata per request; searches and views are not indexed", async () => {
+  const ua = UA.googlebot;
+  assertIndexed(meta((await page("/teams?league=140&page=2", { ua })).raw), "/teams?league=140&page=2", "teams league page");
+  assertIndexed(meta((await page("/teams?q=", { ua })).raw), "/teams", "blank search");
+  assertIndexed(meta((await page("/results?competitions=39", { ua })).raw), "/results?season=2026&competitions=39", "results");
+  assertIndexed(meta((await page("/image-credits?page=2", { ua })).raw), "/image-credits?page=2", "image credits page");
+  for (const pathname of [
+    "/teams?q=%EB%A7%A8%EC%8B%9C", "/teams?team=50", "/teams?league=45", "/teams?page=x",
+    "/results?team=40", "/results?competitions=39,140", "/image-credits?q=a", "/image-credits?player=1",
+    // Not offered: the API answers 404 / 422 and the screen says so (Codex N1).
+    "/results?season=1990", "/results?season=2026&competitions=99999",
+    // Beyond the API's last page (422, Codex N4).
+    "/results?season=2026&page=10001",
+    "/?date=2026-12-05", "/?team=40", "/standings?league=2&stage=zzz", "/standings?league=39&type=fouls",
+    "/login", "/signup", "/password-reset", "/mypage", "/news/original?id=1",
+  ]) {
+    const result = await page(pathname, { ua });
+    assert.equal(result.status, 200, pathname);
+    assertHidden(meta(result.raw), pathname);
+  }
+});
+
+test("C: legal pages and the match page carry their own canonical", async () => {
+  const ua = UA.googlebot;
+  for (const pathname of ["/terms", "/privacy", "/privacy/consent"]) assertIndexed(meta((await page(pathname, { ua })).raw), pathname, pathname);
+  const team = await page("/teams/40", { ua });
+  const id = team.html.match(/href="\/matches\/(\d+)"/)[1];
+  assertIndexed(meta((await page(`/matches/${id}?tab=lineups`, { ua })).raw), `/matches/${id}`, "match");
+});
+
+test("C: metadata and page body read the same stored data once", async () => {
+  await page("/teams/40", { ua: UA.googlebot });
+  assert.equal(backendReads().filter((r) => /^\/api\/v1\/teams\/40$/.test(r.url)).length, 1, "team overview");
+  seen = [];
+  await page("/standings?league=39", { ua: UA.googlebot });
+  assert.equal(backendReads().filter((r) => r.url === "/api/v1/seasons").length, 1, "seasons");
+  assert.equal(backendReads().filter((r) => r.url === "/api/v1/competitions").length, 1, "competitions");
+  for (const read of backendReads()) assert.equal(read.headers["x-kicktab-stored-only"], "1", read.url);
+});
+
+test("C: a failed metadata read gives the general title, keeps what the address tells, adds no noindex", async () => {
+  fault(/^\/api\/v1\/teams\/40$/, { status: 500 });
+  const team = await page("/teams/40", { ua: UA.googlebot });
+  assert.equal(team.status, 200);
+  const m = meta(team.raw);
+  assertIndexed(m, "/teams/40", "team read failed");
+  assert.equal(m.titles[0], "팀 정보 | 킥탭");
+  faults = [];
+  fault(/^\/api\/v1\/seasons$/, { status: 500 });
+  const plain = meta((await page("/standings?league=39", { ua: UA.googlebot })).raw);
+  assert.deepEqual([plain.titles, plain.canonicals, plain.robots], [["리그 순위 | 킥탭"], [], []], "season unknown: no canonical");
+  assertIndexed(meta((await page("/standings?league=39&season=2025", { ua: UA.googlebot })).raw), "/standings?league=39&season=2025", "explicit season");
+  faults = [];
+  fault(/^\/api\/v1\//, { status: 500 });
+  assertHidden(meta((await page("/login", { ua: UA.googlebot })).raw), "login stays noindex");
+  assertHidden(meta((await page("/teams?q=a", { ua: UA.googlebot })).raw), "search stays noindex");
+});
+
+test("C: the main page names the site for search results", async () => {
+  const home = await page("/");
+  const blocks = [...home.raw.matchAll(/<script type="application\/ld\+json">([^<]*)<\/script>/g)].map((m) => JSON.parse(m[1]));
+  assert.deepEqual(blocks, [{ "@context": "https://schema.org", "@type": "WebSite", name: "KickTab", alternateName: ["킥탭"], url: `${SITE}/` }]);
+  assert.equal((await page("/teams/40")).raw.includes("application/ld+json"), false);
+});
+
+test("C: robots.txt allows everything and names the sitemap", async () => {
+  const robots = await fetch(`${BASE}/robots.txt`);
+  assert.equal(robots.status, 200);
+  const text = await robots.text();
+  assert.match(text, /User-Agent: \*\nAllow: \/\n/i);
+  assert.equal(/Disallow/i.test(text), false);
+  assert.match(text, /Sitemap: https:\/\/kicktab\.app\/sitemap\.xml/);
+});
+
+// Runs before any sitemap is kept in this server process.
+test("C: no sitemap kept and the list cannot be read: 503, never an empty sitemap", async () => {
+  fault(/^\/api\/v1\/sitemap$/, { status: 500 });
+  const failed = await fetch(`${BASE}/sitemap.xml`);
+  assert.equal(failed.status, 503);
+  assert.equal(failed.headers.get("retry-after"), "60");
+  for (const body of ["<html>gateway</html>", JSON.stringify({ data: { teams: [], tables: [] } })]) {
+    faults = [];
+    fault(/^\/api\/v1\/sitemap$/, { status: 200, body });
+    const broken = await fetch(`${BASE}/sitemap.xml`);
+    assert.equal(broken.status, 503, `an answer that is not the list (Codex N2): ${body}`);
+    assert.equal(broken.headers.get("retry-after"), "60");
+  }
+});
+
+test("C: a partial list is kept outside for 5 minutes at most (Codex N3)", async () => {
+  const list = await (await fetch(`${UPSTREAM}/api/v1/sitemap`)).json();
+  fault(/^\/api\/v1\/sitemap$/, { status: 200, body: JSON.stringify({ ...list, meta: { partial: ["teams"] } }) });
+  const response = await fetch(`${BASE}/sitemap.xml`);
+  assert.equal(response.status, 200);
+  const maxAge = Number(/max-age=(\d+)/.exec(response.headers.get("cache-control"))[1]);
+  assert.ok(maxAge > 0 && maxAge <= 300, `max-age ${maxAge}`);
+});
+
+test("C: every sitemap address answers 200, is indexable and is its own canonical", async () => {
+  const response = await fetch(`${BASE}/sitemap.xml`);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /application\/xml/);
+  const xml = await response.text();
+  assert.equal(/&(?!amp;|lt;|gt;|quot;|apos;)/.test(xml), false, "escaped once");
+  assert.equal(xml.includes("lastmod"), false);
+  const locs = [...xml.matchAll(/<loc>([^<]*)<\/loc>/g)].map((m) => decode(m[1]));
+  assert.equal(new Set(locs).size, locs.length, "no duplicates");
+  assert.ok(locs.length > 100, `${locs.length} addresses`);
+  for (const path of ["/", "/teams", "/terms", "/standings?league=39&season=2026", "/standings?league=2&season=2025&stage=final", "/teams/40"]) {
+    assert.ok(locs.includes(SITE + path), path);
+  }
+  for (const loc of locs) {
+    assert.ok(loc.startsWith(`${SITE}/`), loc);
+    const pathname = loc.slice(SITE.length);
+    const result = await page(pathname, { ua: UA.googlebot });
+    assert.equal(result.status, 200, pathname);
+    assertIndexed(meta(result.raw), pathname, pathname);
+  }
+  // Kept: a later list failure still serves the last good sitemap.
+  fault(/^\/api\/v1\/sitemap$/, { status: 500 });
+  const kept = await fetch(`${BASE}/sitemap.xml`);
+  assert.equal(kept.status, 200);
+  assert.equal(await kept.text(), xml);
+});

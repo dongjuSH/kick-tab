@@ -1,6 +1,6 @@
 "use client";
 
-import { infiniteQueryOptions, useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ChipLabel, chipClass } from "@/components/ui/chip";
 import { cx } from "@/components/ui/cx";
@@ -8,24 +8,10 @@ import { NEWS_BADGE_LABELS, NewsCard } from "@/components/common/NewsCard";
 import { Button } from "@/components/ui/Button";
 import { DataState } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { apiFetch } from "@/lib/api/client";
-import { queryKeys } from "@/lib/api/query-keys";
-import type { NewsBadge, NewsItem, NewsMeta } from "@/lib/api/types";
+import type { NewsBadge } from "@/lib/api/types";
+import { newsQuery } from "./queries";
 
-const PAGE_SIZE = 6;
 const BADGES = Object.keys(NEWS_BADGE_LABELS) as NewsBadge[];
-
-function newsQuery(badge: NewsBadge | null) {
-  return infiniteQueryOptions({
-    queryKey: queryKeys.news.list(badge),
-    queryFn: ({ pageParam, signal }) =>
-      apiFetch<NewsItem[], NewsMeta>("/news", { query: { badge, cursor: pageParam, size: PAGE_SIZE }, signal }),
-    initialPageParam: null as string | null,
-    getNextPageParam: (last) => last.meta.nextCursor,
-    staleTime: 5 * 60_000,
-    refetchInterval: 60_000,
-  });
-}
 
 /**
  * "주요 뉴스" (NEWS-001·002, Figma 49:438 / 49:915): six cards, then "뉴스 더 보기"; league /
@@ -37,7 +23,7 @@ export function MainNews() {
   const news = useInfiniteQuery(newsQuery(badge));
   const articles = news.data?.pages.flatMap((page) => page.data) ?? [];
   const meta = news.data?.pages[0]?.meta;
-  // Relative times are computed only once articles exist (never in the server prerender).
+  // Relative times are computed only once articles exist (the server render has them too).
   const now = articles.length ? new Date() : null;
 
   // Only a failure with nothing loaded replaces the list: a failed "더 보기" page or

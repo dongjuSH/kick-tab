@@ -692,7 +692,8 @@ export interface paths {
          *     friendlies excluded, 06 개선 2026-11-20): read again from the provider only when a newer
          *     stored result exists or the list is 7 days old (1 request, 2 when widened; a failure keeps
          *     the last list and waits 5 minutes). Never read → the stored supported-competition matches.
-         *     A missing part is marked on its own and never hides the rest of the page.
+         *     A missing part is marked on its own and never hides the rest of the page. A server render
+         *     (stored-only header, 10 SEO B) reads the stored list without asking the provider.
          */
         get: operations["read_team_api_v1_teams__team_id__get"];
         put?: never;
@@ -845,6 +846,46 @@ export interface paths {
          *     only `player` (a picked candidate; `q` is then not used). A page past the end is empty.
          */
         get: operations["read_image_credits_api_v1_image_credits_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/page-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Page Status
+         * @description 200 the page exists; 404 it does not (the same answer its API gives); 503 it cannot
+         *     be told now (team membership unknown, the store not reachable). Anything else on the
+         *     page (an empty stage, extra or unrelated conditions) is left to the page and to the
+         *     canonical rules (C), never turned into a 404 here.
+         */
+        get: operations["read_page_status_api_v1_page_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sitemap": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Sitemap */
+        get: operations["read_sitemap_api_v1_sitemap_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1082,6 +1123,17 @@ export interface components {
             /** Data */
             data: {
                 [key: string]: boolean;
+            };
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /** DataResponse[dict[str, str]] */
+        DataResponse_dict_str__str__: {
+            /** Data */
+            data: {
+                [key: string]: string;
             };
             /** Meta */
             meta?: {
@@ -2013,6 +2065,34 @@ export interface components {
             /** Passwordconfirm */
             passwordConfirm: string;
             agreements?: components["schemas"]["Agreements"];
+        };
+        /** SitemapData */
+        SitemapData: {
+            /** Seasons */
+            seasons: components["schemas"]["SeasonItem"][];
+            /** Teams */
+            teams: number[];
+            /** Tables */
+            tables: components["schemas"]["SitemapTable"][];
+        };
+        /** SitemapResponse */
+        SitemapResponse: {
+            data: components["schemas"]["SitemapData"];
+            /** Meta */
+            meta: {
+                [key: string]: string[];
+            };
+        };
+        /** SitemapTable */
+        SitemapTable: {
+            /** League */
+            league: number;
+            /** Season */
+            season: number;
+            /** Types */
+            types: string[];
+            /** Stages */
+            stages: string[];
         };
         /** SquadCompetitionLine */
         SquadCompetitionLine: {
@@ -4316,6 +4396,87 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ImageCreditsResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_page_status_api_v1_page_status_get: {
+        parameters: {
+            query: {
+                kind: "team" | "match" | "standings";
+                id?: number | null;
+                league?: number | null;
+                season?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_dict_str__str__"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_sitemap_api_v1_sitemap_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SitemapResponse"];
                 };
             };
             /** @description Client error */

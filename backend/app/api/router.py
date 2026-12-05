@@ -8,9 +8,11 @@ from app.api.routes import (
     images,
     matches,
     me,
+    page_status,
     results,
     reviews,
     schedule,
+    sitemap,
     standings,
     teams,
     top_matches,
@@ -37,5 +39,7 @@ api_router.include_router(standings.router)
 api_router.include_router(teams.router)
 api_router.include_router(images.router)
 api_router.include_router(image_credits.router)
+api_router.include_router(page_status.router)
+api_router.include_router(sitemap.router)
 # After schedule: /fixtures/next and /fixtures/team must not be read as a match id.
 api_router.include_router(matches.router)

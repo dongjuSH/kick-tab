@@ -3,8 +3,16 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { MatchDetail } from "@/features/match/MatchDetail";
+import { matchIndexing } from "@/lib/seo/indexing";
+import { NOINDEX, pageMetadata } from "@/lib/seo/metadata";
 
-export const metadata: Metadata = { title: "경기 상세" };
+const MATCH_ID = /^[1-9]\d{0,17}$/;
+
+/** Its own address without the inner tabs (SEO C); the match's own title comes with D. */
+export async function generateMetadata({ params }: PageProps<"/matches/[id]">): Promise<Metadata> {
+  const { id } = await params;
+  return pageMetadata({ title: "경기 상세", indexing: MATCH_ID.test(id) ? matchIndexing(Number(id)) : NOINDEX });
+}
 
 function Fallback() {
   return (
@@ -20,7 +28,7 @@ function Fallback() {
 async function Detail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   // Positive integer ids only; anything else is not a match (never another match instead).
-  if (!/^[1-9]\d{0,17}$/.test(id)) notFound();
+  if (!MATCH_ID.test(id)) notFound();
   return <MatchDetail id={Number(id)} />;
 }
 

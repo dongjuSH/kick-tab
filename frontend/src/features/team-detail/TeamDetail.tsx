@@ -35,7 +35,9 @@ const TABS_ID = "team-areas";
  * (`?tab=records&stats=last&transfers=last&half=second`), so going back restores them.
  */
 export function TeamDetail({ id }: { id: number }) {
-  const query = useQuery(teamOverviewQuery(id));
+  // The server render reads stored data only (SEO B): the browser asks once more on opening,
+  // so the recent form gets its usual supplement (Codex design 6).
+  const query = useQuery({ ...teamOverviewQuery(id), refetchOnMount: "always" });
   const params = useSearchParams();
   const pathname = usePathname();
 
