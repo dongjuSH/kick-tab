@@ -6,6 +6,16 @@ import { MISSING, formatKstTime } from "./kst";
  * schedule cards, favourite schedule and TOP 5.
  */
 
+/** "Regular Season - 11" -> "11라운드", "League Stage - 4" -> "리그 페이즈 4차전"; other
+ * stages (cup rounds) keep the provider wording. */
+export function roundText(round: string | null): string | null {
+  if (!round) return null;
+  const regular = /^Regular Season - (\d+)$/.exec(round);
+  if (regular) return `${regular[1]}라운드`;
+  const league = /^League Stage - (\d+)$/.exec(round);
+  return league ? `리그 페이즈 ${league[1]}차전` : round;
+}
+
 export function teamName(team: TeamRef): string {
   return team.nameKo ?? team.nameEn;
 }

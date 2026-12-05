@@ -9,16 +9,15 @@ import { SeasonSelect } from "@/components/common/SeasonSelect";
 import { TeamSearch } from "@/components/common/TeamSearch";
 import { Button } from "@/components/ui/Button";
 import { StateMessage } from "@/components/ui/DataState";
-import { Pagination } from "@/components/ui/Pagination";
+import { Pagination, usePageHref } from "@/components/ui/Pagination";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { FavoriteTeamButtons } from "@/features/favorites/FavoriteTeamButtons";
 import { useFavorites } from "@/features/favorites/useFavorites";
-import { ListSkeleton, SectionSkeleton } from "@/features/schedule/ScheduleSection";
+import { ListSkeleton } from "@/features/schedule/ScheduleSection";
 import { ScheduleNotice, failedNames } from "@/features/schedule/ScheduleNotice";
 import { competitionsQuery, favoriteScheduleQuery } from "@/features/schedule/queries";
 import { isApiError } from "@/lib/api/errors";
 import type { CompetitionItem, MatchSummary, TeamRef } from "@/lib/api/types";
-import { useHydrated } from "@/lib/hooks/useHydrated";
 import { teamName } from "@/lib/format/match";
 import { resultsQuery, seasonsQuery } from "./queries";
 import { useResultsParams, type InvalidCondition } from "./useResultsParams";
@@ -45,7 +44,6 @@ function seasonCompetitions(all: readonly CompetitionItem[], season: number, sel
  * page. An unsupported season is reported, never replaced by another season.
  */
 export function ResultsSection() {
-  const hydrated = useHydrated();
   const params = useResultsParams();
   const favorites = useFavorites();
   const [resetKey, setResetKey] = useState(0);
@@ -97,12 +95,11 @@ export function ResultsSection() {
     setPicked(null);
     setResetKey((k) => k + 1);
   };
+  const pageHref = usePageHref();
   const goToPage = (page: number) => {
     params.update({ page });
     listTop.current?.scrollIntoView({ block: "start" });
   };
-
-  if (!hydrated) return <SectionSkeleton />;
 
   const total = results.data?.meta.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / (results.data?.meta.size ?? 10)));
@@ -183,7 +180,7 @@ export function ResultsSection() {
           />
         )}
         <ByDate matches={matches} />
-        <Pagination page={params.page} pages={pages} onChange={goToPage} label="지난 경기 페이지" />
+        <Pagination page={params.page} pages={pages} onChange={goToPage} href={pageHref} label="지난 경기 페이지" />
       </div>
     );
   }

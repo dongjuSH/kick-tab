@@ -1,5 +1,6 @@
+import { fetchResults, type ResultsQueryParams } from "@/features/results/queries";
 import { apiFetch } from "@/lib/api/client";
-import type { CompetitionItem, SeasonItem, TeamOverview } from "@/lib/api/types";
+import type { CompetitionItem, MatchInfo, SeasonItem, TeamOverview } from "@/lib/api/types";
 
 /**
  * Stored data the page metadata names (SEO C). The same addresses the page body reads, so
@@ -19,6 +20,11 @@ export const readSeasons = () => quiet(async () => (await apiFetch<SeasonItem[]>
 export const readCompetitions = () => quiet(async () => (await apiFetch<CompetitionItem[]>("/competitions")).data);
 
 export const readTeam = (id: number) => quiet(async () => (await apiFetch<TeamOverview>(`/teams/${id}`)).data);
+
+/** The match page's basic information: the address its body reads (`matchInfoQuery`). */
+export const readMatch = (id: number) => quiet(async () => (await apiFetch<MatchInfo>(`/fixtures/${id}`)).data);
+
+export const readResults = (params: ResultsQueryParams) => quiet(() => fetchResults(params));
 
 /** The current season as the service states it; null when it cannot be read now. */
 export function currentSeason(seasons: SeasonItem[] | null): number | null {

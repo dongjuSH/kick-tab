@@ -255,7 +255,8 @@ apps/
 | `test_teams_rules.py`, `test_teams_db.py` | 팀 탐색 |
 | `test_team_detail.py`, `test_team_detail_db.py` | 팀 상세·이적, 서버 렌더링 조회가 공급사를 부르지 않음 |
 | `test_page_status.py`, `test_page_status_db.py` | 페이지 존재 확인(오류 503, 형식 오류, 각 페이지 API와 같은 결과) |
-| `test_sitemap.py`, `test_sitemap_db.py` | 사이트맵 목록(오류 503·partial, 목록과 각 페이지 API 양방향 일치) |
+| `test_sitemap.py`, `test_sitemap_db.py` | 사이트맵 목록(오류 503·partial, 목록과 각 페이지 API 양방향 일치, 경기 집합 비교·지난 경기 첫 쪽) |
+| `test_server_render_reads_db.py` | 서버 렌더가 부르는 조회(경기·지난 경기·시즌·대회·사이트맵)의 공급사 호출 시도 0회(SEO D) |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
 | `test_images.py`, `test_images_db.py`, `test_player_photos.py` | 이미지 저장·제공·내리기, 출처 목록·검색, 사진 대조·라이선스 판정 |
@@ -301,7 +302,7 @@ apps/
 | `Button.tsx` | 버튼 4종(주요·보조·텍스트·위험)·링크 버튼·아이콘 버튼 |
 | `Dialog.tsx` | 팝업·하단 시트(포커스 가두기·복귀) |
 | `DataState.tsx` | 로딩·빈 결과·일부 미제공·실패·다시 확인 상태 표시 |
-| `Pagination.tsx` | 페이지 버튼 « ‹ 번호 › » |
+| `Pagination.tsx` | 페이지 이동 « ‹ 번호 › » — `href`를 주면 실제 링크(`pageHref`·`usePageHref`, SEO D) |
 | `Tabs.tsx` | 탭(`fill`: 좁은 칸에서 탭을 같은 폭으로 — 선수 순위 유형) |
 | `Badge.tsx`, `chip.tsx` | 배지, 필터 칩 |
 | `Icon.tsx`, `Skeleton.tsx`, `cx.ts` | 선 아이콘(화살표·메뉴·닫기·검색·정보, 인라인 SVG — 2026-12-03 파일 아이콘 대체), 로딩 자리, 클래스 결합 |
@@ -341,7 +342,7 @@ apps/
 | | `store.ts`, `useFavorites.ts`, `nextMatches.ts` | 비회원(브라우저 5팀)·회원(서버 10팀) 관심 팀 상태, 팀별 다음 경기 선택 |
 | `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
-| `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx` | 경기 상세 조립, 상단 점수판, 연기·중단 안내 |
+| `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
 | | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 4탭(타임라인·통계·라인업·평점), 상대 전적, 이벤트 아이콘 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
 | | `model.ts`, `queries.ts` | 표기 규칙, 조회 |
