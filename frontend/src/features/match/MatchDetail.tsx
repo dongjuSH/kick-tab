@@ -9,6 +9,7 @@ import { cx } from "@/components/ui/cx";
 import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { isApiError } from "@/lib/api/errors";
+import { useHydrated } from "@/lib/hooks/useHydrated";
 import type { ReviewSort } from "@/lib/api/types";
 import { teamName } from "@/lib/format/match";
 import { HeadToHeadSection } from "./HeadToHeadSection";
@@ -55,6 +56,10 @@ function isRecordTab(value: string | null): value is RecordTab {
  */
 export function MatchDetail({ id }: { id: number }) {
   const query = useQuery(matchInfoQuery(id));
+  // The areas whose reads may fill gaps from the provider (records, head-to-head) and the
+  // member-dependent reviews are drawn only in the browser: the server render and the
+  // hydrating render show their placeholder (SEO D, Codex design review 3).
+  const hydrated = useHydrated();
   const params = useSearchParams();
   const pathname = usePathname();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -136,10 +141,17 @@ export function MatchDetail({ id }: { id: number }) {
         </div>
       )}
       <StatusNotice info={info} />
-      {areas.headToHead && <HeadToHeadSection info={info} />}
+      {!hydrated && (areas.headToHead || areas.records || areas.reviews) && (
+        <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4 lg:p-6" aria-busy>
+          <Skeleton className="h-6 w-32" />
+          <Skeleton className="h-24 w-full" />
+          <span className="sr-only">불러오는 중</span>
+        </div>
+      )}
+      {hydrated && areas.headToHead && <HeadToHeadSection info={info} />}
       {/* Live and finished (PC): wide records left, narrow reviews right (384px, Figma 52:151).
           Mobile stacks both. */}
-      {(areas.records || areas.reviews) && (
+      {hydrated && (areas.records || areas.reviews) && (
       <div
         className={cx(
           "grid items-start gap-4 lg:gap-6",

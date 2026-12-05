@@ -5,7 +5,7 @@ import { useRef, useState, type ReactNode } from "react";
 import { SearchCombobox, type SearchWords } from "@/components/common/SearchCombobox";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
-import { Pagination } from "@/components/ui/Pagination";
+import { Pagination, usePageHref } from "@/components/ui/Pagination";
 import { ListSkeleton } from "@/features/schedule/ScheduleSection";
 import { dataStatus } from "@/features/standings/model";
 import type { CreditPlayer, PhotoCredit } from "@/lib/api/types";
@@ -71,6 +71,7 @@ function PhotoCredits() {
     enabled: readable,
   });
 
+  const pageHref = usePageHref();
   const goToPage = (page: number) => {
     params.update({ page });
     listTop.current?.scrollIntoView({ block: "start" });
@@ -131,7 +132,7 @@ function PhotoCredits() {
           <div className="flex flex-col gap-4">
             <CreditTable items={items} />
             <CreditList items={items} />
-            <Pagination page={params.page} pages={pages} onChange={goToPage} label="사진 출처 페이지" />
+            <Pagination page={params.page} pages={pages} onChange={goToPage} href={pageHref} label="사진 출처 페이지" />
           </div>
         )}
       </DataState>

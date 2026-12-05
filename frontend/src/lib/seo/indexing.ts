@@ -74,6 +74,16 @@ export interface Offered {
   competitions: { id: number; seasons: { season: number; availability: string }[] }[] | null;
 }
 
+/** What one page of past results showed when it was read normally (SEO D). */
+export interface ResultsList {
+  /** Matches on this page. */
+  matches: number;
+  /** Matches for the conditions on every page. */
+  total: number;
+  /** Competitions whose results could not be confirmed (`failedCompetitionIds`). */
+  failed: number;
+}
+
 /**
  * Past results: a season with at most one competition and its pages. A team or several
  * competitions together are filters, not pages of their own (not indexed). A season or
@@ -81,9 +91,15 @@ export interface Offered {
  * so — or a competition without data that season (an empty list) is not indexed either (Codex
  * N1). What cannot be read now is not held against the address: it keeps what the address
  * alone tells, like a failed read elsewhere.
+ *
+ * A page confirmed empty is not indexed and states no canonical (SEO D, Codex design review
+ * 1): read normally, with no competition reported as unconfirmed, and no match on it — past
+ * the last page, or a later page of an empty list. A failed or cut read, "not collected yet"
+ * (503) and an empty page with unconfirmed competitions are not "confirmed empty".
  */
-export function resultsIndexing(get: Get, offered: Offered): Indexing {
+export function resultsIndexing(get: Get, offered: Offered, list: ResultsList | null = null): Indexing {
   const url = parseResultsUrl(get);
+  if (list && list.failed === 0 && list.matches === 0 && (list.total > 0 || url.page > 1)) return NOINDEX;
   if (url.seasonInvalid || url.invalid.length || url.team !== null || url.competitions.length > 1) return NOINDEX;
   const season = url.season ?? offered.current;
   if (season !== null && offered.seasons !== null && !offered.seasons.includes(season)) return NOINDEX;

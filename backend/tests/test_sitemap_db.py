@@ -9,10 +9,12 @@ import time
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 
 from app.api.routes.sitemap import RANKING_TYPES
 from app.db.session import get_db
 from app.main import app
+from app.seed.competitions import COMPETITION_IDS
 from app.services.knockouts import STAGES
 from app.services.standings import STANDINGS_IDS
 
@@ -103,3 +105,56 @@ def test_every_page_with_shown_data_is_listed(http):
                 found = ties.json()["data"]["ties"] if ties.status_code == 200 else []
                 has = any(tie["legs"] for tie in found)
                 assert has == (stage in table["stages"]), (league, season, stage)
+
+
+def _session(http):
+    return app.dependency_overrides[get_db]()
+
+
+def test_listed_matches_are_exactly_the_stored_matches_with_a_page(http):
+    """Set comparison (SEO D): every stored match of a supported season in an active
+    competition with both teams, except cancelled and unknown ones. A sample of each status
+    answers 200 from the page's own API — cancelled matches too (left out of the sitemap only)."""
+    data, _ = _listed(http)
+    seasons = [item["season"] for item in data["seasons"]]
+    rows = (
+        _session(http)
+        .execute(
+            text(
+                """
+            select f.id, f.status from fixtures f
+            join competitions c on c.id = f.competition_id and c.active
+            join teams h on h.id = f.home_team_id
+            join teams a on a.id = f.away_team_id
+            where f.season = any(:seasons)
+            """
+            ),
+            {"seasons": seasons},
+        )
+        .all()
+    )
+    expected = sorted(i for i, status in rows if status not in ("cancelled", "unknown"))
+    assert data["matches"] == expected
+    by_status: dict[str, list[int]] = {}
+    for match_id, status in rows:
+        by_status.setdefault(status, []).append(match_id)
+    for status, ids in by_status.items():
+        for match_id in sorted(ids)[:3] + sorted(ids)[-2:]:
+            assert _get(http, f"/api/v1/fixtures/{match_id}").status_code == 200, (status, match_id)
+
+
+def test_past_results_first_pages_are_listed_exactly_when_they_show_matches(http):
+    data, _ = _listed(http)
+    listed = {(r["season"], r["competition"]) for r in data["results"]}
+    for season in (item["season"] for item in data["seasons"]):
+        for competition in [None, *sorted(COMPETITION_IDS)]:
+            params = {"season": season}
+            if competition is not None:
+                params["competitions"] = competition
+            response = _get(http, "/api/v1/results", **params)
+            shows = response.status_code == 200 and bool(response.json()["data"]["matches"])
+            assert shows == ((season, competition) in listed), (
+                season,
+                competition,
+                response.status_code,
+            )

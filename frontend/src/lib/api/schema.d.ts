@@ -2074,6 +2074,10 @@ export interface components {
             teams: number[];
             /** Tables */
             tables: components["schemas"]["SitemapTable"][];
+            /** Matches */
+            matches: number[];
+            /** Results */
+            results: components["schemas"]["SitemapResults"][];
         };
         /** SitemapResponse */
         SitemapResponse: {
@@ -2082,6 +2086,13 @@ export interface components {
             meta: {
                 [key: string]: string[];
             };
+        };
+        /** SitemapResults */
+        SitemapResults: {
+            /** Season */
+            season: number;
+            /** Competition */
+            competition: number | null;
         };
         /** SitemapTable */
         SitemapTable: {

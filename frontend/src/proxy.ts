@@ -84,7 +84,8 @@ export async function proxy(request: NextRequest) {
   return unavailable();
 }
 
-// Router prefetches are left out here (Next hides its router headers from the proxy itself).
+// Router prefetches (`next-router-prefetch` header) are left out by the matcher, so a list of
+// links never turns into a burst of status reads; the visit itself is checked.
 // Matcher values must be literals: Next reads them at build time.
 export const config = {
   matcher: [

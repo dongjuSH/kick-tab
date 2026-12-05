@@ -1,4 +1,4 @@
-/* Server render check (SEO B and C, guide §10.6) against the production build.
+/* Server render check (SEO B, C and D, guide §10.6) against the production build.
  *
  *   npm run build && npm run test:render
  *
@@ -432,16 +432,108 @@ test("C: every sitemap address answers 200, is indexable and is its own canonica
   for (const path of ["/", "/teams", "/terms", "/standings?league=39&season=2026", "/standings?league=2&season=2025&stage=final", "/teams/40"]) {
     assert.ok(locs.includes(SITE + path), path);
   }
-  for (const loc of locs) {
+  // SEO D: matches and the first pages of past results. Every address but the matches is
+  // opened; the ~7,600 matches are checked as a set against the database in the backend tests
+  // (test_sitemap_db), here by a sample from both ends and the middle (Codex design review).
+  for (const path of ["/results?season=2026", "/results?season=2025&competitions=39"]) assert.ok(locs.includes(SITE + path), path);
+  const matches = locs.filter((loc) => /\/matches\/\d+$/.test(loc));
+  assert.ok(matches.length > 1000, `${matches.length} matches`);
+  const sample = [...matches.slice(0, 3), ...matches.slice(Math.floor(matches.length / 2), Math.floor(matches.length / 2) + 2), ...matches.slice(-3)];
+  for (const loc of [...locs.filter((loc) => !matches.includes(loc)), ...sample]) {
     assert.ok(loc.startsWith(`${SITE}/`), loc);
     const pathname = loc.slice(SITE.length);
     const result = await page(pathname, { ua: UA.googlebot });
     assert.equal(result.status, 200, pathname);
     assertIndexed(meta(result.raw), pathname, pathname);
+    if (pathname.startsWith("/results")) assert.ok(count(result.html, /href="\/matches\/\d+"/g) > 0, `${pathname}: listed first page shows matches`);
   }
   // Kept: a later list failure still serves the last good sitemap.
   fault(/^\/api\/v1\/sitemap$/, { status: 500 });
   const kept = await fetch(`${BASE}/sitemap.xml`);
   assert.equal(kept.status, 200);
   assert.equal(await kept.text(), xml);
+});
+
+// ---- SEO D ----------------------------------------------------------------------------------
+
+const upstream = async (pathname) => (await fetch(UPSTREAM + pathname, { headers: { "X-KickTab-Stored-Only": "1" } })).json();
+const readPaths = () => backendReads().map((r) => r.url.split("?")[0]);
+
+test("D: a finished match carries its teams, score and title in the first HTML; the other areas wait for the browser", async () => {
+  const [match] = (await upstream("/api/v1/results?season=2025")).data.matches;
+  const name = (team) => team.nameKo ?? team.nameEn;
+  for (const ua of [UA.person, UA.googlebot]) {
+    seen = [];
+    const result = await page(`/matches/${match.id}`, { ua });
+    assert.equal(result.status, 200);
+    assert.ok(decode(result.html).includes(name(match.home)) && decode(result.html).includes(name(match.away)), "both teams");
+    assert.ok(result.html.includes(`${match.score.home} : ${match.score.away}`), "the score");
+    assert.match(result.html, /불러오는 중/, "records, head-to-head and reviews: a placeholder until the browser");
+    // Only the basic information is read while rendering (records and head-to-head may fill
+    // gaps from the provider, so they are never read here — Codex design review 3).
+    // (The proxy's own existence check, `/page-status`, comes first — stored data too.)
+    assert.deepEqual([...new Set(readPaths())], ["/api/v1/page-status", `/api/v1/fixtures/${match.id}`]);
+    assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/fixtures/")).length, 1, "metadata and body share one read");
+  }
+  const bot = meta((await page(`/matches/${match.id}`, { ua: UA.googlebot })).raw);
+  assertIndexed(bot, `/matches/${match.id}`, "match");
+  assert.deepEqual(bot.titles, [`${name(match.home)} ${match.score.home}-${match.score.away} ${name(match.away)} 경기 결과 | 킥탭`]);
+});
+
+test("D: a scheduled match is titled as a fixture; a failed read keeps the general title and the page", async () => {
+  const ids = (await upstream("/api/v1/sitemap")).data.matches.slice(-40).reverse();
+  let scheduled = null;
+  for (const id of ids) {
+    const info = (await upstream(`/api/v1/fixtures/${id}`)).data;
+    if (info.match.status === "scheduled") {
+      scheduled = info;
+      break;
+    }
+  }
+  assert.ok(scheduled, "a scheduled match among the newest");
+  const name = (team) => team.nameKo ?? team.nameEn;
+  const bot = meta((await page(`/matches/${scheduled.match.id}`, { ua: UA.googlebot })).raw);
+  assert.deepEqual(bot.titles, [`${name(scheduled.match.home)} vs ${name(scheduled.match.away)} 경기 일정 | 킥탭`]);
+  fault(/^\/api\/v1\/fixtures\/\d+$/, { status: 500 });
+  const failed = await page(`/matches/${scheduled.match.id}`, { ua: UA.googlebot });
+  assert.equal(failed.status, 200);
+  assertIndexed(meta(failed.raw), `/matches/${scheduled.match.id}`, "failed read");
+  assert.deepEqual(meta(failed.raw).titles, ["경기 상세 | 킥탭"]);
+});
+
+test("D: past results carry the list, match links and real page links in the first HTML", async () => {
+  for (const ua of [UA.person, UA.googlebot]) {
+    seen = [];
+    const first = await page("/results?season=2025", { ua });
+    assert.equal(first.status, 200);
+    assert.ok(count(first.html, /href="\/matches\/\d+"/g) >= 10, "match cards");
+    assert.match(first.html, /href="\/results\?season=2025&amp;page=2"[^>]*aria-label="다음 페이지"|aria-label="다음 페이지"[^>]*href="\/results\?season=2025&amp;page=2"/, "next page link");
+    assert.match(first.html, /aria-current="page"/);
+    assert.deepEqual([...new Set(readPaths())].sort(), ["/api/v1/competitions", "/api/v1/results", "/api/v1/seasons"]);
+    assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/results")).length, 1, "metadata and body share one read");
+  }
+  const second = await page("/results?season=2025&page=2", { ua: UA.googlebot });
+  assertIndexed(meta(second.raw), "/results?season=2025&page=2", "page 2");
+  assert.match(second.html, /href="\/results\?season=2025"/, "back to page 1 (no page=1)");
+  assert.match(second.html, /href="\/results\?season=2025&amp;page=3"/);
+  assertIndexed(meta((await page("/results?season=2025", { ua: UA.googlebot })).raw), "/results?season=2025", "page 1");
+});
+
+test("D: only a past results page confirmed empty is noindex (Codex design review 1)", async () => {
+  const beyond = await page("/results?season=2025&page=9999", { ua: UA.googlebot });
+  assert.equal(beyond.status, 200);
+  assertHidden(meta(beyond.raw), "past the last page");
+  assert.match(beyond.html, /이 페이지에는 경기가 없습니다/);
+
+  fault(/^\/api\/v1\/results\?season=2025&page=9999$/, { status: 503 });
+  const notRead = await page("/results?season=2025&page=9999", { ua: UA.googlebot });
+  assert.equal(notRead.status, 200, "the page stays 200 with the area's error");
+  assertIndexed(meta(notRead.raw), "/results?season=2025&page=9999", "503: not confirmed empty");
+
+  faults = [];
+  const season = (await upstream("/api/v1/results?season=2025")).data.season;
+  const unconfirmed = { data: { season, team: null, matches: [] }, meta: { page: 9999, size: 10, total: 120, updatedAt: null, failedCompetitionIds: [39] } };
+  fault(/^\/api\/v1\/results\?season=2025&page=9999$/, { status: 200, body: JSON.stringify(unconfirmed) });
+  const partial = await page("/results?season=2025&page=9999", { ua: UA.googlebot });
+  assertIndexed(meta(partial.raw), "/results?season=2025&page=9999", "unconfirmed competitions: not confirmed empty");
 });

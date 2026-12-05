@@ -1,6 +1,6 @@
-/* SEO C rules (guide §10.6): canonical and indexing per address, page metadata, the sitemap
- * addresses and XML, and the kept sitemap (fresh, stale, partial, failed, concurrent). Real TS
- * modules, no network. */
+/* SEO C·D rules (guide §10.6): canonical and indexing per address, page metadata, the sitemap
+ * addresses and XML, and the kept sitemap (fresh, stale, partial, failed, concurrent), confirmed
+ * empty pages of past results, match page titles and page links. Real TS modules, no network. */
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,7 +29,7 @@ function loader(mocks = {}, globals = {}) {
       compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
     }).outputText;
     const execute = vm.runInNewContext(`(function(require,module,exports){${code}\n})`, {
-      console, Date, URLSearchParams, URL, AbortSignal, Response, Error, process, ...globals,
+      console, Date, URLSearchParams, URL, AbortSignal, Response, Error, process, TextEncoder, ...globals,
     }, { filename: file });
     execute((name) => load(name, path.dirname(file)), loaded, loaded.exports);
     return loaded.exports;
@@ -129,6 +129,20 @@ test("results: a season or competition the service does not offer is not indexed
   same(results("season=1990", { ...OFFERED, competitions: null }), NO, "seasons known");
 });
 
+test("results: only a page confirmed empty is not indexed (SEO D, Codex design review 1)", () => {
+  const results = (qs, list) => indexing.resultsIndexing(query(qs), OFFERED, list);
+  const read = (matches, total, failed = 0) => ({ matches, total, failed });
+  // Past the last page of a normal read, or a later page of an empty list: noindex, no canonical.
+  same(results("season=2026&page=99", read(0, 120)), NO);
+  same(results("season=2026&competitions=39&page=2", read(0, 0)), NO);
+  // A page with matches, and an empty first page (a season that just started), stay indexed.
+  same(results("season=2026&page=12", read(3, 113)), { canonical: "/results?season=2026&page=12", index: true });
+  same(results("season=2026", read(0, 0)), { canonical: "/results?season=2026", index: true });
+  // Not confirmed empty: unconfirmed competitions, or no normal read (failed, cut, 503) at all.
+  same(results("season=2026&page=99", read(0, 120, 1)), { canonical: "/results?season=2026&page=99", index: true });
+  same(results("season=2026&page=99", null), { canonical: "/results?season=2026&page=99", index: true });
+});
+
 test("image credits: the list and its pages; a search or a player is not indexed", () => {
   const credits = (qs) => indexing.imageCreditsIndexing(query(qs));
   same(credits(""), { canonical: "/image-credits", index: true });
@@ -160,6 +174,11 @@ const DATA = {
     { league: 39, season: 2026, types: ["goals", "assists"], stages: [] },
     { league: 2, season: 2025, types: ["assists"], stages: ["r16", "final"] },
   ],
+  matches: [12, 1557500],
+  results: [
+    { season: 2026, competition: null },
+    { season: 2026, competition: 39 },
+  ],
 };
 
 test("sitemap addresses are the pages' own canonical addresses", () => {
@@ -169,8 +188,17 @@ test("sitemap addresses are the pages' own canonical addresses", () => {
     "/standings?league=39&season=2026", "/standings?league=39&season=2026&type=assists",
     "/standings?league=2&season=2025", "/standings?league=2&season=2025&type=assists",
     "/standings?league=2&season=2025&stage=r16", "/standings?league=2&season=2025&stage=final",
+    "/results?season=2026", "/results?season=2026&competitions=39",
     "/teams/40", "/teams/50",
+    "/matches/12", "/matches/1557500",
   ]);
+});
+
+test("sitemap: one file holds at most 50,000 addresses — past that it is never made (SEO D)", () => {
+  const { sitemapXml, SITEMAP_MAX_URLS } = load("@/lib/seo/sitemap");
+  const many = Array.from({ length: SITEMAP_MAX_URLS }, (_, i) => `/matches/${i + 1}`);
+  assert.equal((sitemapXml(many).match(/<url>/g) ?? []).length, SITEMAP_MAX_URLS);
+  assert.throws(() => sitemapXml([...many, "/matches/0"]));
 });
 
 test("sitemap XML escapes & once and parses back to the same addresses", () => {
@@ -205,8 +233,8 @@ function clockedCache(answers) {
     PARTIAL: SITEMAP_PARTIAL_MS,
   };
 }
-const ok = (teams = [40]) => ({ data: { ...DATA, teams }, meta: { partial: [] } });
-const partial = (teams = [40]) => ({ data: { ...DATA, teams }, meta: { partial: ["teams"] } });
+const ok = (teams = [40], more = {}) => ({ data: { ...DATA, teams, ...more }, meta: { partial: [] } });
+const partial = (teams = [40], more = {}) => ({ data: { ...DATA, teams, ...more }, meta: { partial: ["teams"] } });
 
 test("kept sitemap: nothing kept and the read fails → null (503), never an empty list", async () => {
   const cache = clockedCache([new Error("down")]);
@@ -234,18 +262,31 @@ test("kept sitemap: requests during a refresh share one read", async () => {
   assert.ok(all.every((xml) => xml === all[0] && xml !== null));
 });
 
-test("kept sitemap: a partial list never replaces a complete one and is asked again sooner", async () => {
-  const cache = clockedCache([ok([40, 50]), partial([40]), partial([40])]);
+test("kept sitemap: a partial list keeps the last complete team list, takes the other lists as read and is asked again sooner (SEO D)", async () => {
+  const cache = clockedCache([
+    ok([40, 50]),
+    partial([40], { matches: [12, 1557500, 1557501] }),
+    partial([60], { matches: [12, 1557500, 1557501, 1557502] }),
+    ok([40, 60]),
+  ]);
   const complete = await cache.get();
   cache.advance(cache.FRESH);
-  assert.equal(await cache.get(), complete);
+  const second = await cache.get();
   assert.equal(cache.calls(), 2);
+  assert.match(second, /teams\/50</, "a team of the last complete list stays while its league is unknown");
+  assert.match(second, /matches\/1557501</, "a new match is listed even while a team list is unknown");
+  assert.notEqual(second, complete);
   cache.advance(cache.PARTIAL - 1);
-  assert.equal(await cache.get(), complete);
+  assert.equal(await cache.get(), second);
   assert.equal(cache.calls(), 2);
   cache.advance(1);
-  await cache.get();
+  const third = await cache.get();
   assert.equal(cache.calls(), 3);
+  for (const team of [40, 50, 60]) assert.match(third, new RegExp(`teams/${team}<`), "certain teams join the kept list");
+  assert.match(third, /matches\/1557502</);
+  cache.advance(cache.PARTIAL);
+  const fourth = await cache.get();
+  assert.doesNotMatch(fourth, /teams\/50</, "a new complete list replaces the kept team list");
 
   const fresh = clockedCache([partial([40]), ok([40, 50])]);
   assert.match(await fresh.get(), /teams\/40/, "with nothing kept, a partial list (all listed pages certain) is served");
@@ -290,6 +331,14 @@ const MALFORMED = [
   { data: { teams: ["40"], tables: [] }, meta: { partial: [] } },
   { data: { teams: [40], tables: [{ league: 39, season: 2026, types: "goals", stages: [] }] }, meta: { partial: [] } },
   { data: { teams: [40] }, meta: { partial: [] } },
+  // SEO D lists: missing, or not ids.
+  { data: { ...DATA, matches: undefined }, meta: { partial: [] } },
+  { data: { ...DATA, matches: ["12"] }, meta: { partial: [] } },
+  { data: { ...DATA, results: undefined }, meta: { partial: [] } },
+  { data: { ...DATA, results: [{ season: 2026, competition: "39" }] }, meta: { partial: [] } },
+  { data: { ...DATA, results: [{ season: 2026 }] }, meta: { partial: [] } },
+  // Does not fit one file: never made, the last good one stays.
+  { data: { ...DATA, matches: Array.from({ length: 50_001 }, (_, i) => i + 1) }, meta: { partial: [] } },
   null,
   "<html>gateway</html>",
 ];
@@ -330,4 +379,41 @@ test("kept sitemap: a clock that goes back never makes a copy fresher (Codex N5)
   assert.equal(cache.calls(), 2);
   const source = fs.readFileSync(path.join(root, "lib/seo/sitemap.ts"), "utf8");
   assert.ok(source.includes("now: () => number = () => performance.now()"), "monotonic clock by default");
+});
+
+test("match page title and description: score only for a finished match, shoot-out in the description (SEO D, Q3)", () => {
+  const { matchTitle, matchDescription } = load("@/features/match/meta");
+  const team = (nameKo, nameEn) => ({ id: 1, nameKo, nameEn, crestUrl: null, detailAvailable: true });
+  const info = (match, round = "Regular Season - 15") => ({
+    match: {
+      id: 1, competition: { id: 39, nameKo: "프리미어리그", shortName: "EPL" },
+      home: team("아스널", "Arsenal"), away: team(null, "Manchester City"),
+      kickoffAt: "2026-12-06T12:30:00Z", kickoffDateKst: "2026-12-06", timeConfirmed: true,
+      status: "finished", finishType: "normal", statusReason: null,
+      score: { home: 2, away: 1, penaltyHome: null, penaltyAway: null },
+      ...match,
+    },
+    round, seasonLabel: "2026-27", statusLong: null, statusCode: null, reviewsAvailable: true, headToHeadAvailable: false,
+  });
+  assert.equal(matchTitle(info({})), "아스널 2-1 Manchester City 경기 결과");
+  assert.equal(matchDescription(info({})), "2026.12.06 21:30 프리미어리그 15라운드 아스널 대 Manchester City 경기 결과 2:1. 경기 기록과 후기를 킥탭에서 확인하세요.");
+  const shootout = info({ finishType: "pen", score: { home: 1, away: 1, penaltyHome: 4, penaltyAway: 2 } }, "Final");
+  assert.equal(matchTitle(shootout), "아스널 1-1 Manchester City 경기 결과", "the shoot-out never enters the score");
+  assert.match(matchDescription(shootout), /경기 결과 1:1\(승부차기 4:2\)/);
+  const scheduled = info({ status: "scheduled", timeConfirmed: false, score: { home: null, away: null, penaltyHome: null, penaltyAway: null } }, null);
+  assert.equal(matchTitle(scheduled), "아스널 vs Manchester City 경기 일정");
+  assert.equal(matchDescription(scheduled), "2026.12.06 프리미어리그 아스널 대 Manchester City 경기 일정. 경기 기록과 후기를 킥탭에서 확인하세요.", "time not fixed: the date only");
+  assert.equal(matchTitle(info({ status: "postponed" })), "아스널 vs Manchester City 경기 일정");
+  assert.equal(matchTitle(info({ status: "live" })), "아스널 vs Manchester City 경기");
+  assert.match(matchDescription(info({ status: "cancelled" })), /경기\(취소\)\./);
+  assert.equal(matchTitle(info({ score: { home: null, away: null, penaltyHome: null, penaltyAway: null } })), "아스널 vs Manchester City 경기 결과");
+});
+
+test("page links keep the list's conditions and leave page 1 out (SEO D)", () => {
+  const nav = { usePathname: () => "/results", useSearchParams: () => new URLSearchParams() };
+  const { pageHref } = loader({ "next/navigation": nav, "next/link": { default: () => null }, react: { useCallback: (fn) => fn, useLayoutEffect() {}, useRef: () => ({}), useState: (v) => [v, () => {}] } })("@/components/ui/Pagination");
+  assert.equal(pageHref("/results", "season=2025&competitions=39&page=4", 5), "/results?season=2025&competitions=39&page=5");
+  assert.equal(pageHref("/results", "season=2025&page=4", 1), "/results?season=2025");
+  assert.equal(pageHref("/teams", "", 2), "/teams?page=2");
+  assert.equal(pageHref("/teams", "", 1), "/teams");
 });

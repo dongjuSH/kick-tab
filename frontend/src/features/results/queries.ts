@@ -17,20 +17,30 @@ export interface ResultsQueryParams {
   page: number;
 }
 
+export interface ResultsAnswer {
+  data: ResultsPage;
+  meta: ResultsMeta;
+}
+
+/** `GET /results` for these conditions: the one request the page body and, on the server, its
+ * metadata both send (the same address, so it is read once per render — SEO D). */
+export function fetchResults(params: ResultsQueryParams, signal?: AbortSignal): Promise<ResultsAnswer> {
+  return apiFetch<ResultsPage, ResultsMeta>("/results", {
+    query: {
+      season: params.season ?? undefined,
+      competitions: params.competitions.length ? params.competitions.join(",") : undefined,
+      team: params.team ?? undefined,
+      page: params.page > 1 ? params.page : undefined,
+    },
+    signal,
+  });
+}
+
 /** One page of finished matches. Finished results do not change by the minute: no polling. */
 export function resultsQuery(params: ResultsQueryParams) {
   return queryOptions({
     queryKey: queryKeys.results.list(params),
-    queryFn: async ({ signal }): Promise<{ data: ResultsPage; meta: ResultsMeta }> =>
-      apiFetch<ResultsPage, ResultsMeta>("/results", {
-        query: {
-          season: params.season ?? undefined,
-          competitions: params.competitions.length ? params.competitions.join(",") : undefined,
-          team: params.team ?? undefined,
-          page: params.page > 1 ? params.page : undefined,
-        },
-        signal,
-      }),
+    queryFn: ({ signal }) => fetchResults(params, signal),
     staleTime: 5 * 60_000,
   });
 }

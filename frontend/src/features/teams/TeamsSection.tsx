@@ -7,7 +7,7 @@ import { TeamCrest } from "@/components/common/TeamCrest";
 import { TeamSearch } from "@/components/common/TeamSearch";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
-import { Pagination } from "@/components/ui/Pagination";
+import { Pagination, usePageHref } from "@/components/ui/Pagination";
 import { cx } from "@/components/ui/cx";
 import { FavoriteStar } from "@/features/favorites/FavoriteStar";
 import { useFavorites } from "@/features/favorites/useFavorites";
@@ -46,6 +46,7 @@ export function TeamsSection() {
     enabled: readable,
   });
 
+  const pageHref = usePageHref();
   const goToPage = (page: number) => {
     params.update({ page });
     listTop.current?.scrollIntoView({ block: "start" });
@@ -122,7 +123,7 @@ export function TeamsSection() {
                 <TeamCard key={item.team.id} item={item} />
               ))}
             </ul>
-            <Pagination page={params.page} pages={pages} onChange={goToPage} label="팀 목록 페이지" />
+            <Pagination page={params.page} pages={pages} onChange={goToPage} href={pageHref} label="팀 목록 페이지" />
           </div>
         )}
       </DataState>
