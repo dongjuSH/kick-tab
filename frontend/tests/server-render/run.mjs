@@ -386,6 +386,25 @@ test("C: the main page names the site for search results", async () => {
   assert.equal((await page("/teams/40")).raw.includes("application/ld+json"), false);
 });
 
+test("the site icon search results can use: a square PNG of 192px (a multiple of 48) in <head>", async () => {
+  // Google shows a site's icon in results only when it is square and a multiple of 48px; the
+  // 16/32px favicon.ico alone left the default globe. Same approved design (Figma 264:1430).
+  const head = (await page("/", { ua: UA.googlebot })).raw.split("</head>")[0];
+  const links = [...head.matchAll(/<link rel="(icon|apple-touch-icon)"[^>]*>/g)].map((m) => m[0]);
+  const find = (rel, size) => links.find((l) => l.startsWith(`<link rel="${rel}"`) && l.includes(`sizes="${size}"`));
+  for (const [rel, size, side] of [["icon", "192x192", 192], ["apple-touch-icon", "180x180", 180]]) {
+    const link = find(rel, size);
+    assert.ok(link, `${rel} ${size} in <head>: ${links.join(" ")}`);
+    assert.match(link, /type="image\/png"/);
+    const response = await fetch(BASE + decode(link.match(/href="([^"]+)"/)[1]));
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("content-type"), "image/png");
+    const png = Buffer.from(await response.arrayBuffer());
+    assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [side, side], `${rel} is ${side}px square`);
+  }
+  assert.ok(links.some((l) => l.includes("/favicon.ico")), "the tab icon stays");
+});
+
 test("C: robots.txt allows everything and names the sitemap", async () => {
   const robots = await fetch(`${BASE}/robots.txt`);
   assert.equal(robots.status, 200);
