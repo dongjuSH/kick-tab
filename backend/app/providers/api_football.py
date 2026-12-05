@@ -141,7 +141,7 @@ class ApiFootballClient:
         while True:
             if self._stop_reason:
                 raise ApiFootballStopped(self._stop_reason)
-            day = self._reserve()
+            self._reserve()
             self.request_count += 1
             try:
                 response = self._http.get(
@@ -157,7 +157,7 @@ class ApiFootballClient:
                 attempt += 1
                 continue
 
-            self._record_quota(response, day)
+            self._record_quota(response)
             logger.info("API-Football %s -> HTTP %s", endpoint, response.status_code)
             if response.status_code >= 500:
                 if attempt >= self.max_retries:
@@ -214,8 +214,6 @@ class ApiFootballClient:
                 status_code=status,
                 error_keys=[],
             )
-        if self.last_quota.get("x-ratelimit-requests-remaining") == "0":
-            self._stop_reason = "API-Football daily quota header reached 0"
         return ApiFootballResult(
             endpoint=endpoint,
             params=params,
@@ -255,23 +253,18 @@ class ApiFootballClient:
             self._stop_reason = "API-Football client stopped by its caller (deadline)"
             raise ApiFootballStopped(self._stop_reason)
 
-    def _record_quota(self, response: httpx.Response, day: date) -> None:
+    def _record_quota(self, response: httpx.Response) -> None:
+        """Keep the provider's quota headers for diagnosis only. They neither count toward nor
+        stop the budget: right after 00:00 UTC they were seen still carrying the previous day's
+        count (2026-12-05). Our reservations count; /status is reconciled hourly."""
         quota = {name: response.headers[name] for name in QUOTA_HEADERS if name in response.headers}
-        if not quota:
-            return
-        self.last_quota = quota
-        try:
-            limit = int(quota["x-ratelimit-requests-limit"])
-            remaining = int(quota["x-ratelimit-requests-remaining"])
-        except (KeyError, ValueError):
-            return
-        # The provider's own count (its plan limit, not our 7,000) for the reserved day.
-        self.quota.observe(day, limit, remaining)
+        if quota:
+            self.last_quota = quota
 
     def provider_usage(self) -> tuple[int, int]:
         """(requests used today, daily limit) from /status, which the provider does not count
-        against the quota: used once at the switch to the shared budget. Takes a send slot
-        but no budget."""
+        against the quota (api_quota_seed: at the switch and hourly). Takes a send slot but
+        no budget."""
         key = self._api_key.get_secret_value()
         if not key:
             raise ApiFootballConfigError("API_FOOTBALL_KEY is not configured")
@@ -281,14 +274,18 @@ class ApiFootballClient:
             raise ApiFootballBudgetUnavailable(str(exc)) from None
         response = self._http.get("/status", headers={"x-apisports-key": key})
         result = self._parse("/status", {}, response)
-        requests = (result.response or {}).get("requests") or {}
-        try:
-            return int(requests["current"]), int(requests["limit_day"])
-        except (KeyError, TypeError, ValueError):
+        body = result.response if isinstance(result.response, dict) else {}
+        requests = body.get("requests")
+        requests = requests if isinstance(requests, dict) else {}
+        current, limit = requests.get("current"), requests.get("limit_day")
+        # Plain integers only (not bool, float or text), within the plan's limit.
+        if not (type(current) is int and type(limit) is int and 0 <= current <= limit
+                and limit > 0):
             raise ApiFootballResponseError(
-                "API-Football /status has no request counts", status_code=200,
+                "API-Football /status has no valid request counts", status_code=200,
                 error_keys=["requests"],
-            ) from None
+            )
+        return current, limit
 
     def _backoff(self, attempt: int) -> None:
         self._sleep(self.backoff_seconds * (2**attempt))
