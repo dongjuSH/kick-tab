@@ -3,33 +3,9 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
-/** URL conditions that were given but cannot be read (never replaced by "all" or page 1). */
-export type InvalidCondition = "team" | "competitions" | "page";
+import { parseResultsUrl, type ResultsParams } from "./url";
 
-export interface ResultsParams {
-  /** Season from the URL; null = not given (the current season). */
-  season: number | null;
-  /** The URL named something that is not a season number (shown as unsupported). */
-  seasonInvalid: boolean;
-  /** Selected competition ids; empty = every competition of the season. */
-  competitions: number[];
-  team: number | null;
-  page: number;
-  /** Given but unreadable team / competitions / page: shown as an invalid condition. */
-  invalid: InvalidCondition[];
-}
-
-/** A positive integer, null when the parameter is absent or empty, NaN when unreadable. */
-function positive(value: string | null): number | null {
-  if (value === null || value === "") return null;
-  return /^[1-9]\d{0,9}$/.test(value) ? Number(value) : Number.NaN;
-}
-
-/** Comma-separated positive ids; NaN in the list marks an unreadable part. */
-function ids(value: string | null): number[] {
-  if (value === null || value === "") return [];
-  return [...new Set(value.split(",").map((part) => positive(part) ?? Number.NaN))];
-}
+export type { InvalidCondition, ResultsParams } from "./url";
 
 type Change = Partial<{ season: number; competitions: number[]; team: number | null; page: number }>;
 
@@ -45,22 +21,7 @@ export function useResultsParams() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const season = positive(params.get("season"));
-  const competitions = ids(params.get("competitions"));
-  const team = positive(params.get("team"));
-  const page = positive(params.get("page"));
-  const invalid: InvalidCondition[] = [];
-  if (Number.isNaN(team)) invalid.push("team");
-  if (competitions.some(Number.isNaN)) invalid.push("competitions");
-  if (Number.isNaN(page)) invalid.push("page");
-  const state: ResultsParams = {
-    season: Number.isNaN(season) ? null : season,
-    seasonInvalid: Number.isNaN(season),
-    competitions: competitions.filter((id) => !Number.isNaN(id)),
-    team: Number.isNaN(team) ? null : team,
-    page: page === null || Number.isNaN(page) ? 1 : page,
-    invalid,
-  };
+  const state: ResultsParams = parseResultsUrl((key) => params.get(key));
 
   const go = useCallback(
     (next: URLSearchParams) => {

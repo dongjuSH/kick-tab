@@ -5,6 +5,7 @@ import { Analytics } from "@/components/common/Analytics";
 import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { FeedbackProvider } from "@/features/feedback/FeedbackProvider";
+import { BRAND, HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_ORIGIN } from "@/lib/seo/metadata";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -23,24 +24,27 @@ const inter = Inter({
   display: "swap",
 });
 
+/**
+ * Site-wide defaults (SEO C). Every page sets its own title, description and Open Graph through
+ * `pageMetadata`; no canonical here, so a page that states none never inherits the main
+ * page's. Search console ownership tags come from the server's environment at build time
+ * (values the user enters; empty → no tag).
+ */
 export const metadata: Metadata = {
-  title: {
-    default: "KickTab - 해외 축구의 모든 순간, 한 탭에서",
-    template: "%s | KickTab",
-  },
-  description: "해외 축구 경기 일정·결과·순위·뉴스를 한 곳에서 확인하세요.",
+  title: { default: HOME_TITLE, template: `%s | ${BRAND}` },
+  description: HOME_DESCRIPTION,
   applicationName: "KickTab",
   // Shared links (KakaoTalk, messengers) show app/opengraph-image.png; its address must be
   // absolute (2026-12-04 사용자 요청).
-  metadataBase: new URL("https://kicktab.app"),
-  openGraph: {
-    type: "website",
-    siteName: "KickTab",
-    locale: "ko_KR",
-    title: "KickTab - 해외 축구의 모든 순간, 한 탭에서",
-    description: "해외 축구 경기 일정·결과·순위·뉴스를 한 곳에서 확인하세요.",
+  metadataBase: new URL(SITE_ORIGIN),
+  openGraph: { type: "website", siteName: SITE_NAME, locale: "ko_KR", title: HOME_TITLE, description: HOME_DESCRIPTION },
+  twitter: { card: "summary_large_image", title: HOME_TITLE, description: HOME_DESCRIPTION },
+  verification: {
+    google: process.env.GOOGLE_SITE_VERIFICATION || undefined,
+    other: process.env.NAVER_SITE_VERIFICATION
+      ? { "naver-site-verification": process.env.NAVER_SITE_VERIFICATION }
+      : undefined,
   },
-  twitter: { card: "summary_large_image" },
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

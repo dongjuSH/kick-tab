@@ -11,12 +11,12 @@ import { cx } from "@/components/ui/cx";
 import { FavoriteTeamButtons } from "@/features/favorites/FavoriteTeamButtons";
 import { useFavorites } from "@/features/favorites/useFavorites";
 import { isApiError } from "@/lib/api/errors";
-import { useHydrated } from "@/lib/hooks/useHydrated";
 import type { MatchSummary, TeamRef } from "@/lib/api/types";
 import { formatKstMonthDayTime, formatKstTime, formatShortDate } from "@/lib/format/kst";
 import { teamName } from "@/lib/format/match";
 import { DateBar, type DateAvailability } from "./DateBar";
 import { competitionsQuery, favoriteScheduleQuery, fixtureAvailabilityQuery, fixturesByDateQuery, teamScheduleQuery } from "./queries";
+import { periodKey as periodKeyOf, rowAvailability } from "./model";
 import { ScheduleNotice, failedNames } from "./ScheduleNotice";
 import { defaultMatchDate, nearestMatchDate, useScheduleParams } from "./useScheduleParams";
 
@@ -67,7 +67,6 @@ function UpdatedAt({ value, checkedAt }: { value: string | null | undefined; che
  * result, a failed lookup and an incomplete (partly failed) lookup each read differently.
  */
 export function ScheduleSection() {
-  const hydrated = useHydrated();
   const params = useScheduleParams();
   const favorites = useFavorites();
   const [resetKey, setResetKey] = useState(0);
@@ -88,9 +87,7 @@ export function ScheduleSection() {
   const dateState = (day: string, ids: readonly number[]): DateAvailability => {
     const row = coveredDates.get(day);
     if (!row || availability.isError) return availability.isPending ? "pending" : "unknown";
-    const any = (values: readonly number[]) => values.some((id) => !ids.length || ids.includes(id));
-    const exists = any(row.competitionIds);
-    return any(row.unknownCompetitionIds) ? (exists ? "partial" : "unknown") : exists ? "ready" : "empty";
+    return rowAvailability(row, ids);
   };
   const dates = new Map(periodDates.map((day) => [day, dateState(day, params.competitions)]));
   // Narrowing keeps the same period: only its dates where a chosen competition plays (or is
@@ -132,7 +129,7 @@ export function ScheduleSection() {
     enabled: !teamMode && period !== undefined && date !== null && dateInRange,
   });
   // The team view uses the same common period: a changed period fetches it again (Codex N5).
-  const periodKey = `${today}|${period?.start ?? ""}|${period?.end ?? ""}`;
+  const periodKey = periodKeyOf(today, period);
   const byTeam = useQuery({
     ...teamScheduleQuery(params.team ?? 0, periodKey),
     enabled: teamMode && !availability.isPending,
@@ -375,10 +372,6 @@ export function ScheduleSection() {
   }
 
   const live = visible.some((m) => m.status === "live");
-
-  // Competitions and favourite teams are shared caches (FavoriteSchedule may fetch them
-  // before this boundary hydrates): keep the server's placeholder until hydration ends.
-  if (!hydrated) return <SectionSkeleton />;
 
   return (
     <section

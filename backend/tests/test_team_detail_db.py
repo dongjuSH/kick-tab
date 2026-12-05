@@ -185,6 +185,57 @@ def test_a_failed_refresh_keeps_the_last_official_list(session, client, monkeypa
     assert row.fetched_at == stale and row.last_failed_at is not None
 
 
+def test_a_server_render_reads_the_stored_list_without_the_provider(session, client, monkeypatch):
+    """10 SEO B: with the stored-only header a stale list is served as stored and no request
+    is made (the provider factory fails the test if called); a browser call still refreshes."""
+    from app.api.routes import teams
+
+    payload = [_form_row(1, 39, "Premier League", CITY, 42, (2, 1), "home")]
+    stale = datetime.now(UTC) - timedelta(days=8)
+    session.merge(TeamForm(team_id=CITY, payload=payload, fetched_at=stale))
+    session.flush()
+
+    def no_provider():
+        raise AssertionError("a server render must not reach the provider")
+
+    monkeypatch.setattr(teams, "view_client", no_provider)
+    stored = client.get(f"/api/v1/teams/{CITY}", headers={"X-KickTab-Stored-Only": "1"})
+    assert stored.status_code == 200
+    assert [m["fixtureId"] for m in stored.json()["data"]["recent"]] == [990_001]
+    assert session.get(TeamForm, CITY).last_failed_at is None  # nothing was tried
+    _failing_provider(monkeypatch)
+    client.get(f"/api/v1/teams/{CITY}")
+    assert session.get(TeamForm, CITY).last_failed_at is not None  # the browser path still asks
+
+
+def test_server_render_reads_never_reach_the_provider(session, client, monkeypatch):
+    """Every API a B server render reads, with the provider factories failing on use."""
+    from app.api.routes import matches, teams
+
+    def no_provider():
+        raise AssertionError("a server render must not reach the provider")
+
+    monkeypatch.setattr(teams, "view_client", no_provider)
+    monkeypatch.setattr(matches, "view_client", no_provider)
+    stored = {"X-KickTab-Stored-Only": "1"}
+    from app.core.kst import kst_today
+
+    today = kst_today().isoformat()
+    always = [
+        f"/api/v1/teams/{CITY}", f"/api/v1/teams/{CITY}/fixtures", f"/api/v1/teams/{CITY}/squad",
+        f"/api/v1/teams/{CITY}/season-stats", f"/api/v1/teams/{CITY}/transfers",
+        f"/api/v1/news?team={CITY}", "/api/v1/news", "/api/v1/standings?league=39",
+        "/api/v1/standings/summary", "/api/v1/player-rankings?league=39&type=goals",
+        "/api/v1/competitions", "/api/v1/seasons", f"/api/v1/fixtures?date={today}",
+        f"/api/v1/fixtures/availability?today={today}",
+    ]
+    for path in always:
+        assert client.get(path, headers=stored).status_code == 200, path
+    # Stages without data yet may answer 404/503, but never by asking the provider.
+    knockouts = client.get("/api/v1/knockouts?league=2&stage=r16", headers=stored)
+    assert knockouts.status_code in (200, 404, 503)
+
+
 def test_never_read_falls_back_to_stored_matches_oldest_first(session, client, monkeypatch):
     row = session.get(TeamForm, CITY)
     if row is not None:

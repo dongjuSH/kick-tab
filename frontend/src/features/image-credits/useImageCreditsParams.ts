@@ -3,17 +3,9 @@
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback } from "react";
 
-/** URL conditions that were given but cannot be used (never replaced by "all" or page 1). */
-export type InvalidCondition = "q" | "player" | "page";
+import { parseImageCreditsUrl } from "./url";
 
-const SEARCH_MAX = 40;
-const ID_MAX = 2_147_483_647;
-
-/** A positive integer, null when the parameter is absent or empty, NaN when unreadable. */
-function positive(value: string | null): number | null {
-  if (value === null || value === "") return null;
-  return /^[1-9]\d{0,9}$/.test(value) ? Number(value) : Number.NaN;
-}
+export type { InvalidCondition } from "./url";
 
 type Change = Partial<{ q: string | null; player: number | null; page: number }>;
 
@@ -28,14 +20,7 @@ export function useImageCreditsParams() {
   const router = useRouter();
   const pathname = usePathname();
 
-  const q = (params.get("q") ?? "").trim();
-  const rawPlayer = positive(params.get("player"));
-  const player = rawPlayer !== null && rawPlayer > ID_MAX ? Number.NaN : rawPlayer;
-  const page = positive(params.get("page"));
-  const invalid: InvalidCondition[] = [];
-  if (q.length > SEARCH_MAX) invalid.push("q");
-  if (Number.isNaN(player)) invalid.push("player");
-  if (Number.isNaN(page)) invalid.push("page");
+  const state = parseImageCreditsUrl((key) => params.get(key));
 
   const update = useCallback(
     (change: Change) => {
@@ -53,10 +38,7 @@ export function useImageCreditsParams() {
   const reset = useCallback(() => router.push(pathname, { scroll: false }), [pathname, router]);
 
   return {
-    q: q && q.length <= SEARCH_MAX ? q : null,
-    player: player === null || Number.isNaN(player) ? null : player,
-    page: page === null || Number.isNaN(page) ? 1 : page,
-    invalid,
+    ...state,
     update,
     reset,
   };

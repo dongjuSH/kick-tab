@@ -34,22 +34,24 @@ function loader(mocks = {}, globals = {}) {
   return load;
 }
 
-/** useStandingsParams with a fixed URL; returns the hook, pushed URLs and replaced URLs. */
+/** useStandingsParams with a fixed URL; returns the hook, pushed URLs, router-replaced URLs
+ * (with their options) and bare history changes (none expected, SEO C). */
 function paramsFor(search) {
   const pushed = [];
   const replaced = [];
+  const history = [];
   const load = loader(
     {
       "next/navigation": {
         useSearchParams: () => new URLSearchParams(search),
-        useRouter: () => ({ push: (url) => pushed.push(url) }),
+        useRouter: () => ({ push: (url) => pushed.push(url), replace: (url, options) => replaced.push({ url, options }) }),
         usePathname: () => "/standings",
       },
       react: { ...React, useCallback: (fn) => fn },
     },
-    { window: { history: { replaceState: (_s, _t, url) => replaced.push(url) } } },
+    { window: { history: { replaceState: (_s, _t, url) => history.push(url) } } },
   );
-  return { params: load("@/features/standings/useStandingsParams").useStandingsParams(), pushed, replaced };
+  return { params: load("@/features/standings/useStandingsParams").useStandingsParams(), pushed, replaced, history };
 }
 
 test("defaults: Premier League, current season, goals", () => {
@@ -58,13 +60,16 @@ test("defaults: Premier League, current season, goals", () => {
 });
 
 test("a season change keeps league and ranking type; the type only replaces the entry", () => {
-  const { params, pushed, replaced } = paramsFor("league=78&season=2026&type=saves");
+  const { params, pushed, replaced, history } = paramsFor("league=78&season=2026&type=saves");
   params.select({ season: 2025 });
   assert.equal(pushed.at(-1), "/standings?league=78&season=2025&type=saves");
   params.select({ league: 61 });
   assert.equal(pushed.at(-1), "/standings?league=61&season=2026&type=saves");
   params.selectType("red");
-  assert.equal(replaced.at(-1), "/standings?league=78&season=2026&type=red");
+  // Through the router, so the page metadata follows the type (SEO C, Codex design review);
+  // no Back step and the scroll position stays.
+  assert.equal(JSON.stringify(replaced.at(-1)), JSON.stringify({ url: "/standings?league=78&season=2026&type=red", options: { scroll: false } }));
+  assert.deepEqual(history, []);
   assert.equal(pushed.length, 2);
 });
 

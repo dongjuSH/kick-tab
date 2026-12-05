@@ -92,7 +92,7 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `router.py` | `/api/v1` 라우터 묶음, 모든 변경 요청에 CSRF 검사 |
-| `deps.py` | CSRF(헤더·Origin) 검사, 클라이언트별·전체 요청 제한 `RateLimit` |
+| `deps.py` | CSRF(헤더·Origin) 검사, 클라이언트별·전체 요청 제한 `RateLimit`, 저장 데이터 전용 요청 판정(`X-KickTab-Stored-Only`, 서버 렌더링) |
 | `auth.py` | 로그인 쿠키(`kt_access`·`kt_refresh`) 읽기·쓰기, 현재 회원 확인 |
 | `errors.py` | 공통 오류 형식, 예외 처리기(미처리 예외는 500, 로그에 내용 미노출) |
 
@@ -105,6 +105,8 @@ apps/
 | `results.py` | 지난 경기(시즌·대회·팀·페이지) |
 | `standings.py` | 리그 순위, 메인 간소 순위, 선수 순위, UEFA 토너먼트 대진 |
 | `teams.py` | 팀 탐색 목록, 팀 상세(개요·경기·선수단·시즌 기록·이적) |
+| `page_status.py` | 페이지 존재 확인(`/page-status`, 팀·경기·순위 — 각 페이지 API와 같은 규칙, 프런트 Proxy가 렌더링 전에 404·503 결정) |
+| `sitemap.py` | 사이트맵 목록(`/sitemap`, DB 전용 일괄 조회 — 공개 팀, 표가 있는 대회×시즌, 보이는 기록 종류, 저장 경기가 있는 UEFA 단계, 팀 목록 미수집은 `partial`, DB 오류 503) |
 | `images.py` | 엠블럼·국기·선수 사진 파일 제공(우리 주소, 디스크 캐시, 내린 파일 거부) |
 | `image_credits.py` | 이미지 출처 목록·선수 검색 후보 |
 | `top_matches.py` | 이번 주 TOP 5 공개 결과·공개 버전 |
@@ -251,7 +253,9 @@ apps/
 | `test_results_db.py` | 지난 경기 |
 | `test_standings.py`, `test_standings_db.py` | 리그 순위·선수 순위 |
 | `test_teams_rules.py`, `test_teams_db.py` | 팀 탐색 |
-| `test_team_detail.py`, `test_team_detail_db.py` | 팀 상세·이적 |
+| `test_team_detail.py`, `test_team_detail_db.py` | 팀 상세·이적, 서버 렌더링 조회가 공급사를 부르지 않음 |
+| `test_page_status.py`, `test_page_status_db.py` | 페이지 존재 확인(오류 503, 형식 오류, 각 페이지 API와 같은 결과) |
+| `test_sitemap.py`, `test_sitemap_db.py` | 사이트맵 목록(오류 503·partial, 목록과 각 페이지 API 양방향 일치) |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
 | `test_images.py`, `test_images_db.py`, `test_player_photos.py` | 이미지 저장·제공·내리기, 출처 목록·검색, 사진 대조·라이선스 판정 |
@@ -262,7 +266,8 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `package.json`, `package-lock.json` | 스크립트(`dev`·`build`·`lint`·`test`·`gen:api`)와 의존성 |
+| `package.json`, `package-lock.json` | 스크립트(`dev`·`build`·`lint`·`test`·`test:render`·`gen:api`)와 의존성 |
+| `src/proxy.ts` | 팀·경기·순위 주소를 렌더링 전에 확인 — 없는 주소 404, 백엔드 오류·시간 초과 503(`Retry-After`, 짧은 안내 HTML), 라우터 미리 불러오기는 제외 |
 | `next.config.ts` | Next 설정, `/api/*`를 백엔드로 보내는 같은 출처 연결 |
 | `scripts/gen-api.mjs` | 백엔드 OpenAPI로 `src/lib/api/schema.d.ts` 생성 |
 | `tsconfig.json`, `eslint.config.mjs`, `postcss.config.mjs`, `.gitignore`, `AGENTS.md` | TypeScript·ESLint·Tailwind 설정, 에이전트 안내 |
@@ -271,12 +276,12 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `layout.tsx`, `providers.tsx`, `globals.css` | 전체 틀(헤더·본문·푸터), 데이터 조회 클라이언트, 색·글자 토큰과 공용 스타일 |
-| `page.tsx` | `/` 메인 — 경기 일정·관심 팀·주요 뉴스·리그 순위 |
+| `layout.tsx`, `providers.tsx`, `globals.css` | 전체 틀(헤더·본문·푸터)·사이트 기본 메타데이터(제목 틀 `| 킥탭`, 소유 확인 태그), 데이터 조회 클라이언트, 색·글자 토큰과 공용 스타일 |
+| `page.tsx` | `/` 메인 — 경기 일정·관심 팀·주요 뉴스·리그 순위(관심 팀 외 서버 렌더링) |
 | `results/page.tsx` | `/results` 지난 경기 |
-| `standings/page.tsx` | `/standings` 리그 순위 |
+| `standings/page.tsx` | `/standings` 리그 순위(주소의 대회·시즌·단계·기록 종류로 서버 렌더링) |
 | `teams/page.tsx` | `/teams` 팀 탐색 |
-| `teams/[id]/page.tsx` | `/teams/[id]` 팀 상세 |
+| `teams/[id]/page.tsx` | `/teams/[id]` 팀 상세(팀 정보·경기 탭 서버 렌더링) |
 | `matches/[id]/page.tsx` | `/matches/[id]` 경기 상세 |
 | `mypage/page.tsx` | `/mypage` 마이페이지 |
 | `login`·`signup`·`password-reset/page.tsx` | 로그인·회원가입·비밀번호 찾기 |
@@ -284,7 +289,10 @@ apps/
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
 | `image-credits/page.tsx` | `/image-credits` 이미지 출처(권리 안내·선수 사진 출처·검색) |
 | `not-found.tsx`, `favicon.ico` | 없는 주소 안내, 파비콘 |
-| `opengraph-image.png`, `opengraph-image.alt.txt` | 링크 공유 미리보기 이미지(1200×630, 카카오톡·메신저), 대체 문구 — 주소는 `layout.tsx`의 `metadataBase` 기준 |
+| `opengraph-image.png`, `opengraph-image.alt.txt` | 링크 공유 미리보기 이미지(1200×630, 카카오톡·메신저), 대체 문구 — 주소는 `layout.tsx`의 `metadataBase` 기준, 페이지 메타데이터(`pageMetadata`)도 같은 이미지를 명시 |
+| `robots.ts`, `sitemap.xml/route.ts` | `/robots.txt`(전체 허용 + 사이트맵 주소), `/sitemap.xml`(백엔드 목록으로 만들고 1시간 보관, 목록이 없으면 503) |
+
+각 페이지는 `generateMetadata` 또는 `metadata`로 제목·설명·canonical·색인 여부를 정한다(SEO C, guide §10.6 'C 구현').
 
 ### `src/components/ui/` 기본 부품
 
@@ -327,22 +335,22 @@ apps/
 
 | 폴더 | 파일 | 기능 |
 | --- | --- | --- |
-| `schedule/` | `ScheduleSection.tsx`, `DateBar.tsx`, `ScheduleNotice.tsx`, `useScheduleParams.ts`, `queries.ts` | 메인 경기 일정 — 날짜 막대, 대회 필터, 팀 일정, 안내 상자, URL 조건, 조회 |
+| `schedule/` | `ScheduleSection.tsx`, `DateBar.tsx`, `ScheduleNotice.tsx`, `useScheduleParams.ts`, `model.ts`, `queries.ts` | 메인 경기 일정 — 날짜 막대, 대회 필터, 팀 일정, 안내 상자, URL 조건, 서버·브라우저 공통 날짜 규칙, 조회 |
 | `favorites/` | `FavoriteSchedule.tsx` | 메인 관심 팀 패널(팀 칩·가까운 경기) |
 | | `FavoriteStar.tsx`, `FavoriteToggle.tsx`, `FavoriteTeamButtons.tsx` | 경기·팀 카드 별, 팀 상세 등록 버튼, 검색 아래 관심 팀 버튼 |
 | | `store.ts`, `useFavorites.ts`, `nextMatches.ts` | 비회원(브라우저 5팀)·회원(서버 10팀) 관심 팀 상태, 팀별 다음 경기 선택 |
-| `news/` | `MainNews.tsx`, `OriginalRedirect.tsx` | 메인 주요 뉴스, 원문 이동 |
+| `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx` | 경기 상세 조립, 상단 점수판, 연기·중단 안내 |
 | | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 4탭(타임라인·통계·라인업·평점), 상대 전적, 이벤트 아이콘 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
 | | `model.ts`, `queries.ts` | 표기 규칙, 조회 |
-| `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `queries.ts` | 지난 경기 화면, URL 조건, 조회 |
+| `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `url.ts`, `queries.ts` | 지난 경기 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |
 | `standings/` | `StandingsSection.tsx`, `StandingsTable.tsx`, `LeaguePhaseTable.tsx`, `KnockoutStage.tsx`, `PlayerRankings.tsx` | 리그 순위 화면, 리그 순위표, UEFA 리그 페이즈, 토너먼트 대진, 선수 순위 |
 | | `MainStandings.tsx`, `ChipRow.tsx`, `StageTabs.tsx` | 메인 간소 순위, 대회 칩 줄, UEFA 단계 탭 |
-| | `model.ts`, `useStandingsParams.ts`, `useCompetitionLabel.ts`, `queries.ts` | 구간·표기 규칙, URL 조건, 대회명, 조회 |
-| `teams/` | `TeamsSection.tsx`, `useTeamsParams.ts`, `queries.ts` | 팀 탐색 화면, URL 조건, 조회 |
-| `image-credits/` | `ImageCreditsSection.tsx`, `useImageCreditsParams.ts`, `queries.ts` | 이미지 출처 화면(안내 카드·선수 검색·출처 표/목록), URL 조건, 조회 |
+| | `model.ts`, `useStandingsParams.ts`, `useCompetitionLabel.ts`, `queries.ts` | 구간·표기 규칙·주소 해석(서버 공통), URL 조건, 대회명, 조회 |
+| `teams/` | `TeamsSection.tsx`, `useTeamsParams.ts`, `url.ts`, `queries.ts` | 팀 탐색 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |
+| `image-credits/` | `ImageCreditsSection.tsx`, `useImageCreditsParams.ts`, `url.ts`, `queries.ts` | 이미지 출처 화면(안내 카드·선수 검색·출처 표/목록), URL 조건, 조회 |
 | `team-detail/` | `TeamDetail.tsx`, `TeamMatches.tsx`, `SquadTable.tsx`, `SeasonRecords.tsx`, `TeamNews.tsx` | 팀 상세 조립, 경기, 선수단 표, 시즌 기록·이적, 팀 뉴스 |
 | | `model.ts`, `queries.ts` | 정렬·표기 규칙, 조회 |
 | `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |
@@ -356,7 +364,11 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `api/client.ts`, `api/errors.ts` | API 호출(CSRF 헤더·세션 갱신 후 재시도), 오류 변환 |
+| `api/client.ts`, `api/errors.ts` | API 호출(CSRF 헤더·세션 갱신 후 재시도, 서버에서는 `server-get.ts`로), 오류 변환 |
+| `api/server-get.ts` | 서버 렌더링 조회 — GET만, 저장 데이터 전용 헤더, 쿠키 없음, 캐시 없음, 3초 시간 초과는 503, 한 렌더링 안에서 같은 주소는 1회(React `cache` — 메타데이터·본문 공유) |
+| `seo/metadata.ts`, `seo/indexing.ts`, `seo/reads.ts`, `seo/sitemap.ts` | 페이지 메타데이터 공통(제목·설명·OG·Twitter·canonical·noindex), 주소별 canonical·색인 규칙, 메타데이터용 저장 데이터 읽기(실패는 null), 사이트맵 주소·XML·보관 규칙 |
+| `api/query-client.ts`, `api/ServerData.tsx`, `api/search-params.ts` | 조회 클라이언트 설정, 서버 조회 결과(실패 포함)를 브라우저 캐시로 넘기기·서버 기준 오늘 날짜, 페이지 주소 값 읽기 |
+| `page-check.ts` | Proxy가 확인할 주소 규칙(형식이 틀린 id는 바로 404) |
 | `api/query-keys.ts` | 조회 캐시 키 규칙 |
 | `api/schema.d.ts`, `api/types.ts` | 백엔드에서 생성한 타입, 자주 쓰는 타입 이름 |
 | `format/kst.ts`, `format/match.ts` | 한국 시간 표기, 경기 표기(팀명·대회명·스코어·상태) |
@@ -382,6 +394,9 @@ apps/
 | `legal.test.mjs` | 실제 `content/legal` 문서를 문서 페이지 해석기로 읽어 조항·표·중첩 목록 확인 |
 | `analytics.test.mjs` | GA 주소 정제·페이지 조회와 이벤트 주소, GPC·거부·재허용·다른 탭·제목 대기 중 설정 변경, 수집 요청 차단 |
 | `human-check.test.mjs` | 인증번호 요청의 Turnstile 확인 흐름(스크립트 재시도, 화면 이탈 정리, 늦은 응답 무시) |
+| `server-render.test.mjs` | 서버 렌더링 규칙(주소 확인, 메인 기본 날짜, 순위 주소, 서버 조회 헤더, 실패 전달) |
+| `seo.test.mjs` | SEO C 규칙(주소별 canonical·색인, 제목·OG·공유 이미지, 사이트맵 주소·XML·보관 캐시, 검색봇 목록) |
+| `server-render/run.mjs` | 운영 빌드 통합 확인(`npm run build` 뒤 `npm run test:render`, 로컬 백엔드 필요) — 사람·Googlebot·Yeti HTML 내용, 404·503·시간 초과, 영역별 오류, 쿠키·저장 전용 헤더, SEO C(봇 `<head>` 메타데이터·noindex·조회 1회·실패 대체·JSON-LD·robots·사이트맵 전 주소 확인) |
 
 ## 문서 `docs/`
 

@@ -7,10 +7,11 @@ so one failing area never hides the others.
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, Path, Query, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import stored_only
 from app.api.errors import ApiError
 from app.config import settings
 from app.core.kst import kst_date, kst_today
@@ -145,13 +146,14 @@ def _not_collected(area: str) -> ApiError:
 
 
 @router.get("/teams/{team_id}")
-def read_team(db: Db, team_id: TeamId) -> TeamOverviewResponse:
+def read_team(db: Db, team_id: TeamId, request: Request) -> TeamOverviewResponse:
     """TEAM-001: identity, league standing, coach, venue and the last five official results.
     The results come from the team's official matches cached for head-to-head (`team_forms`,
     friendlies excluded, 06 개선 2026-11-20): read again from the provider only when a newer
     stored result exists or the list is 7 days old (1 request, 2 when widened; a failure keeps
     the last list and waits 5 minutes). Never read → the stored supported-competition matches.
-    A missing part is marked on its own and never hides the rest of the page."""
+    A missing part is marked on its own and never hides the rest of the page. A server render
+    (stored-only header, 10 SEO B) reads the stored list without asking the provider."""
     access = _access(db, team_id)
     league_id = access.league.id
     team, season = access.team, settings.current_season
@@ -192,7 +194,7 @@ def read_team(db: Db, team_id: TeamId) -> TeamOverviewResponse:
             standing=standing,
             coach=coach,
             venue=venue,
-            recent=_recent(db, team_id),
+            recent=_recent(db, team_id, supplement=not stored_only(request)),
         )
     )
 
@@ -201,9 +203,10 @@ def _team_name(team: Team) -> TeamName:
     return TeamName(id=team.id, name_ko=team.name_ko, name_en=team.name_en)
 
 
-def _recent(db: Session, team_id: int) -> list[RecentMatch]:
+def _recent(db: Session, team_id: int, *, supplement: bool = True) -> list[RecentMatch]:
     """The last five official results, oldest first (see `read_team`)."""
-    ensure_form(db, team_id, datetime.now(UTC), view_client)
+    if supplement:
+        ensure_form(db, team_id, datetime.now(UTC), view_client)
     form = detail.official_form(db, team_id)
     if form is None:
         return [
