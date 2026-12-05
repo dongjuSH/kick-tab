@@ -289,7 +289,7 @@ apps/
 | `news/original/page.tsx` | 뉴스 원문 확인 후 이동 |
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
 | `image-credits/page.tsx` | `/image-credits` 이미지 출처(권리 안내·선수 사진 출처·검색) |
-| `not-found.tsx`, `favicon.ico` | 없는 주소 안내, 파비콘 |
+| `not-found.tsx`, `favicon.ico`, `icon.png`, `apple-icon.png` | 없는 주소 안내, 파비콘(ICO 16·32px 탭용, PNG 192px 검색 결과 사이트 아이콘, 180px iOS 홈 화면 — 같은 승인 디자인) |
 | `opengraph-image.png`, `opengraph-image.alt.txt` | 링크 공유 미리보기 이미지(1200×630, 카카오톡·메신저), 대체 문구 — 주소는 `layout.tsx`의 `metadataBase` 기준, 페이지 메타데이터(`pageMetadata`)도 같은 이미지를 명시 |
 | `robots.ts`, `sitemap.xml/route.ts` | `/robots.txt`(전체 허용 + 사이트맵 주소), `/sitemap.xml`(백엔드 목록으로 만들고 1시간 보관, 목록이 없으면 503) |
 
