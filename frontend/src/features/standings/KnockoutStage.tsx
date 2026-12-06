@@ -19,6 +19,8 @@ const STATE: Record<KnockoutTie["state"], { label: string; tone: BadgeTone }> = 
   live: { label: "진행 중", tone: "live" },
   scheduled: { label: "예정", tone: "neutral" },
   undecided: { label: "예정 · 대진 미정", tone: "neutral" },
+  // A leg left unclear by the provider (match status "확인 필요"), same grey as its badge.
+  unknown: { label: "확인 필요", tone: "neutral" },
 };
 
 /**

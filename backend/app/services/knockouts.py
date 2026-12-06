@@ -38,7 +38,7 @@ ROUNDS: dict[Stage, str] = {
 }
 TIES: dict[Stage, int] = {"playoff": 8, "r16": 8, "qf": 4, "sf": 2, "final": 1}
 
-TieState = Literal["finished", "live", "scheduled", "undecided"]
+TieState = Literal["finished", "live", "scheduled", "undecided", "unknown"]
 
 
 @dataclass
@@ -74,6 +74,10 @@ class Tie:
             return "finished"
         if any(leg.fixture.status == "live" for leg in self.legs):
             return "live"
+        # A leg whose state the provider left unclear (e.g. a live code long after kickoff,
+        # LIVE_MAX_AGE) is not "예정": the tie says "확인 필요" like the leg (Codex N4).
+        if any(leg.fixture.status == "unknown" for leg in self.legs):
+            return "unknown"
         if self.home.team is None and self.away.team is None and self.home.winner_of is None \
                 and self.away.winner_of is None:
             return "undecided"

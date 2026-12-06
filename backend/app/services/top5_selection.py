@@ -43,7 +43,14 @@ from app.models.top_matches import Top5Attempt, Top5Publication, Top5Week, Weekl
 from app.notifications.discord import Top5DelayNotice, notify_top5_delay
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.providers.gemini import LlmError, generate_structured
-from app.services.fixtures import collection_period, overlaps, stored_seasons, sync_state
+from app.services.fixtures import (
+    FIXTURES_INTERVAL_MINUTES,
+    collection_failed,
+    collection_period,
+    overlaps,
+    stored_seasons,
+    sync_state,
+)
 from app.services.head_to_head import (
     EvidenceError,
     ensure_form,
@@ -77,8 +84,9 @@ REASON_MAX = 60
 FORBIDDEN_REASON_WORDS = ("관심 팀", "관심팀", "관심도", "국내 관심", "등록")
 # Compared without spaces, so "관심  팀" or "국내관심" are caught too.
 _FORBIDDEN_COMPACT = frozenset(w.replace(" ", "") for w in FORBIDDEN_REASON_WORDS)
-# The schedule must have been collected recently and completely (TOP-001 완전성).
-SCHEDULE_MAX_AGE = timedelta(minutes=90)
+# The schedule must have been collected recently and completely (TOP-001 완전성): about two
+# missed runs of the hourly `fixtures` job are tolerated (was 90 minutes for the 30-minute job).
+SCHEDULE_MAX_AGE = timedelta(minutes=FIXTURES_INTERVAL_MINUTES * 5 // 2)
 EVIDENCE_WORKERS = 4
 DB_WAIT_MS = 5_000
 # A scheduler fire may be up to a minute late (job misfire grace).
@@ -245,32 +253,38 @@ def window_end(week_start: date) -> datetime:
 
 def check_schedule(session: Session, now: datetime) -> None:
     """A failed or stale schedule collection is a failure, never "no candidates"."""
-    state = sync_state(session)
-    if state.never_synced:
+    if sync_state(session).never_synced:
         raise SelectionError("Schedule never collected")
-    if state.failed_competition_ids:
-        raise SelectionError(
-            f"Schedule incomplete: competitions {state.failed_competition_ids} failed"
-        )
     # Only the competition seasons the `fixtures` job refreshes (those that can play in its
-    # collection period, not the longer display period) must be fresh. A cup whose stored
-    # season ends before the period (Copa del Rey 2026 ends 11-18 until its next round is
+    # collection period, not the longer display period) must be complete and fresh. A cup whose
+    # stored season ends before the period (Copa del Rey 2026 ends 11-18 until its next round is
     # announced) is not fetched any more and must not block the week (00, 2026-11-23: attempt
-    # 4346 failed on it).
+    # 4346 failed on it) - neither by its age nor by a failure mark left from when it was still
+    # fetched, which no later run clears (Codex N3, 2026-12-06).
     start, end = collection_period(session, kst_date(now)).bounds()
     stored = stored_seasons(session, start, end)
-    refreshed = [
-        row.fixtures_synced_at
+    # The same seasons the job fetches: available ones of active competitions (Codex N7 - an
+    # inactive competition is never collected, so its marks would block the week for good).
+    rows = [
+        row
         for row in session.scalars(
-            select(CompetitionSeason).where(
+            select(CompetitionSeason)
+            .join(Competition, Competition.id == CompetitionSeason.competition_id)
+            .where(
                 CompetitionSeason.season == settings.current_season,
                 CompetitionSeason.availability == "available",
+                Competition.active,
             )
         )
         if overlaps(row, start, end, stored)
     ]
+    failed = sorted({row.competition_id for row in rows if collection_failed(row)})
+    if failed:
+        raise SelectionError(f"Schedule incomplete: competitions {failed} failed")
+    refreshed = [row.fixtures_synced_at for row in rows]
     if not refreshed or any(at is None or now - at > SCHEDULE_MAX_AGE for at in refreshed):
-        raise SelectionError("Schedule not refreshed within 90 minutes")
+        minutes = int(SCHEDULE_MAX_AGE.total_seconds() // 60)
+        raise SelectionError(f"Schedule not refreshed within {minutes} minutes")
 
 
 def candidate_rows(session: Session, week_start: date):
