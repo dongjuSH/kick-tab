@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import and_, case, or_, select
+from sqlalchemy import and_, case, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -389,6 +389,26 @@ def _followed_live(now: datetime):
         Fixture.status.in_(("scheduled", "unknown"))
         & Fixture.kickoff_at.between(now - LIVE_LAG, now),
     )
+
+
+def expire_unconfirmed_live(session: Session, now: datetime) -> int:
+    """Store as `unknown` a live row the live job no longer follows: kickoff outside the
+    in-play span and no live-list confirmation within LIVE_CONFIRMED. Without an external
+    request - such a row gets no answer that would correct it (1570410 stayed live after its
+    hold ended, 2026-12-06; Codex: a failed or missed read must not leave it live either).
+    Only the status changes (score, provider code and `synced_at` stay), and the condition is
+    checked on the row as updated, so a confirmation committed meanwhile is kept."""
+    result = session.execute(
+        update(Fixture)
+        .where(
+            Fixture.status == "live",
+            not_(Fixture.kickoff_at.between(now - LIVE_MAX_AGE, now + LIVE_EARLY)),
+            Fixture.synced_at < now - LIVE_CONFIRMED,
+        )
+        .values(status="unknown")
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount
 
 
 def live_targets(session: Session, now: datetime) -> list[int]:

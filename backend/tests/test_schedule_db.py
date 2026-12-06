@@ -21,6 +21,7 @@ from app.providers.api_football import ApiFootballClient
 from app.providers.api_quota import MemoryQuota
 from app.services.fixtures import (
     collection_period,
+    expire_unconfirmed_live,
     fixtures_on,
     live_targets,
     needs_live_sync,
@@ -640,20 +641,24 @@ def test_a_live_code_long_after_kickoff_is_not_in_play(session):
     assert status() == "live"
     assert fid in live_targets(session, later + timedelta(minutes=9))
     assert fid not in live_targets(session, later + timedelta(minutes=11))
+    # Past the hold a read is no longer held: "확인 필요", and no longer followed.
+    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=70)],
+                          later + timedelta(minutes=11))
+    assert status() == "unknown"
+    assert fid not in live_targets(session, later + timedelta(minutes=11, seconds=1))
     # Codex N9: when one answer repeats the id, the last item (here the final whistle) decides,
     # not the hold an earlier pause item of the same id asked for.
+    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=71)],
+                          later + timedelta(minutes=12), listed_live=True)
+    assert status() == "live"
     store_fixture_records(
         session,
         [item(32, kickoff, "INT", goals=(0, 0)), item(32, kickoff, "FT", goals=(1, 0))],
-        later + timedelta(minutes=2),
+        later + timedelta(minutes=13),
     )
     assert status() == "finished"
     assert session.scalar(text("SELECT status_short_raw FROM fixtures WHERE id = :id"),
                           {"id": fid}) == "FT"
-    # Past those minutes without a new confirmation it goes back to "확인 필요".
-    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=70)],
-                          later + timedelta(minutes=11))
-    assert status() == "unknown"
 
     # Codex N1: a live code for a kickoff still ahead is a broken answer, not a live match...
     upsert_fixtures(session, [item(32, kickoff, "1H", goals=(0, 0))], kickoff - timedelta(days=2))
@@ -661,6 +666,42 @@ def test_a_live_code_long_after_kickoff_is_not_in_play(session):
     # ...and a live row already stored with a future kickoff is not followed until then.
     session.execute(text("UPDATE fixtures SET status = 'live' WHERE id = :id"), {"id": fid})
     assert not needs_live_sync(session, kickoff - timedelta(days=1))
+
+
+def test_a_live_row_no_longer_followed_is_stored_as_unknown(session):
+    """1570410 after deploy (2026-12-06): its hold ended with following, so no answer came to
+    correct it and it stayed live. The live job's minute check stores such a row as
+    "확인 필요" without an external request, whatever happened to the reads before."""
+    from app.sync.fixtures import _live_precheck
+
+    def row(fid):
+        session.flush()
+        return session.execute(
+            text("SELECT status, status_short_raw, goals_home, synced_at FROM fixtures"
+                 " WHERE id = :id"), {"id": BASE_ID + fid}
+        ).one()
+
+    now = datetime.now(UTC)
+    old = now - timedelta(days=2)
+    upsert_fixtures(session, [item(34, old, "INT", goals=(1, 0)),
+                              item(35, old, "INT", goals=(1, 0))], old + timedelta(hours=1))
+    upsert_fixtures(session, [item(36, now - timedelta(hours=1), "2H", goals=(0, 0))], now)
+    gone, held = now - timedelta(minutes=85), now - timedelta(minutes=5)
+    for fid, synced in ((34, gone), (35, held)):
+        session.execute(text("UPDATE fixtures SET synced_at = :t WHERE id = :id"),
+                        {"t": synced, "id": BASE_ID + fid})
+
+    _live_precheck(session, {})
+    # Out of following: "확인 필요", the provider code, score and last read kept.
+    assert tuple(row(34)) == ("unknown", "INT", 1, gone)
+    # Still held by a recent confirmation, and a match inside the in-play span: untouched.
+    assert row(35).status == "live"
+    assert row(36).status == "live"
+    # The hold ends exactly where following ends.
+    assert expire_unconfirmed_live(session, held + timedelta(minutes=10)) == 0
+    assert row(35).status == "live"
+    expire_unconfirmed_live(session, held + timedelta(minutes=10, microseconds=1))
+    assert row(35).status == "unknown"
 
 
 def test_a_live_confirmation_during_an_id_save_is_kept(session, monkeypatch):
