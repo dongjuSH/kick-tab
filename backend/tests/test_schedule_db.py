@@ -20,6 +20,7 @@ from app.models.reference import CompetitionSeason
 from app.providers.api_football import ApiFootballClient
 from app.providers.api_quota import MemoryQuota
 from app.services.fixtures import (
+    collection_period,
     fixtures_on,
     needs_live_sync,
     next_for_teams,
@@ -173,8 +174,9 @@ def test_fixtures_job_keeps_data_and_marks_failed_competition(session, monkeypat
 
 
 def period_rows(session):
-    """One schedule request per managed competition season that can play in the period."""
-    start, end = schedule_period(session).bounds()
+    """One schedule request per managed competition season that can play in the collection
+    period (not the longer display period)."""
+    start, end = collection_period(session).bounds()
     return [
         row for season in managed_seasons()
         for row in session.scalars(
@@ -305,7 +307,7 @@ def _after_every_stored_match(session, days):
     return max(last, kst_today()) + timedelta(days=days)
 
 
-def test_period_is_three_past_match_days_today_and_twenty_eight_ahead(session):
+def test_periods_three_past_match_days_today_and_all_or_twenty_eight_ahead(session):
     now = datetime.now(UTC)
     today = _after_every_stored_match(session, 60)
     yesterday = today - timedelta(days=1)
@@ -320,21 +322,36 @@ def test_period_is_three_past_match_days_today_and_twenty_eight_ahead(session):
         item(47, _at(today - timedelta(days=2), 13), "FT"),  # same day twice counts once
     ]
     rows += [item(50 + n, _at(today + timedelta(days=n)), "NS") for n in range(1, 30)]
+    # A far round (e.g. a later-announced knockout date) and a cancelled far match.
+    rows += [item(90, _at(today + timedelta(days=120)), "NS")]
+    rows += [item(91, _at(today + timedelta(days=150)), "Canc")]
     upsert_fixtures(session, rows, now)
     session.flush()
 
+    past = (today - timedelta(days=5), today - timedelta(days=2), yesterday)
+    ahead = [today + timedelta(days=n) for n in range(1, 30)]
+
+    # Display: every stored match day ahead, to the last one (cancelled days still left out).
     period = schedule_period(session, today)
-    ahead = [today + timedelta(days=n) for n in range(1, 29)]  # the 29th day is left out
-    assert period.dates == (
-        today - timedelta(days=5), today - timedelta(days=2), yesterday, today, *ahead
-    )
-    assert period.bounds() == (today - timedelta(days=5), today + timedelta(days=28))
+    assert period.dates == (*past, today, *ahead, today + timedelta(days=120))
+    assert period.bounds() == (today - timedelta(days=5), today + timedelta(days=120))
+
+    # Collection: the same start, cut after 28 match days (the 29th and the far day left out).
+    near = collection_period(session, today)
+    assert near.dates == (*past, today, *ahead[:28])
+    assert near.bounds() == (today - timedelta(days=5), today + timedelta(days=28))
 
     # A day without a match: no "today" entry, and the range still includes today.
     later = today + timedelta(days=40)
     empty = schedule_period(session, later)
-    assert later not in empty.dates and len(empty.dates) == 3
-    assert empty.end == today + timedelta(days=29) and empty.bounds()[1] == later
+    assert later not in empty.dates
+    assert empty.dates[:3] == (today + timedelta(days=27), today + timedelta(days=28),
+                               today + timedelta(days=29))
+    assert empty.end == today + timedelta(days=120)
+    after = today + timedelta(days=130)
+    gone = collection_period(session, after)
+    assert len(gone.dates) == 3 and gone.end == today + timedelta(days=120)
+    assert gone.bounds()[1] == after
 
 
 def test_team_schedule_covers_the_common_period(session):

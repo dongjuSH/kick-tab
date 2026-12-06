@@ -35,6 +35,31 @@ export function scheduleDate(
   return defaultMatchDate(barDates, period.today);
 }
 
+// Date bar drawing window (post-launch ⑤): at most 12 dates are in view (PC 736px row), so a
+// full row on each side of the view is drawn; arrow paging and touch flicks scroll into dates
+// that are already buttons while the next scroll event moves the window along.
+const DRAWN_BEFORE = 12;
+const DRAWN_AFTER = 24;
+
+/**
+ * Dates of the bar drawn as buttons: those around the first date in view (index `first`) and
+ * each kept date (selected, latest past, focused) with its neighbours, so the pressed date,
+ * the opening position and keyboard moves always have a real button. The rest of the period
+ * is drawn as empty boxes of the same width (the season's remaining match days, 100+).
+ */
+export function drawnDates(
+  dates: readonly string[],
+  first: number,
+  keep: readonly (string | null | undefined)[],
+): ReadonlySet<string> {
+  const drawn = new Set(dates.slice(Math.max(0, first - DRAWN_BEFORE), Math.max(0, first + DRAWN_AFTER)));
+  for (const date of keep) {
+    const index = date ? dates.indexOf(date) : -1;
+    if (index >= 0) for (const near of dates.slice(Math.max(0, index - 1), index + 2)) drawn.add(near);
+  }
+  return drawn;
+}
+
 /** Team view key part: a new day or common period reads the team's matches again. */
 export function periodKey(today: string, period: FixtureAvailability | undefined): string {
   return `${today}|${period?.start ?? ""}|${period?.end ?? ""}`;

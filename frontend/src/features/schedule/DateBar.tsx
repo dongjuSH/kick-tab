@@ -1,9 +1,11 @@
 "use client";
 
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { flushSync } from "react-dom";
 import { IconButton } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 import { parseIsoDate } from "@/lib/format/kst";
+import { drawnDates } from "./model";
 
 export type DateAvailability = "ready" | "empty" | "partial" | "unknown" | "pending";
 const DATE_STATUS = { unknown: "확인 필요", partial: "일부 확인" };
@@ -20,6 +22,12 @@ const DESKTOP_DAY_MIN = 60;
  * day and the selected one (today or the next match day) are both in view. Arrows (every
  * width) and touch scroll it one whole date at a time: the row always shows whole dates only
  * (2026-11-24), the arrows move by a full row and touch scrolling snaps to a date.
+ *
+ * The period runs to the season's end (post-launch ⑤, about 100+ match days): only the dates
+ * near the visible ones are drawn as buttons (`drawnDates`); the rest are empty boxes of the
+ * same width, so scroll positions, snapping and the arrows behave exactly as before while the
+ * server HTML and the DOM stay small. Left/Right move the focus one date, Home/End to the
+ * period's first/last date (each focus brings that date into view).
  */
 export function DateBar({
   dates,
@@ -50,6 +58,11 @@ export function DateBar({
   const [edges, setEdges] = useState({ start: true, end: false });
   const ready = dates.length > 0;
   const shown = dates.join(",");
+  const lastPast = dates.findLast((date) => date < today);
+  // First date in view (the row opens at the latest past match day) and the focused date.
+  const [first, setFirst] = useState(() => Math.max(0, lastPast ? dates.indexOf(lastPast) : 0));
+  const [focused, setFocused] = useState<string | null>(null);
+  const drawn = drawnDates(dates, first, [selected, lastPast, focused]);
 
   // Fit whole dates: PC as many 60px-or-wider dates as the row holds, phones five (four when
   // the row is 240px or less). A changed width keeps the same first date in view.
@@ -84,6 +97,20 @@ export function DateBar({
     // Only while on screen: a hidden (display: none) row reports 0.
     if (el.offsetParent !== null) lastLeft.current = el.scrollLeft;
     setEdges({ start: el.scrollLeft <= 1, end: el.scrollLeft + el.clientWidth >= el.scrollWidth - 1 });
+    if (cell.current.step) setFirst(Math.floor(el.scrollLeft / cell.current.step));
+  };
+
+  // A date moved to by the keyboard is drawn at once, then focused (focus scrolls it into view).
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const current = (event.target as HTMLElement).dataset.date;
+    const index = current ? dates.indexOf(current) : -1;
+    if (index < 0) return;
+    const next = { ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: dates.length - 1 }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    const target = dates[Math.min(dates.length - 1, Math.max(0, next))];
+    flushSync(() => setFocused(target));
+    row.current?.querySelector<HTMLElement>(`[data-date="${target}"]`)?.focus();
   };
 
   useLayoutEffect(() => {
@@ -131,8 +158,6 @@ export function DateBar({
     el.scrollTo({ left: Math.max(0, first * step),
       behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   };
-  const lastPast = dates.findLast((date) => date < today);
-
   return (
     // Arrows at both ends on every width. Mobile (Figma 234:9750): 32px arrow slots (44px
     // targets) and five dates 3px apart filling the row (four when the row is 240px or less);
@@ -146,8 +171,17 @@ export function DateBar({
         role="group"
         aria-label="경기 날짜 선택"
       >
-        <div ref={row} className="flex w-max gap-[3px] lg:gap-1">
+        <div
+          ref={row}
+          className="flex w-max gap-[3px] lg:gap-1"
+          onKeyDown={onKeyDown}
+          onFocus={(event) => setFocused((event.target as HTMLElement).dataset.date ?? null)}
+          onBlur={() => setFocused(null)}
+        >
           {dates.map((date) => {
+            if (!drawn.has(date)) {
+              return <span key={date} aria-hidden className="min-h-[52px] w-(--kt-day-width,60px) shrink-0 snap-start" />;
+            }
             const parts = parseIsoDate(date)!;
             const isSelected = date === selected;
             const state = availability.get(date);
@@ -159,6 +193,7 @@ export function DateBar({
                 type="button"
                 aria-pressed={isSelected}
                 aria-label={`${parts.month}월 ${parts.day}일 ${parts.weekday}요일${status ? ` · ${status}` : ""}`}
+                data-date={date}
                 data-last-past={date === lastPast ? "" : undefined}
                 onClick={() => onSelect(date)}
                 className={cx(

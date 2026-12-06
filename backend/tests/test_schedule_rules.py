@@ -7,7 +7,14 @@ import pytest
 from app.config import settings
 from app.models.fixture import Fixture
 from app.models.reference import CompetitionSeason
-from app.services.fixtures import SYNC_DELAY, SyncState, _score, covered, overlaps
+from app.services.fixtures import (
+    SEASON_LOAD_MAX_AGE,
+    SYNC_DELAY,
+    SyncState,
+    _score,
+    covered,
+    overlaps,
+)
 from app.services.match_status import map_status
 from app.services.news import InvalidCursor, decode_cursor, encode_cursor
 from app.services.news_classify import (
@@ -317,6 +324,29 @@ def test_covered_splits_a_range_at_the_job_window_edge():
     row.season_fixtures_failed_at = now + timedelta(minutes=1)
     assert covered(row, date(2026, 11, 13), date(2026, 12, 7))
     assert not covered(row, date(2026, 11, 13), date(2026, 12, 8))  # outside part failed
+
+
+def test_far_days_need_a_recent_season_load():
+    """Days past the 30-minute job's window are confirmed by the daily whole-season load only
+    while it is recent: a late load leaves the current season's far days unconfirmed, the job
+    window keeps its own rule, and a past season (loaded once, by hand) is not aged (⑤)."""
+    loaded = datetime(2026, 12, 6, 4, tzinfo=UTC)
+    row = CompetitionSeason(
+        competition_id=2, season=settings.current_season, availability="available",
+        fixtures_synced_at=loaded, fixtures_failed_at=None,
+        fixtures_window_start=date(2026, 12, 3), fixtures_window_end=date(2027, 1, 8),
+        season_fixtures_synced_at=loaded, season_fixtures_failed_at=None,
+    )
+    far = date(2027, 2, 17)
+    in_time = loaded + SEASON_LOAD_MAX_AGE
+    late = in_time + timedelta(minutes=1)
+    assert covered(row, far, far, in_time)
+    assert not covered(row, far, far, late)
+    assert not covered(row, date(2026, 12, 10), far, late)  # a range reaching the far part
+    assert covered(row, date(2026, 12, 10), date(2026, 12, 10), late)  # inside the window
+    assert covered(row, far, far)  # without `now` (no age check)
+    row.season = settings.current_season - 1
+    assert covered(row, far, far, late)
 
 
 def test_all_failed_is_judged_against_the_window_competitions():
