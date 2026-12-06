@@ -24,6 +24,7 @@ type TurnstileOptions = {
   sitekey: string;
   action?: string;
   appearance?: "always" | "execute" | "interaction-only";
+  theme?: "light" | "dark" | "auto";
   size?: "normal" | "flexible" | "compact";
   language?: string;
   callback?: (token: string) => void;
@@ -165,6 +166,8 @@ export function useHumanCheck(action: string): HumanCheck {
               sitekey: SITE_KEY,
               action,
               appearance: "interaction-only",
+              // The site's mode (theme button), not only the device setting (§3.2 ②).
+              theme: document.documentElement?.dataset.theme === "dark" ? "dark" : "light",
               size: room < FLEXIBLE_MIN_WIDTH ? "compact" : "flexible",
               language: "ko",
               callback: (token) => finish(() => resolve(token)),

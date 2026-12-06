@@ -6,10 +6,12 @@ import { HeaderAuth } from "./HeaderAuth";
 import { HeaderHeight } from "./HeaderHeight";
 import { MainNav, MainNavFallback } from "./MainNav";
 import { MobileMenu } from "./MobileMenu";
+import { ThemeToggle } from "./ThemeToggle";
 
 /**
  * Global header + TOP 5 strip, fixed together at the top while scrolling (COM-003).
- * Figma 128:3700 (desktop, 68 + 1 + 48 + 1 = 118px) / 128:4408 (mobile, 64 + 1 + 64 + 1 = 130px).
+ * Figma 49:57 / 128:3700 (desktop, 56 + 1 + 44 + 1 = 102px; 46px logo and 44px buttons with 5px
+ * above and below) / 128:4408 (mobile, 64 + 1 + 64 + 1 = 130px).
  * Parts that read the current path
  * sit in Suspense so pages with a runtime param (`/matches/[id]`) keep a prerendered shell.
  */
@@ -24,7 +26,7 @@ export function SiteHeader() {
         본문으로 건너뛰기
       </a>
       <div className="border-b border-line">
-        <div className="kt-container flex items-center py-2.5 lg:py-[11px]">
+        <div className="kt-container flex items-center py-2.5 lg:py-[5px]">
           <Link href="/" aria-label="KickTab 홈" className="shrink-0 rounded-control lg:mr-4">
             <span className="hidden lg:flex">
               <Logo size="header" />
@@ -39,7 +41,9 @@ export function SiteHeader() {
             </Suspense>
           </div>
           <div className="flex-1" />
-          <div className="hidden lg:block">
+          {/* Account menu with 12px gaps (Figma 49:57): theme button, then the auth buttons. */}
+          <div className="hidden items-center gap-3 lg:flex">
+            <ThemeToggle />
             {/* Reads the path (logout on a member-only page goes to the main page). */}
             <Suspense fallback={<span className="block h-11 w-[204px]" />}>
               <HeaderAuth layout="desktop" />

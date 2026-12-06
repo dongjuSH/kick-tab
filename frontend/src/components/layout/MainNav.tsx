@@ -6,7 +6,12 @@ import { cx } from "@/components/ui/cx";
 import { trackMenuClick } from "@/lib/analytics";
 import { MAIN_NAV, isNavActive } from "./nav";
 
-/** Desktop menu: 32px from the logo, 32px between items, 2px underline on the current page. */
+/**
+ * Desktop menu: 32px from the logo, 32px between items from 1280px, 2px underline on the current
+ * page. From 1024px to 1279px the items are 16px apart: the Figma header (logo 213 + menu 512 +
+ * account menu 260 = 985px) is wider than the 945–960px row there, and Figma has no header at
+ * that width (Codex N1, 2026-12-06).
+ */
 export function MainNav() {
   return <NavList pathname={usePathname()} />;
 }
@@ -22,7 +27,7 @@ export function MainNavFallback() {
 function NavList({ pathname }: { pathname: string | null }) {
   return (
     <nav aria-label="주요 메뉴" className="pl-8">
-      <ul className="flex items-center gap-8">
+      <ul className="flex items-center gap-4 xl:gap-8">
         {MAIN_NAV.map((item) => {
           const active = pathname !== null && isNavActive(item.href, pathname);
           return (

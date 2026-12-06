@@ -79,7 +79,7 @@ async function ResultsData({ searchParams }: { searchParams: Promise<SearchParam
  */
 export default function ResultsPage({ searchParams }: PageProps<"/results">) {
   return (
-    <div className="kt-container flex-1 py-6 lg:py-8">
+    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
       <h1 className="sr-only">지난 경기</h1>
       <Suspense fallback={<SectionSkeleton />}>
         <ResultsData searchParams={searchParams} />

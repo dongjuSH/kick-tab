@@ -10,7 +10,8 @@ const PC = "(min-width: 1024px)";
 /**
  * UEFA stage choice under the competition chips (LEAG-002 rule 6; Figma 449:6666 / 61:1653 /
  * 451:20753, 2026-11-24): sub-tabs, not chips — 44px high, 4px apart, 6px corners, 13px
- * Medium; the chosen one on #f1f5f9 in #2563eb, the others without a background in #475569.
+ * Medium; the chosen one on bg-subtle in action blue, the others without a background in the
+ * secondary text colour.
  * A row wider than its box scrolls sideways (no arrows) and the chosen tab is kept in view.
  *
  * On PC the row starts under the "UEFA 챔피언스리그" chip: its left edge is measured from the

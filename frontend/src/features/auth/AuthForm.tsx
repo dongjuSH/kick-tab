@@ -21,7 +21,7 @@ export function AuthCard({
   children: ReactNode;
 }) {
   return (
-    <div className="kt-container flex justify-center py-6 lg:py-10">
+    <div className="kt-container flex justify-center py-4 lg:pt-8 lg:pb-12">
       <section
         aria-labelledby="auth-title"
         className="flex w-full max-w-[440px] flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"

@@ -12,7 +12,7 @@ export const metadata: Metadata = pageMetadata({ title: "마이페이지", index
  */
 export default function MyPagePage() {
   return (
-    <div className="kt-container flex-1 py-6 lg:py-8">
+    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
       <h1 className="sr-only">마이페이지</h1>
       <MyPage />
     </div>

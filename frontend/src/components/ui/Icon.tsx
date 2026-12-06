@@ -17,7 +17,9 @@ export type IconName =
   | "menu"
   | "x"
   | "search"
-  | "info";
+  | "info"
+  | "sun"
+  | "moon";
 
 const PATHS: Record<IconName, string> = {
   "chevron-down": "M6 9l6 6 6-6",
@@ -29,6 +31,9 @@ const PATHS: Record<IconName, string> = {
   x: "M18 6L6 18M6 6l12 12",
   search: "M18 11a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM20 20l-4.05-4.05",
   info: "M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 16v-4M12 8h.01",
+  // Theme button (Figma 834:8384 / 834:8388, drawn on a 20 grid; same shapes at 24).
+  sun: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41",
+  moon: "M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z",
 };
 
 // Sizes and colours of the Figma icons they replace.
@@ -42,6 +47,8 @@ const NATURAL_SIZE: Record<IconName, number> = {
   x: 18,
   search: 24,
   info: 24,
+  sun: 20,
+  moon: 20,
 };
 
 const COLOR: Partial<Record<IconName, string>> = {
