@@ -22,6 +22,7 @@ from app.providers.api_quota import MemoryQuota
 from app.services.fixtures import (
     collection_period,
     fixtures_on,
+    live_targets,
     needs_live_sync,
     next_for_teams,
     overlaps,
@@ -389,7 +390,7 @@ def test_availability_keeps_uncovered_dates_separate_from_stored_games(session):
     row.fixtures_window_start = row.fixtures_window_end = covered
     row.fixtures_synced_at = now
     row.fixtures_failed_at = None
-    # Outside the 30-minute job's window the whole-season load decides: its last run failed.
+    # Outside the hourly job's window the whole-season load decides: its last run failed.
     row.season_fixtures_failed_at = now
     row.end_date = covered  # the season still plays then (dates after every stored match)
     kickoff = datetime(day.year, day.month, day.day, 12, tzinfo=UTC)
@@ -427,7 +428,7 @@ def test_news_cap_applies_before_badge_filter_and_cursor(session):
 
 
 def test_current_season_state_trusts_the_season_load_for_unjobbed_competitions(session):
-    """A competition the 30-minute job never had to ask (no match in the period, e.g. a super
+    """A competition the hourly job never had to ask (no match in the period, e.g. a super
     cup months away) is not "unconfirmed" while its season load is fine (2026-11-19)."""
     from app.services.fixtures import sync_state
 
@@ -565,7 +566,8 @@ def test_live_sync_starts_at_kickoff_and_names_a_break(session):
     # Far ahead of real data: only this test's fixture counts.
     day = kst_today() + timedelta(days=400)
     kickoff = datetime(day.year, day.month, day.day, 3, 7, tzinfo=UTC)
-    now = datetime.now(UTC)
+    # Stored as if collected during the match (a live code is only live near its kickoff).
+    now = kickoff + timedelta(hours=1)
     # Real matches live right now would keep the job on: out of scope (rolled back).
     session.execute(text("UPDATE fixtures SET status = 'finished' WHERE status = 'live'"))
     upsert_fixtures(session, [item(31, kickoff, "NS")], now)
@@ -588,6 +590,106 @@ def test_live_sync_starts_at_kickoff_and_names_a_break(session):
     assert shown("BT", 90) == ("live", 90, "extra_time")
     assert shown("2H", 50) == ("live", 50, None)
     assert shown("FT", 90) == ("finished", None, None)
+
+
+def test_a_live_code_long_after_kickoff_is_not_in_play(session):
+    """1570410 (2026-12-06): a match left "Match Interrupted" (INT) for two months kept the
+    live job calling twice a minute and showed as live on its teams' pages."""
+    day = kst_today() + timedelta(days=400)
+    kickoff = datetime(day.year, day.month, day.day, 3, 7, tzinfo=UTC)
+    session.execute(text("UPDATE fixtures SET status = 'finished' WHERE status = 'live'"))
+    fid = BASE_ID + 32
+
+    def status():
+        session.flush()
+        return session.scalar(text("SELECT status FROM fixtures WHERE id = :id"), {"id": fid})
+
+    # Interrupted during the match: still in play (D-17), followed every minute.
+    upsert_fixtures(session, [item(32, kickoff, "INT", goals=(0, 0))], kickoff + timedelta(hours=1))
+    assert status() == "live"
+    assert needs_live_sync(session, kickoff + timedelta(hours=5, minutes=59))
+    # Past LIVE_MAX_AGE the stored row is no longer followed, even before a refresh rewrites it.
+    later = kickoff + timedelta(hours=6, minutes=1)
+    assert not needs_live_sync(session, later)
+    assert BASE_ID + 32 not in live_targets(session, later)
+    # A refresh then stores it as "확인 필요", out of the live-first lists.
+    upsert_fixtures(session, [item(32, kickoff, "INT", goals=(0, 0))], later)
+    assert status() == "unknown"
+    _, upcoming, _ = next_for_teams(session, [CITY], later)
+    assert fid not in {m.id for m in upcoming}
+    # A pause the live list keeps showing stays "확인 필요" (it would loop again otherwise).
+    store_fixture_records(session, [item(32, kickoff, "INT", goals=(0, 0))], later,
+                          listed_live=True)
+    assert status() == "unknown"
+    # Listed as being played right now (resumed): in play whatever its kickoff, and followed
+    # the next minutes while the list keeps confirming it (Codex N2).
+    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=60)], later,
+                          listed_live=True)
+    assert status() == "live"
+    assert fid in live_targets(session, later + timedelta(minutes=1))
+    assert fid not in live_targets(session, later + timedelta(minutes=11))
+    # Codex N6: an id or detail answer, or a short pause in the live list, right after that
+    # confirmation keeps it live for the rest of the 10 minutes - without extending them.
+    synced = text("SELECT synced_at FROM fixtures WHERE id = :id")
+    half = later + timedelta(seconds=30)
+    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=61)], half)
+    assert status() == "live"
+    assert session.scalar(synced, {"id": fid}) == later
+    store_fixture_records(session, [item(32, kickoff, "INT", goals=(0, 0))],
+                          later + timedelta(minutes=1), listed_live=True)
+    assert status() == "live"
+    assert fid in live_targets(session, later + timedelta(minutes=9))
+    assert fid not in live_targets(session, later + timedelta(minutes=11))
+    # Codex N9: when one answer repeats the id, the last item (here the final whistle) decides,
+    # not the hold an earlier pause item of the same id asked for.
+    store_fixture_records(
+        session,
+        [item(32, kickoff, "INT", goals=(0, 0)), item(32, kickoff, "FT", goals=(1, 0))],
+        later + timedelta(minutes=2),
+    )
+    assert status() == "finished"
+    assert session.scalar(text("SELECT status_short_raw FROM fixtures WHERE id = :id"),
+                          {"id": fid}) == "FT"
+    # Past those minutes without a new confirmation it goes back to "확인 필요".
+    store_fixture_records(session, [item(32, kickoff, "2H", goals=(0, 0), elapsed=70)],
+                          later + timedelta(minutes=11))
+    assert status() == "unknown"
+
+    # Codex N1: a live code for a kickoff still ahead is a broken answer, not a live match...
+    upsert_fixtures(session, [item(32, kickoff, "1H", goals=(0, 0))], kickoff - timedelta(days=2))
+    assert status() == "unknown"
+    # ...and a live row already stored with a future kickoff is not followed until then.
+    session.execute(text("UPDATE fixtures SET status = 'live' WHERE id = :id"), {"id": fid})
+    assert not needs_live_sync(session, kickoff - timedelta(days=1))
+
+
+def test_a_live_confirmation_during_an_id_save_is_kept(session, monkeypatch):
+    """Codex N8: the live list confirming a match while an id answer of it is being saved (the
+    hold used to be read before the write) must not be overwritten with "확인 필요"."""
+    from app.services import fixtures as fixture_service
+
+    day = kst_today() + timedelta(days=400)
+    kickoff = datetime(day.year, day.month, day.day, 3, 7, tzinfo=UTC)
+    fid = BASE_ID + 33
+    upsert_fixtures(session, [item(33, kickoff, "INT", goals=(0, 0))], kickoff + timedelta(hours=1))
+    now = kickoff + timedelta(hours=7)
+    confirmed = now - timedelta(seconds=5)
+    save_teams = fixture_service.upsert_teams
+
+    def confirm_then_save_teams(*args, **kwargs):
+        # Stands for the live job committing its confirmation in the middle of this save.
+        session.execute(
+            text("UPDATE fixtures SET status = 'live', synced_at = :t WHERE id = :id"),
+            {"t": confirmed, "id": fid},
+        )
+        return save_teams(*args, **kwargs)
+
+    monkeypatch.setattr(fixture_service, "upsert_teams", confirm_then_save_teams)
+    store_fixture_records(session, [item(33, kickoff, "2H", goals=(0, 0), elapsed=62)], now)
+    row = session.execute(
+        text("SELECT status, synced_at FROM fixtures WHERE id = :id"), {"id": fid}
+    ).one()
+    assert tuple(row) == ("live", confirmed)
 
 
 # Every query now, whatever real refreshes the shared database recorded today.

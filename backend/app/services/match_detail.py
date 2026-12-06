@@ -40,7 +40,6 @@ from app.schemas.match_detail import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
-from app.services.match_status import map_status
 
 logger = logging.getLogger(__name__)
 
@@ -117,27 +116,40 @@ def save_events(session: Session, fixture_id: int, events: Iterable[dict[str, An
 
 
 def store_fixture_records(
-    session: Session, items: Iterable[dict[str, Any]], now: datetime
+    session: Session,
+    items: Iterable[dict[str, Any]],
+    now: datetime,
+    *,
+    listed_live: bool = False,
 ) -> set[int]:
     """Store fixture rows and detail blocks from the same accepted provider items.
 
     A live answer carries events only; `/fixtures?id(s)=` answers carry all four blocks.
     Return the fixture IDs actually accepted so jobs can recheck or report missing records.
+    `listed_live`: the items are the provider's live list (in play now, see LIVE_MAX_AGE).
     """
-    accepted = upsert_fixture_items(session, items, now)
+    accepted = upsert_fixture_items(session, items, now, listed_live=listed_live)
+    # The status each fixture row was stored with (the live-code rules of upsert_fixture_items
+    # decide it, not the provider code alone).
+    stored = dict(
+        session.execute(
+            select(Fixture.id, Fixture.status).where(
+                Fixture.id.in_([item["fixture"]["id"] for item in accepted])
+            )
+        ).all()
+    ) if accepted else {}
     for item in accepted:
         fixture_id = item["fixture"]["id"]
         if "events" in item:
             save_events(session, fixture_id, item.get("events") or [])
         if not all(key in item for key in ("lineups", "statistics", "players")):
             continue
-        status = map_status(((item.get("fixture") or {}).get("status") or {}).get("short"))
         row = session.get(FixtureDetail, fixture_id) or FixtureDetail(fixture_id=fixture_id)
         row.statistics = item.get("statistics") or []
         row.lineups = item.get("lineups") or []
         row.players = item.get("players") or []
         row.fetched_at = now
-        row.fetched_status = status.status
+        row.fetched_status = stored[fixture_id]
         row.last_failed_at = None
         session.add(row)
     return {item["fixture"]["id"] for item in accepted}

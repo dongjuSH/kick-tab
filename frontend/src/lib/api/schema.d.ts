@@ -1424,7 +1424,7 @@ export interface components {
              * State
              * @enum {string}
              */
-            state: "finished" | "live" | "scheduled" | "undecided";
+            state: "finished" | "live" | "scheduled" | "undecided" | "unknown";
             home: components["schemas"]["KnockoutTeamSlot"];
             away: components["schemas"]["KnockoutTeamSlot"];
             /** Legs */

@@ -20,7 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.fixture import Fixture
-from app.models.reference import CompetitionSeason
+from app.models.reference import Competition, CompetitionSeason
 from app.models.review import Review, ReviewReaction
 from app.models.top_matches import Top5Attempt, Top5Publication, Top5Week
 from app.providers.api_football import ApiFootballClient
@@ -343,11 +343,44 @@ def test_stale_season_outside_the_period_does_not_block(factory):
     with factory() as session:
         # The fixture marks every season fresh; the Champions League 2026 season ends in
         # January 2027, before this June week's period, so the job no longer fetches it.
+        # Its last run, back when it was fetched, failed: a mark no later run clears (Codex N3).
         session.execute(
             update(CompetitionSeason)
             .where(CompetitionSeason.competition_id == 2, CompetitionSeason.season == 2026)
-            .values(fixtures_synced_at=NOW - timedelta(days=3))
+            .values(
+                fixtures_synced_at=NOW - timedelta(days=3),
+                fixtures_failed_at=NOW - timedelta(days=2),
+            )
         )
+        session.commit()
+    outcome = run("scheduled", factory, good_model)
+    assert outcome.status == "published"
+
+
+def test_a_failed_season_inside_the_period_blocks(factory):
+    """The other side of Codex N3: a season the job does fetch and whose last run failed is
+    an incomplete schedule, even while its previous success is still recent."""
+    with factory() as session:
+        session.execute(
+            update(CompetitionSeason)
+            .where(CompetitionSeason.competition_id == 39, CompetitionSeason.season == 2026)
+            .values(fixtures_failed_at=NOW + timedelta(seconds=1))
+        )
+        session.commit()
+    outcome = run("scheduled", factory, good_model)
+    assert outcome.status == "failed" and "incomplete" in outcome.message
+
+
+def test_an_inactive_competition_does_not_block(factory):
+    """Codex N7: the job never fetches an inactive competition, so a failure mark on one of
+    its seasons in the period must not block the week (the check uses the job's own set)."""
+    with factory() as session:
+        session.execute(
+            update(CompetitionSeason)
+            .where(CompetitionSeason.competition_id == 140, CompetitionSeason.season == 2026)
+            .values(fixtures_failed_at=NOW + timedelta(seconds=1))
+        )
+        session.execute(update(Competition).where(Competition.id == 140).values(active=False))
         session.commit()
     outcome = run("scheduled", factory, good_model)
     assert outcome.status == "published"

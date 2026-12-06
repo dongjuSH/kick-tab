@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import and_, case, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, aliased
 
@@ -16,7 +16,7 @@ from app.models.fixture import Fixture
 from app.models.reference import Competition, CompetitionSeason, Team
 from app.schemas.match import MatchScore, MatchSummary
 from app.seed.competitions import COMPETITION_IDS
-from app.services.match_status import map_status
+from app.services.match_status import MappedStatus, map_status
 from app.services.reference import (
     DetailLookup,
     add_participation,
@@ -34,7 +34,7 @@ logger = logging.getLogger(__name__)
 #   announced; the daily whole-season load brings the far part, so later-announced rounds
 #   such as UEFA knockouts appear by themselves).
 # - Collection: the same past days and today, but only the next 28 match days - the window the
-#   30-minute `fixtures` job asks the provider for and TOP 5 freshness checks against.
+#   hourly `fixtures` job asks the provider for and TOP 5 freshness checks against.
 PAST_MATCH_DAYS = 3
 COLLECTION_MATCH_DAYS = 28
 # The daily whole-season load (13:00 KST) confirms the days past the collection window: a load
@@ -44,6 +44,23 @@ SEASON_LOAD_MAX_AGE = timedelta(hours=30)
 # but the provider has not switched it to live yet). Not before kickoff: `/fixtures?live=`
 # lists started matches only, so earlier calls would bring nothing (2026-11-22).
 LIVE_LAG = timedelta(hours=3)
+# A live code (D-17: breaks, SUSP and INT included) is a match in progress only this long after
+# kickoff: a full match with extra time, penalties and a delay fits well inside it. Past it the
+# match is stored as `unknown` ("확인 필요") and no longer followed every minute - a match left
+# "Match Interrupted" for months kept the live job calling twice a minute and showed as live on
+# its teams' pages (1570410, 2026-12-06). A live code with a kickoff still ahead (beyond
+# LIVE_EARLY) is a broken answer and stored the same way (Codex N1). One the provider lists as
+# being played right now (`/fixtures?live=`, not a SUSP/INT pause - a pause listed for months
+# would loop again) is in play whatever its kickoff: a resumed match.
+LIVE_MAX_AGE = timedelta(hours=6)
+LIVE_EARLY = timedelta(minutes=30)
+# A row confirmed in play this recently is followed whatever its kickoff (Codex N2: a resumed
+# old match must not drop out the next minute), and an answer outside the in-play span (an id
+# or detail read, a short SUSP/INT in the live list) keeps it live for the rest of this time
+# instead of ending it (Codex N6, `_held_live_set`). Only the live list stores such a row
+# as live with a new time, so following stops once the provider stops listing it as played.
+LIVE_CONFIRMED = timedelta(minutes=10)
+PAUSE_CODES = frozenset({"SUSP", "INT"})
 # Provider codes of a break in a live match (half time, break before extra time).
 LIVE_BREAKS = {"HT": "half_time", "BT": "extra_time"}
 
@@ -102,7 +119,7 @@ def schedule_period(session: Session, today: date | None = None) -> SchedulePeri
 
 
 def collection_period(session: Session, today: date | None = None) -> SchedulePeriod:
-    """The near window the 30-minute `fixtures` job collects and TOP 5 freshness checks: the
+    """The near window the hourly `fixtures` job collects and TOP 5 freshness checks: the
     display period cut after the next COLLECTION_MATCH_DAYS match days. The display period
     growing to the season's end never widens collection (no extra provider request)."""
     return _match_day_period(session, today, COLLECTION_MATCH_DAYS)
@@ -154,6 +171,11 @@ def _job_ok(row: CompetitionSeason) -> bool:
     )
 
 
+def collection_failed(row: CompetitionSeason) -> bool:
+    """The `fixtures` job's last run for this season failed (a later success clears it)."""
+    return row.fixtures_failed_at is not None and not _job_ok(row)
+
+
 def _season_ok(row: CompetitionSeason) -> bool:
     return bool(
         row.season_fixtures_synced_at
@@ -167,7 +189,7 @@ def _season_ok(row: CompetitionSeason) -> bool:
 def covered(
     row: CompetitionSeason, start: date, end: date, now: datetime | None = None
 ) -> bool:
-    """[start, end] of this competition season is confirmed. The part inside the 30-minute
+    """[start, end] of this competition season is confirmed. The part inside the hourly
     schedule job's window needs that job's result (a failed run is not hidden by the daily
     load); any part outside it needs the whole-season load, so a range crossing the window's
     edge needs both. A season without provider data is confirmed. With `now`, the current
@@ -200,13 +222,55 @@ def _parse_kickoff(item: dict[str, Any]) -> datetime | None:
         return None
 
 
+def stored_status(
+    short: str | None, kickoff: datetime, now: datetime, *, listed_live: bool = False
+) -> MappedStatus:
+    """The provider code mapped to the stored status: a live code outside the in-play span
+    (LIVE_MAX_AGE after kickoff, LIVE_EARLY before it) is `unknown`, unless the provider's
+    live list has the match being played right now (not paused)."""
+    mapped = map_status(short)
+    if mapped.status != "live":
+        return mapped
+    if listed_live and (short or "").strip().upper() not in PAUSE_CODES:
+        return mapped
+    if now - LIVE_MAX_AGE <= kickoff <= now + LIVE_EARLY:
+        return mapped
+    return mapped._replace(status="unknown")
+
+
+def _held_live_set(stmt, demoted: set[int], now: datetime) -> dict[str, Any]:
+    """Codex N6: a row in play by the last confirmation (the live list, or a live answer inside
+    the in-play span) within LIVE_CONFIRMED stays live when an answer outside that span - an id
+    or detail read of an old resumed match, or a short SUSP/INT pause in the live list - would
+    make it `unknown`. Its `synced_at` is kept, so the hold ends LIVE_CONFIRMED after that
+    confirmation and is never extended by such answers (no loop).
+
+    Decided inside the upsert on the row as it is when written (Codex N8): a confirmation the
+    live list commits between our read and our write is still seen, not overwritten."""
+    if not demoted:
+        return {}
+    held = and_(
+        stmt.excluded.id.in_(sorted(demoted)),
+        Fixture.status == "live",
+        Fixture.synced_at >= now - LIVE_CONFIRMED,
+    )
+    return {
+        "status": case((held, Fixture.status), else_=stmt.excluded.status),
+        "synced_at": case((held, Fixture.synced_at), else_=stmt.excluded.synced_at),
+    }
+
+
 def upsert_fixtures(session: Session, items: Iterable[dict[str, Any]], now: datetime) -> int:
     """Save fixtures and return the count for collection coverage checks."""
     return len(upsert_fixture_items(session, items, now))
 
 
 def upsert_fixture_items(
-    session: Session, items: Iterable[dict[str, Any]], now: datetime
+    session: Session,
+    items: Iterable[dict[str, Any]],
+    now: datetime,
+    *,
+    listed_live: bool = False,
 ) -> list[dict[str, Any]]:
     """Save provider fixtures and return the exact items accepted for record storage.
 
@@ -217,6 +281,7 @@ def upsert_fixture_items(
     """
     rows: dict[int, dict[str, Any]] = {}
     accepted: dict[int, dict[str, Any]] = {}
+    demoted: set[int] = set()  # live codes stored as unknown (outside the in-play span)
     teams: list[dict[str, Any]] = []
     participation: list[tuple[int, int, int]] = []
     for item in items:
@@ -238,7 +303,12 @@ def upsert_fixture_items(
             continue
         status = fixture.get("status") or {}
         short = (status.get("short") or "").strip()
-        mapped = map_status(short)
+        mapped = stored_status(short, kickoff, now, listed_live=listed_live)
+        # The last answer for an id decides, as it decides the stored row (Codex N9).
+        if mapped.status == "unknown" and map_status(short).status == "live":
+            demoted.add(fixture["id"])
+        else:
+            demoted.discard(fixture["id"])
         goals = item.get("goals") or {}
         venue = fixture.get("venue") or {}
         accepted[fixture["id"]] = item
@@ -297,41 +367,37 @@ def upsert_fixture_items(
     session.execute(
         stmt.on_conflict_do_update(
             index_elements=[Fixture.id],
-            set_={c: getattr(stmt.excluded, c) for c in values[0] if c != "id"},
+            set_={
+                **{c: getattr(stmt.excluded, c) for c in values[0] if c != "id"},
+                **_held_live_set(stmt, demoted & rows.keys(), now),
+            },
         )
     )
     return [accepted[fixture_id] for fixture_id in rows]
 
 
+def _followed_live(now: datetime):
+    """Matches the live job follows: in progress (kickoff inside the in-play span, or confirmed
+    by the live list within LIVE_CONFIRMED - a stored live row outside both, past or future,
+    is never followed for good), or due to have started."""
+    return or_(
+        (Fixture.status == "live")
+        & or_(
+            Fixture.kickoff_at.between(now - LIVE_MAX_AGE, now + LIVE_EARLY),
+            Fixture.synced_at >= now - LIVE_CONFIRMED,
+        ),
+        Fixture.status.in_(("scheduled", "unknown"))
+        & Fixture.kickoff_at.between(now - LIVE_LAG, now),
+    )
+
+
 def live_targets(session: Session, now: datetime) -> list[int]:
     """Fixtures to re-check by id: live ones and those whose kickoff passed recently."""
-    return list(
-        session.scalars(
-            select(Fixture.id).where(
-                or_(
-                    Fixture.status == "live",
-                    Fixture.status.in_(("scheduled", "unknown"))
-                    & Fixture.kickoff_at.between(now - LIVE_LAG, now),
-                )
-            )
-        )
-    )
+    return list(session.scalars(select(Fixture.id).where(_followed_live(now))))
 
 
 def needs_live_sync(session: Session, now: datetime) -> bool:
-    return bool(
-        session.scalar(
-            select(Fixture.id)
-            .where(
-                or_(
-                    Fixture.status == "live",
-                    Fixture.status.in_(("scheduled", "unknown"))
-                    & Fixture.kickoff_at.between(now - LIVE_LAG, now),
-                )
-            )
-            .limit(1)
-        )
-    )
+    return bool(session.scalar(select(Fixture.id).where(_followed_live(now)).limit(1)))
 
 
 # ---- read side ------------------------------------------------------------------------
@@ -418,12 +484,15 @@ class SyncState:
 
     @property
     def delayed(self) -> bool:
-        """The 30-minute schedule job missed about two runs (scheduler or provider down)."""
+        """The hourly schedule job missed about two runs (scheduler or provider down)."""
         return self.checked_at is not None and datetime.now(UTC) - self.checked_at > SYNC_DELAY
 
 
-# `fixtures` runs every 30 minutes: past this, the stored schedule is shown as delayed.
-SYNC_DELAY = timedelta(minutes=75)
+# `fixtures` (collection period) runs this often (2026-12-06: hourly, was every 30 minutes).
+FIXTURES_INTERVAL_MINUTES = 60
+# Past two intervals and a quarter, the stored schedule is shown as delayed: one failed run
+# alone does not raise the notice (was 75 minutes for the 30-minute job).
+SYNC_DELAY = timedelta(minutes=FIXTURES_INTERVAL_MINUTES * 9 // 4)
 
 
 def sync_state(
@@ -468,7 +537,7 @@ def sync_state(
             CompetitionSeason.availability == "available",
         )
     ))
-    # A failed schedule run marks the competition; one the 30-minute job never had to ask
+    # A failed schedule run marks the competition; one the hourly job never had to ask
     # (no match in the period, e.g. a super cup months away) relies on the season load.
     failed = [
         row.competition_id

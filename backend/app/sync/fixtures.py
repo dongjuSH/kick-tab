@@ -1,17 +1,16 @@
 """Schedule and live sync for the current season (guide §6.5, OPS-001·003, LIVE-003·004).
 
-- fixtures (every 30 min): the collection period's calendar span (`collection_period`: recent
-  match days and the next 28 from the stored schedule - not the display period, which runs to
-  the season's end and is filled by `fixtures_season`), one /fixtures request per competition
-  season that can play in it - a period may cross seasons, and one-off cups outside it cost
-  nothing. A failed competition
-  keeps its stored rows and is marked failed so the screen can tell "no matches" from "not
-  collected" (CMP-004).
-- fixtures_live (every 60 s, only while a match is live or about to start): one
-  /fixtures?live=<our leagues> request, plus /fixtures?ids= for tracked matches missing
-  from the live answer (finished or delayed), 20 ids per request. Idle minutes make no
-  request and leave no sync_runs row. The live answer's events and the full detail blocks
-  of the id answers are stored as they come (chat 04), without extra requests.
+- fixtures (every 60 min, 2026-12-06 - was 30): the collection period's calendar span
+  (`collection_period`: recent match days and the next 28 from the stored schedule - not the
+  display period, which runs to the season's end and is filled by `fixtures_season`), one
+  /fixtures request per competition season that can play in it - a period may cross seasons,
+  and one-off cups outside it cost nothing. A failed competition keeps its stored rows and is
+  marked failed so the screen can tell "no matches" from "not collected" (CMP-004).
+- fixtures_live (every 60 s, only while a match is live - kicked off within LIVE_MAX_AGE - or
+  about to start): one /fixtures?live=<our leagues> request, plus /fixtures?ids= for tracked
+  matches missing from the live answer (finished or delayed), 20 ids per request. Idle
+  minutes make no request and leave no sync_runs row. The live answer's events and the full
+  detail blocks of the id answers are stored as they come (chat 04), without extra requests.
 - fixture_details (every 5 min, only when needed): `/fixtures?ids=` for recently finished
   matches whose final record is still missing (20 ids per request) - the "once at the
   finish" collection of match records (guide §6.5).
@@ -32,6 +31,7 @@ from app.config import settings
 from app.models.reference import Competition, CompetitionSeason
 from app.providers.api_football import ApiFootballError
 from app.services.fixtures import (
+    FIXTURES_INTERVAL_MINUTES,
     collection_period,
     live_targets,
     needs_live_sync,
@@ -71,7 +71,10 @@ def _available_competitions(session: Session, season: int) -> list[CompetitionSe
 @register_job(
     "fixtures",
     description="Schedule of the collection period (1 request per competition season)",
-    schedule={"trigger": "interval", "minutes": 30},
+    # Hourly (user decision 2026-12-06): near changes - kickoff times, postponements, newly
+    # drawn cup and UEFA ties - show within an hour; SYNC_DELAY and the TOP 5 freshness check
+    # allow about two missed runs.
+    schedule={"trigger": "interval", "minutes": FIXTURES_INTERVAL_MINUTES},
 )
 def sync_fixtures(ctx: JobContext) -> None:
     session = ctx.session
@@ -227,7 +230,8 @@ def sync_live(ctx: JobContext) -> None:
     result = client.get(
         "/fixtures", {"live": "-".join(map(str, league_ids)), "timezone": "UTC"}
     )
-    seen = store_fixture_records(session, result.response or [], now)
+    # The live list is what is in play now: a resumed match counts as live whatever its kickoff.
+    seen = store_fixture_records(session, result.response or [], now, listed_live=True)
     session.commit()
 
     # Recheck tracked fixtures the live response did not update (LIVE-003).
