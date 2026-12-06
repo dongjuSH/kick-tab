@@ -66,7 +66,7 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
  */
 export default function TeamPage({ params }: PageProps<"/teams/[id]">) {
   return (
-    <div className="kt-container flex flex-1 flex-col gap-4 py-6 lg:gap-6 lg:pt-8 lg:pb-12">
+    <div className="kt-container flex flex-1 flex-col gap-6 py-4 lg:pt-8 lg:pb-12">
       <Suspense fallback={<Fallback />}>
         <Detail params={params} />
       </Suspense>

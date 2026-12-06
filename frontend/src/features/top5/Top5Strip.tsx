@@ -32,11 +32,11 @@ const TICKER_SPEED = 28;
 /*
  * Strip layout (Figma 159:923, 128:3700 / 128:4408). Mobile 64px: badge, title and week on
  * the first row; the lineup (after "preparing" while last week is shown) on the second, with the arrow at its
- * right end. Desktop 48px: one row of badge, title, week, preparing, the lineup in the
+ * right end. Desktop 44px: one row of badge, title, week, preparing, the lineup in the
  * remaining width and the arrow; the two mobile rows become `contents`. Badge, title, week
  * and arrow never move.
  */
-const STRIP = "relative flex w-full flex-col gap-1.5 py-1.5 text-left lg:h-12 lg:flex-row lg:items-center lg:gap-5 lg:py-0";
+const STRIP = "relative flex w-full flex-col gap-1.5 py-1.5 text-left lg:h-11 lg:flex-row lg:items-center lg:gap-5 lg:py-0";
 const FIRST_ROW = "flex flex-wrap items-center gap-x-3 lg:contents";
 const SECOND_ROW = "flex h-5 items-center gap-2 pr-[46px] lg:contents";
 const BADGE = "shrink-0 rounded-badge bg-action px-2 py-1 text-small leading-[18px] font-bold text-fg-inverse";
@@ -117,7 +117,7 @@ function PanelHeading({ data }: { data: TopMatches | undefined }) {
 
 /**
  * AI weekly TOP 5 strip, fixed under the header on every page (COM-003, TOP-003,
- * Figma 159:923). Desktop unfolds a non-modal panel of the content width (max 1280px) right
+ * Figma 159:923). Desktop unfolds a non-modal panel of the content width (max 1120px) right
  * under the strip and folds it back up (128:3700); below 1024px it opens a modal bottom
  * sheet (128:4408).
  */
@@ -256,7 +256,7 @@ export function Top5Strip() {
               tabIndex={-1}
               aria-label={CLOSE_LABEL}
               onClick={closePanel}
-              className="fixed inset-x-0 bottom-0 top-(--kt-header-height) z-0 cursor-pointer bg-fg/12"
+              className="fixed inset-x-0 bottom-0 top-(--kt-header-height) z-0 cursor-pointer bg-overlay"
             />
           )}
           {/* The container's side gutters let clicks through to the dimmed backdrop. */}

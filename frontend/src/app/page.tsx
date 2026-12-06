@@ -100,14 +100,14 @@ async function HomeData({ searchParams }: { searchParams: Promise<SearchParams> 
 /**
  * Main page (SCH-001·005, Figma 49:57 / 49:570, layout 308:4617 2026-11-19). The page title is
  * for assistive technology only; the visible page starts at "전체 경기 일정". From 1280px: two
- * bands at most 1280px wide — schedule | favourites, news | five-league standings. Below
+ * bands at most 1120px wide (the content width) — schedule | favourites, news | five-league standings. Below
  * 1280px (independent of the 1024px header switch): one column at most 720px wide, in the
  * order schedule, favourites, news, standings. Each section loads and fails on its own.
  */
 export default function Home({ searchParams }: PageProps<"/">) {
   const loading = <SectionSkeleton />;
   return (
-    <div className="kt-container flex-1 py-6 lg:py-8">
+    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: WEBSITE_JSON_LD }} />
       <h1 className="sr-only">경기 일정</h1>
       {/* The schedule reads its filters from the URL, so the sections render per request. */}

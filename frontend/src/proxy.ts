@@ -23,13 +23,17 @@ const STORED_ONLY_HEADER = "X-KickTab-Stored-Only";
 /** Never routed: rewriting here renders the not-found page with 404. */
 const NOT_FOUND_PATH = "/_kt/not-found";
 
-/** The site's own colours (globals.css); no script, no outside file. */
+/**
+ * The site's own colours (globals.css light and dark tokens); no script, no outside file, so the
+ * dark style follows the device setting only.
+ */
 const UNAVAILABLE_HTML = `<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>일시적으로 이용할 수 없음 | KickTab</title>
 <style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#f8fafc;color:#0f172a;font-family:system-ui,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
-main{max-width:420px;padding:32px 24px;text-align:center}h1{font-size:20px;margin:0 0 8px}p{margin:0 0 24px;color:#475569;font-size:15px;line-height:1.5}
-a{display:inline-block;margin:4px;padding:10px 16px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#0f172a;text-decoration:none;font-size:15px}</style>
+main{max-width:420px;padding:32px 24px;text-align:center}h1{font-size:20px;margin:0 0 8px}p{margin:0 0 24px;color:#334155;font-size:15px;line-height:1.5}
+a{display:inline-block;margin:4px;padding:10px 16px;border:1px solid #e2e8f0;border-radius:8px;background:#fff;color:#0f172a;text-decoration:none;font-size:15px}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark}body{background:#0a0a0a;color:#fff}p{color:#d4d4d4}a{border-color:#333;background:#171717;color:#fff}}</style>
 </head><body><main><h1>잠시 페이지를 불러올 수 없습니다</h1><p>일시적인 오류입니다. 잠시 후 다시 시도해 주세요.</p>
 <a href="">다시 시도</a><a href="/">경기 일정으로 이동</a></main></body></html>`;
 
