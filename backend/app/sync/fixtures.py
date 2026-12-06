@@ -33,6 +33,7 @@ from app.providers.api_football import ApiFootballError
 from app.services.fixtures import (
     FIXTURES_INTERVAL_MINUTES,
     collection_period,
+    expire_unconfirmed_live,
     live_targets,
     needs_live_sync,
     overlaps,
@@ -205,7 +206,14 @@ def sync_season_fixtures(ctx: JobContext) -> None:
 
 
 def _live_precheck(session: Session, params: Mapping[str, Any]) -> bool:
-    return bool(params.get("force")) or needs_live_sync(session, datetime.now(UTC))
+    # Runs every minute even with nothing to follow, so a live row that dropped out of
+    # following is corrected within a minute (no external request).
+    now = datetime.now(UTC)
+    expired = expire_unconfirmed_live(session, now)
+    if expired:
+        session.commit()
+        logger.warning("live rows no longer followed stored as unknown: %d", expired)
+    return bool(params.get("force")) or needs_live_sync(session, now)
 
 
 @register_job(
