@@ -302,3 +302,21 @@ def test_shrink_rule_keeps_stored_sets():
     _refuse_shrink("players", 630, 693, PLAYER_SHRINK_TOLERANCE)  # small provider merge
     with pytest.raises(IncompleteData):
         _refuse_shrink("players", 20, 693, PLAYER_SHRINK_TOLERANCE)  # Codex case: cut answer
+
+
+def test_a_tie_with_an_unclear_leg_is_not_shown_as_scheduled():
+    """Codex N4 (2026-12-06): a leg stored "unknown" (a live code long after kickoff) makes the
+    tie "확인 필요", not "예정"; a live leg still wins, and plain scheduled legs stay scheduled."""
+    from types import SimpleNamespace
+
+    from app.services.knockouts import Leg, Slot, Tie
+
+    home, away = SimpleNamespace(id=1), SimpleNamespace(id=2)
+
+    def tie(*statuses):
+        legs = [Leg(SimpleNamespace(status=s), home, away) for s in statuses]  # type: ignore[arg-type]
+        return Tie(legs_needed=2, home=Slot(team=home), away=Slot(team=away), legs=legs)  # type: ignore[arg-type]
+
+    assert tie("finished", "unknown").state == "unknown"
+    assert tie("unknown", "live").state == "live"
+    assert tie("scheduled", "scheduled").state == "scheduled"

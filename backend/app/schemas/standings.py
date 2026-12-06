@@ -159,8 +159,8 @@ class KnockoutLeg(ApiModel):
 
 class KnockoutTie(ApiModel):
     # finished: winner known · live: a leg in play · scheduled: teams or paths known ·
-    # undecided: "예정 · 대진 미정".
-    state: Literal["finished", "live", "scheduled", "undecided"]
+    # undecided: "예정 · 대진 미정" · unknown: a leg's state is unclear ("확인 필요").
+    state: Literal["finished", "live", "scheduled", "undecided", "unknown"]
     home: KnockoutTeamSlot
     away: KnockoutTeamSlot
     # Stored legs in kick-off order; fewer than `legsNeeded` means the rest is not stored yet

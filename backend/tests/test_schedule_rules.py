@@ -8,12 +8,15 @@ from app.config import settings
 from app.models.fixture import Fixture
 from app.models.reference import CompetitionSeason
 from app.services.fixtures import (
+    LIVE_EARLY,
+    LIVE_MAX_AGE,
     SEASON_LOAD_MAX_AGE,
     SYNC_DELAY,
     SyncState,
     _score,
     covered,
     overlaps,
+    stored_status,
 )
 from app.services.match_status import map_status
 from app.services.news import InvalidCursor, decode_cursor, encode_cursor
@@ -75,6 +78,24 @@ def test_status_table(short, status, finish, confirmed):
         finish,
         confirmed,
     )
+
+
+def test_a_live_code_is_in_play_only_near_kickoff():
+    kickoff = datetime(2026, 10, 10, 12, 0, tzinfo=UTC)
+    near = kickoff + LIVE_MAX_AGE
+    late = near + timedelta(minutes=1)
+    early = kickoff - LIVE_EARLY - timedelta(minutes=1)  # "now" before the kickoff
+    for short in ("1H", "HT", "2H", "ET", "P", "SUSP", "INT"):
+        assert stored_status(short, kickoff, near).status == "live", short
+        assert stored_status(short, kickoff, kickoff - LIVE_EARLY).status == "live", short
+        assert stored_status(short, kickoff, late).status == "unknown", short
+        assert stored_status(short, kickoff, early).status == "unknown", short
+        # The live list makes a played code live whatever the kickoff; a pause stays unclear.
+        listed = "unknown" if short in ("SUSP", "INT") else "live"
+        assert stored_status(short, kickoff, late, listed_live=True).status == listed, short
+    # Other statuses do not depend on the kickoff's age.
+    for short, status in (("FT", "finished"), ("NS", "scheduled"), ("PST", "postponed")):
+        assert stored_status(short, kickoff, late + timedelta(days=60)).status == status
 
 
 def _fixture(status, finish=None, goals=(0, 0), penalty=(None, None)):
@@ -308,7 +329,7 @@ def test_schedule_is_delayed_after_two_missed_collections():
 
 
 def test_covered_splits_a_range_at_the_job_window_edge():
-    """A range crossing the 30-minute job's window keeps that job's failure: the part inside
+    """A range crossing the hourly job's window keeps that job's failure: the part inside
     needs the job, the part outside the season load (Codex N2, 2026-11-19)."""
     now = datetime(2026, 11, 19, tzinfo=UTC)
     row = CompetitionSeason(
@@ -327,7 +348,7 @@ def test_covered_splits_a_range_at_the_job_window_edge():
 
 
 def test_far_days_need_a_recent_season_load():
-    """Days past the 30-minute job's window are confirmed by the daily whole-season load only
+    """Days past the hourly job's window are confirmed by the daily whole-season load only
     while it is recent: a late load leaves the current season's far days unconfirmed, the job
     window keeps its own rule, and a past season (loaded once, by hand) is not aged (⑤)."""
     loaded = datetime(2026, 12, 6, 4, tzinfo=UTC)
