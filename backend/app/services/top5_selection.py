@@ -43,7 +43,7 @@ from app.models.top_matches import Top5Attempt, Top5Publication, Top5Week, Weekl
 from app.notifications.discord import Top5DelayNotice, notify_top5_delay
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.providers.gemini import LlmError, generate_structured
-from app.services.fixtures import overlaps, schedule_period, stored_seasons, sync_state
+from app.services.fixtures import collection_period, overlaps, stored_seasons, sync_state
 from app.services.head_to_head import (
     EvidenceError,
     ensure_form,
@@ -252,11 +252,12 @@ def check_schedule(session: Session, now: datetime) -> None:
         raise SelectionError(
             f"Schedule incomplete: competitions {state.failed_competition_ids} failed"
         )
-    # Only the competition seasons the `fixtures` job refreshes (those that can play in the
-    # common period) must be fresh. A cup whose stored season ends before the period (Copa
-    # del Rey 2026 ends 11-18 until its next round is announced) is not fetched any more and
-    # must not block the week (00, 2026-11-23: attempt 4346 failed on it).
-    start, end = schedule_period(session, kst_date(now)).bounds()
+    # Only the competition seasons the `fixtures` job refreshes (those that can play in its
+    # collection period, not the longer display period) must be fresh. A cup whose stored
+    # season ends before the period (Copa del Rey 2026 ends 11-18 until its next round is
+    # announced) is not fetched any more and must not block the week (00, 2026-11-23: attempt
+    # 4346 failed on it).
+    start, end = collection_period(session, kst_date(now)).bounds()
     stored = stored_seasons(session, start, end)
     refreshed = [
         row.fixtures_synced_at

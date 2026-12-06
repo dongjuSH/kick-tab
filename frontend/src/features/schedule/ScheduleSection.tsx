@@ -15,6 +15,7 @@ import type { MatchSummary, TeamRef } from "@/lib/api/types";
 import { formatKstMonthDayTime, formatKstTime, formatShortDate } from "@/lib/format/kst";
 import { teamName } from "@/lib/format/match";
 import { DateBar, type DateAvailability } from "./DateBar";
+import { MatchCalendar } from "./MatchCalendar";
 import { competitionsQuery, favoriteScheduleQuery, fixtureAvailabilityQuery, fixturesByDateQuery, teamScheduleQuery } from "./queries";
 import { periodKey as periodKeyOf, rowAvailability } from "./model";
 import { ScheduleNotice, failedNames } from "./ScheduleNotice";
@@ -59,7 +60,8 @@ function UpdatedAt({ value, checkedAt }: { value: string | null | undefined; che
  * `KickTab/Schedule Explorer` 225:2013 and `Schedule Feedback` 225:2374).
  *
  * - Date view: one KST match day of every supported competition, picked on the date bar of
- *   the common period (three past match days, today when it has a match, 28 ahead).
+ *   the common period (three past match days, today when it has a match, every stored match
+ *   day ahead to the season's end - post-launch ⑤), or on the match-day calendar.
  * - Team view (search pick or favourite button): that team's matches in the same period,
  *   grouped by date, starting from every competition. The date in the URL is left untouched,
  *   so clearing the team returns to the previous date, date-bar position and competitions.
@@ -378,9 +380,26 @@ export function ScheduleSection() {
       aria-labelledby="schedule-title"
       className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
     >
-      <h2 id="schedule-title" className="text-title font-bold">
-        {teamMode ? "팀 경기 일정" : "전체 경기 일정"}
-      </h2>
+      {/* Figma 835:22626 / 835:23093: the calendar button at the title row's right end. */}
+      <div className="flex min-h-11 items-center gap-2">
+        <h2 id="schedule-title" className="min-w-0 flex-1 text-title font-bold">
+          {teamMode ? "팀 경기 일정" : "전체 경기 일정"}
+        </h2>
+        {!teamMode && !(period !== undefined && barDates.length === 0) && (
+          <MatchCalendar
+            periodDates={periodDates}
+            dates={barDates}
+            availability={dates}
+            selected={date}
+            today={today}
+            state={availability.isError ? "failed" : availability.isPending ? "loading" : "ready"}
+            onPick={(day) => params.update(
+              { date: params.competitions.length === 0 && day === defaultDate ? null : day },
+              { push: true },
+            )}
+          />
+        )}
+      </div>
 
       {/* Figma 193:12311: the team's name under the title; no period text (2026-11-24). */}
       {teamMode && (

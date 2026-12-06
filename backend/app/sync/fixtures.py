@@ -1,8 +1,10 @@
 """Schedule and live sync for the current season (guide §6.5, OPS-001·003, LIVE-003·004).
 
-- fixtures (every 30 min): the common match-day period's calendar span (SCH-002·003, from the
-  stored schedule), one /fixtures request per competition season that can play in it - a
-  period may cross seasons, and one-off cups outside it cost nothing. A failed competition
+- fixtures (every 30 min): the collection period's calendar span (`collection_period`: recent
+  match days and the next 28 from the stored schedule - not the display period, which runs to
+  the season's end and is filled by `fixtures_season`), one /fixtures request per competition
+  season that can play in it - a period may cross seasons, and one-off cups outside it cost
+  nothing. A failed competition
   keeps its stored rows and is marked failed so the screen can tell "no matches" from "not
   collected" (CMP-004).
 - fixtures_live (every 60 s, only while a match is live or about to start): one
@@ -30,10 +32,10 @@ from app.config import settings
 from app.models.reference import Competition, CompetitionSeason
 from app.providers.api_football import ApiFootballError
 from app.services.fixtures import (
+    collection_period,
     live_targets,
     needs_live_sync,
     overlaps,
-    schedule_period,
     stored_seasons,
     upsert_fixtures,
 )
@@ -68,12 +70,12 @@ def _available_competitions(session: Session, season: int) -> list[CompetitionSe
 
 @register_job(
     "fixtures",
-    description="Schedule of the common match-day period (1 request per competition season)",
+    description="Schedule of the collection period (1 request per competition season)",
     schedule={"trigger": "interval", "minutes": 30},
 )
 def sync_fixtures(ctx: JobContext) -> None:
     session = ctx.session
-    start, end = schedule_period(session).bounds()
+    start, end = collection_period(session).bounds()
     stored = stored_seasons(session, start, end)
     competitions = [
         row

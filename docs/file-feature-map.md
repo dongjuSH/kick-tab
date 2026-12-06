@@ -337,7 +337,7 @@ apps/
 
 | 폴더 | 파일 | 기능 |
 | --- | --- | --- |
-| `schedule/` | `ScheduleSection.tsx`, `DateBar.tsx`, `ScheduleNotice.tsx`, `useScheduleParams.ts`, `model.ts`, `queries.ts` | 메인 경기 일정 — 날짜 막대, 대회 필터, 팀 일정, 안내 상자, URL 조건, 서버·브라우저 공통 날짜 규칙, 조회 |
+| `schedule/` | `ScheduleSection.tsx`, `DateBar.tsx`, `MatchCalendar.tsx`, `calendar.ts`, `ScheduleNotice.tsx`, `useScheduleParams.ts`, `model.ts`, `queries.ts` | 메인 경기 일정 — 날짜 막대, 경기일 달력(PC 팝오버·모바일 시트)과 달력 날짜 계산, 대회 필터, 팀 일정, 안내 상자, URL 조건, 서버·브라우저 공통 날짜 규칙, 조회 |
 | `favorites/` | `FavoriteSchedule.tsx` | 메인 관심 팀 패널(팀 칩·가까운 경기) |
 | | `FavoriteStar.tsx`, `FavoriteToggle.tsx`, `FavoriteTeamButtons.tsx` | 경기·팀 카드 별, 팀 상세 등록 버튼, 검색 아래 관심 팀 버튼 |
 | | `store.ts`, `useFavorites.ts`, `nextMatches.ts` | 비회원(브라우저 5팀)·회원(서버 10팀) 관심 팀 상태, 팀별 다음 경기 선택 |

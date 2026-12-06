@@ -28,11 +28,18 @@ from app.services.reference import (
 
 logger = logging.getLogger(__name__)
 
-# Main schedule period (SCH-002·003, 2026-11-19; 28 ahead since 2026-11-24, was 17): match days,
-# not calendar days - the last three KST dates before today with a stored match, today when it
-# has one, and the next 28.
+# Main schedule periods (SCH-002·003): match days, not calendar days.
+# - Display (2026-12-06, post-launch ⑤): the last three KST dates before today with a stored
+#   match, today when it has one, and every later stored match day (the rest of the season as
+#   announced; the daily whole-season load brings the far part, so later-announced rounds
+#   such as UEFA knockouts appear by themselves).
+# - Collection: the same past days and today, but only the next 28 match days - the window the
+#   30-minute `fixtures` job asks the provider for and TOP 5 freshness checks against.
 PAST_MATCH_DAYS = 3
-FUTURE_MATCH_DAYS = 28
+COLLECTION_MATCH_DAYS = 28
+# The daily whole-season load (13:00 KST) confirms the days past the collection window: a load
+# older than this (one missed run plus a margin) leaves those days "not confirmed".
+SEASON_LOAD_MAX_AGE = timedelta(hours=30)
 # Live sync runs when a match is live or should have started within the lag (kickoff passed
 # but the provider has not switched it to live yet). Not before kickoff: `/fixtures?live=`
 # lists started matches only, so earlier calls would bring nothing (2026-11-22).
@@ -61,10 +68,11 @@ class SchedulePeriod:
         return min(self.start or self.today, self.today), max(self.end or self.today, self.today)
 
 
-def schedule_period(session: Session, today: date | None = None) -> SchedulePeriod:
+def _match_day_period(session: Session, today: date | None, ahead: int | None) -> SchedulePeriod:
     """Match days from the stored schedule of every active competition (any season): a day
     counts once however many matches it has; cancelled matches do not make a match day.
-    Short announced schedules give fewer days - nothing is invented to fill the count."""
+    Short announced schedules give fewer days - nothing is invented to fill the count.
+    `ahead` caps the match days after today (None: all of them)."""
     today = today or kst_today()
     days = (
         select(Fixture.kickoff_date_kst)
@@ -77,15 +85,27 @@ def schedule_period(session: Session, today: date | None = None) -> SchedulePeri
         .order_by(Fixture.kickoff_date_kst.desc())
         .limit(PAST_MATCH_DAYS)
     ).all()
-    ahead = session.scalars(
-        days.where(Fixture.kickoff_date_kst >= today)
-        .order_by(Fixture.kickoff_date_kst)
-        .limit(FUTURE_MATCH_DAYS + 1)
-    ).all()
-    future = [day for day in ahead if day > today][:FUTURE_MATCH_DAYS]
+    later = days.where(Fixture.kickoff_date_kst >= today).order_by(Fixture.kickoff_date_kst)
+    upcoming = session.scalars(later if ahead is None else later.limit(ahead + 1)).all()
+    future = [day for day in upcoming if day > today]
+    if ahead is not None:
+        future = future[:ahead]
     return SchedulePeriod(
-        today, (*sorted(past), *((today,) if today in ahead else ()), *future)
+        today, (*sorted(past), *((today,) if today in upcoming else ()), *future)
     )
+
+
+def schedule_period(session: Session, today: date | None = None) -> SchedulePeriod:
+    """The display period every main view shares (date bar, calendar, team view, `/fixtures`
+    date range): recent match days and every stored match day ahead."""
+    return _match_day_period(session, today, None)
+
+
+def collection_period(session: Session, today: date | None = None) -> SchedulePeriod:
+    """The near window the 30-minute `fixtures` job collects and TOP 5 freshness checks: the
+    display period cut after the next COLLECTION_MATCH_DAYS match days. The display period
+    growing to the season's end never widens collection (no extra provider request)."""
+    return _match_day_period(session, today, COLLECTION_MATCH_DAYS)
 
 
 def _season_rows(session: Session) -> list[CompetitionSeason]:
@@ -144,11 +164,15 @@ def _season_ok(row: CompetitionSeason) -> bool:
     )
 
 
-def covered(row: CompetitionSeason, start: date, end: date) -> bool:
+def covered(
+    row: CompetitionSeason, start: date, end: date, now: datetime | None = None
+) -> bool:
     """[start, end] of this competition season is confirmed. The part inside the 30-minute
     schedule job's window needs that job's result (a failed run is not hidden by the daily
     load); any part outside it needs the whole-season load, so a range crossing the window's
-    edge needs both. A season without provider data is confirmed."""
+    edge needs both. A season without provider data is confirmed. With `now`, the current
+    season's whole-season load must also be recent (SEASON_LOAD_MAX_AGE): the far days of the
+    display period are not claimed confirmed while the daily load is late (2026-12-06)."""
     if row.availability == "no_data":
         return True
     ws, we = row.fixtures_window_start, row.fixtures_window_end
@@ -157,7 +181,13 @@ def covered(row: CompetitionSeason, start: date, end: date) -> bool:
             return False
         if ws <= start and end <= we:
             return True
-    return _season_ok(row)
+    if not _season_ok(row):
+        return False
+    return (
+        now is None
+        or row.season != settings.current_season
+        or now - row.season_fixtures_synced_at <= SEASON_LOAD_MAX_AGE
+    )
 
 
 def _parse_kickoff(item: dict[str, Any]) -> datetime | None:
@@ -411,9 +441,10 @@ def sync_state(
             if row.availability == "available" and overlaps(row, start, end, stored)
         ]
         jobbed = [row for row in rows if row.fixtures_synced_at is not None]
+        now = datetime.now(UTC)
         return SyncState(
             failed_competition_ids=sorted(
-                {row.competition_id for row in rows if not covered(row, start, end)}
+                {row.competition_id for row in rows if not covered(row, start, end, now)}
             ),
             # "Never collected" only before any success: a later failed refresh keeps the
             # stored matches visible with the failure meta (CMP-004).
@@ -470,6 +501,7 @@ def fixture_availability(
     if not dates:
         return []
     rows = [row for row in _season_rows(session) if row.availability == "available"]
+    now = datetime.now(UTC)
     observed: dict[date, set[int]] = {}
     stored: dict[date, set[tuple[int, int]]] = {}
     for day, cid, season in session.execute(
@@ -486,7 +518,7 @@ def fixture_availability(
             sorted(observed.get(day, ())),
             sorted({
                 row.competition_id for row in rows
-                if overlaps(row, day, day, stored.get(day)) and not covered(row, day, day)
+                if overlaps(row, day, day, stored.get(day)) and not covered(row, day, day, now)
             }),
         )
         for day in dates

@@ -138,7 +138,7 @@ export function useScheduleParams() {
   }, [params, pathname, router]);
 
   const update = useCallback(
-    (change: Partial<{ date: string | null; competitions: number[] }>) => {
+    (change: Partial<{ date: string | null; competitions: number[] }>, options: { push?: boolean } = {}) => {
       const next = new URLSearchParams(params.toString());
       const set = (key: string, value: string | null) => (value ? next.set(key, value) : next.delete(key));
       if ("date" in change) set("date", change.date ?? null);
@@ -146,8 +146,9 @@ export function useScheduleParams() {
       const qs = next.toString();
       const url = qs ? `${pathname}?${qs}` : pathname;
       // Competition changes are history steps (Back returns to them, like entering/leaving
-      // the team view); moving along the date bar only replaces the current entry.
-      if ("competitions" in change) router.push(url, { scroll: false });
+      // the team view), and so is a day picked on the calendar (Back returns to the day before
+      // the jump, post-launch ⑤); moving along the date bar only replaces the current entry.
+      if ("competitions" in change || options.push) router.push(url, { scroll: false });
       else router.replace(url, { scroll: false });
     },
     [params, pathname, router],

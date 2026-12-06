@@ -36,7 +36,7 @@ export function liveRefetchInterval(matches: readonly MatchSummary[]): number | 
     .filter((m) => m.status === "scheduled" || m.status === "unknown")
     .map((m) => Date.parse(m.kickoffAt) - LEAD_MS - now)
     .filter((ms) => ms > 0);
-  // setTimeout holds at most ~24.8 days; the lists span about two weeks.
+  // setTimeout holds at most ~24.8 days; a team view runs to the season's end, so the wait is capped.
   return waits.length ? Math.min(Math.min(...waits) + 1_000, 2 ** 31 - 1) : false;
 }
 
