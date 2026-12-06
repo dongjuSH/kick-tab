@@ -79,7 +79,7 @@ async function StandingsData({ searchParams }: { searchParams: Promise<SearchPar
  */
 export default function StandingsPage({ searchParams }: PageProps<"/standings">) {
   return (
-    <div className="kt-container flex-1 py-6 lg:py-8">
+    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
       <h1 className="sr-only">리그 순위</h1>
       <Suspense fallback={<SectionSkeleton />}>
         <StandingsData searchParams={searchParams} />

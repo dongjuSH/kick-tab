@@ -6,6 +6,7 @@ import { SiteFooter } from "@/components/layout/SiteFooter";
 import { SiteHeader } from "@/components/layout/SiteHeader";
 import { FeedbackProvider } from "@/features/feedback/FeedbackProvider";
 import { BRAND, HOME_DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_ORIGIN } from "@/lib/seo/metadata";
+import { THEME_SCRIPT } from "@/lib/theme-script";
 import { Providers } from "./providers";
 import "./globals.css";
 
@@ -49,7 +50,15 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="ko" className={`${notoSansKr.variable} ${inter.variable} h-full`}>
+    // The theme script sets data-theme on <html> before React loads, so that one attribute is
+    // allowed to differ from the server HTML (suppressHydrationWarning covers this element only).
+    <html lang="ko" className={`${notoSansKr.variable} ${inter.variable} h-full`} suppressHydrationWarning>
+      <head>
+        {/* Light/dark before the first paint (§3.2 ②): stored choice, else the device setting.
+            A plain inline script runs while the HTML is parsed (next/script beforeInteractive
+            only queues it until Next's runtime has loaded, which would flash light). */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
+      </head>
       <body className="flex min-h-full flex-col">
         <Providers>
           <FeedbackProvider>

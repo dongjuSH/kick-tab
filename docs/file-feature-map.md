@@ -319,7 +319,7 @@ apps/
 | `TeamSearch.tsx` | 팀 검색 입력(별칭·후보) |
 | `CompetitionFilter.tsx`, `SeasonSelect.tsx` | 대회 선택창, 시즌 선택 |
 | `NewsCard.tsx` | 뉴스 카드(배지·제목·출처·시각, 설명 없음) |
-| `Logo.tsx` | 헤더 로고 |
+| `Logo.tsx` | 헤더 로고(인라인 SVG, brand 토큰으로 라이트·다크 색) |
 | `Analytics.tsx` | 경로가 바뀔 때마다 제목을 기다려(최대 3초) GA 페이지 조회를 한 번 보냄(루트 레이아웃의 Suspense 안) |
 
 ### `src/components/layout/` 헤더·푸터
@@ -329,6 +329,7 @@ apps/
 | `SiteHeader.tsx`, `MainNav.tsx`, `MobileMenu.tsx`, `nav.ts` | 고정 헤더, PC 메뉴, 모바일 메뉴, 메뉴 목록 |
 | `HeaderAuth.tsx` | 헤더 로그인·회원가입 / 마이페이지·로그아웃 |
 | `HeaderHeight.tsx` | 실제 헤더 높이를 CSS 변수로 동기화 |
+| `ThemeToggle.tsx` | 화면 모드 버튼(라이트↔다크, PC 헤더 계정 메뉴·모바일 메뉴 시트) |
 | `StickyPanel.tsx` | PC 오른쪽 패널 스크롤 고정 |
 | `SiteFooter.tsx` | 푸터(정책·'쿠키 설정'·이미지 출처 링크·운영자 안내·비공식 서비스 안내·의견 보내기) |
 
@@ -375,6 +376,7 @@ apps/
 | `format/kst.ts`, `format/match.ts` | 한국 시간 표기, 경기 표기(팀명·대회명·스코어·상태) |
 | `hooks/useMediaQuery.ts`, `useHydrated.ts`, `useNow.ts`, `useScrollRow.ts` | PC/모바일 판정, 하이드레이션 완료, 현재 시각, 가로 스크롤 줄 |
 | `site.ts` | 푸터 운영자 정보 설정값 |
+| `theme-script.ts`, `theme.ts` | 첫 화면 전 화면 모드 적용 스크립트(저장 키 `kt-theme`, 없으면 기기 설정), 현재 모드 읽기·전환 |
 | `analytics.ts` | GA4 불러오기·페이지 조회·메뉴 클릭 이벤트(주소는 쿼리 없이), GPC·'쿠키 설정' 거부 처리(즉시 중지·수집 요청 차단·`_ga` 삭제, 다시 켜면 다음 화면부터) |
 
 ### `public/` 정적 파일
@@ -389,6 +391,7 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `top5.test.mjs` | TOP 5 띠·목록 |
+| `theme.test.mjs` | 화면 모드 스크립트(저장값·기기 설정·저장소 오류·다른 탭) |
 | `match-regressions.test.mjs` | 경기 상세·평가·타임라인 |
 | `results.test.mjs`, `standings.test.mjs`, `teams.test.mjs`, `team-detail.test.mjs` | 지난 경기·리그 순위·팀 탐색·팀 상세 |
 | `auth.test.mjs`, `auth-session.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 마이페이지 |

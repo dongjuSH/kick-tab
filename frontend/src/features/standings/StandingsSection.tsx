@@ -73,9 +73,16 @@ export function StandingsSection() {
     );
     // Remounted per competition and season: the player list starts at ten again (UF-10).
     content = (
-      <div key={`${params.league}-${params.season}`} className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_292px] lg:gap-0">
-        <div className="min-w-0 lg:pr-6">{main}</div>
-        <div className="min-w-0 border-t border-line pt-6 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-6">
+      // Figma 842:27886 (1024): table · 20 · 1px line · 20 · rankings 292. Figma 53:1353 (1920):
+      // table · 24 · line · 24 · rankings 268 (its 292px frame holds a 24px left padding).
+      // Split at 1280px like the table's own columns (Codex N2, 2026-12-06).
+      <div
+        key={`${params.league}-${params.season}`}
+        className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_1px_292px] lg:gap-5 xl:grid-cols-[minmax(0,1fr)_1px_268px] xl:gap-6"
+      >
+        <div className="min-w-0">{main}</div>
+        <div aria-hidden className="hidden bg-line lg:block" />
+        <div className="min-w-0 border-t border-line pt-6 lg:border-t-0 lg:pt-0">
           <PlayerRankings
             league={params.league}
             season={params.season}

@@ -9,8 +9,12 @@ import { cx } from "@/components/ui/cx";
 import { trackMenuClick } from "@/lib/analytics";
 import { HeaderAuth } from "./HeaderAuth";
 import { MAIN_NAV, isNavActive } from "./nav";
+import { ThemeToggle } from "./ThemeToggle";
 
-/** Mobile header menu button + sheet (Figma 62:1427): menu items split by 1px lines. */
+/**
+ * Mobile header menu button + sheet (Figma 62:1427): menu items split by 1px lines, then the
+ * theme button (left, its own line under it) and the account buttons.
+ */
 export function MobileMenu() {
   const [open, setOpen] = useState(false);
   const pathname = usePathname();
@@ -51,6 +55,9 @@ export function MobileMenu() {
             })}
           </ul>
         </nav>
+        <div className="border-b border-line pb-4">
+          <ThemeToggle />
+        </div>
         <HeaderAuth layout="menu" onNavigate={close} />
       </BottomSheet>
     </>

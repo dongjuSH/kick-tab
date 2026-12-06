@@ -1,6 +1,13 @@
 @import "tailwindcss";
 
 /*
+ * Dark mode (§3.2 ②): the root carries data-theme="light"|"dark", set before the first paint by
+ * the inline script in app/layout.tsx (stored choice, else the device setting). `dark:` follows
+ * that attribute, not the media query, so the theme button wins over the device.
+ */
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
+/*
  * KickTab design tokens — Figma "00 · 컬러 가이드" (46:258) and "개발 전달 기준" (96:412).
  * --kt-* keep the Figma variable names; @theme maps them to Tailwind utilities
  * (bg-surface, text-fg-muted, border-line, ...). Components never use raw hex values.
@@ -11,8 +18,10 @@
   --kt-bg-subtle: #f1f5f9;
   --kt-bg-selected: #eff6ff;
   --kt-text-primary: #0f172a;
-  --kt-text-secondary: #475569;
-  --kt-text-muted: #64748b;
+  /* Secondary and muted text darkened for readability (Figma 46:258, 2026-12-06 — §3.2 ①):
+     10.35:1 and 7.58:1 on white. */
+  --kt-text-secondary: #334155;
+  --kt-text-muted: #475569;
   --kt-text-inverse: #ffffff;
   --kt-action-primary: #2563eb;
   --kt-action-hover: #1d4ed8;
@@ -37,10 +46,54 @@
   --kt-brand-key: #f8fafc;
   --kt-brand-arrow: #2563eb;
   --kt-brand-rim: #e2e8f0;
+  /* Dim behind dialogs and the TOP 5 panel (was the text colour at 12%). */
+  --kt-overlay: rgb(15 23 42 / 0.12);
 
-  /* Sticky header + TOP 5 strip with dividers: 64+1+64+1 on mobile, 68+1+48+1 on desktop. */
+  color-scheme: light;
+
+  /* Sticky header + TOP 5 strip with dividers: 64+1+64+1 on mobile, 56+1+44+1 on desktop
+     (Figma 49:57 / 49:570, 2026-12-06 — §3.2 ③). */
   --kt-header-height: 130px;
   --kt-gutter: 16px;
+}
+
+/*
+ * Dark values (Figma 833:19729, variable collection 'KickTab · Color', Dark mode). Not in the
+ * Figma collection, chosen to keep the same roles: disabled text, the standings band colours
+ * (light/dark band = the matching action·warning·error dark value) and the dim.
+ */
+:root[data-theme="dark"] {
+  --kt-bg-canvas: #0a0a0a;
+  --kt-bg-surface: #171717;
+  --kt-bg-subtle: #242424;
+  --kt-bg-selected: #262626;
+  --kt-text-primary: #ffffff;
+  --kt-text-secondary: #d4d4d4;
+  --kt-text-muted: #a3a3a3;
+  --kt-text-inverse: #0a0a0a;
+  --kt-action-primary: #60a5fa;
+  --kt-action-hover: #93c5fd;
+  --kt-action-soft: #262626;
+  --kt-text-disabled: #737373;
+  --kt-border-default: #333333;
+  --kt-border-strong: #525252;
+  --kt-border-focus: #60a5fa;
+  --kt-status-live: #34d399;
+  --kt-status-live-bg: #022c22;
+  --kt-status-warning: #fbbf24;
+  --kt-status-warning-bg: #451a03;
+  --kt-status-error: #f87171;
+  --kt-status-error-bg: #450a0a;
+  --kt-band-direct: #60a5fa;
+  --kt-band-playoff: #fbbf24;
+  --kt-band-out: #a3a3a3;
+  --kt-band-relegation: #f87171;
+  --kt-brand-key: #0a0a0a;
+  --kt-brand-arrow: #60a5fa;
+  --kt-brand-rim: #333333;
+  --kt-overlay: rgb(0 0 0 / 0.6);
+
+  color-scheme: dark;
 }
 
 @media (min-width: 640px) {
@@ -51,7 +104,8 @@
 
 @media (min-width: 1024px) {
   :root {
-    --kt-header-height: 118px;
+    --kt-header-height: 102px;
+    --kt-gutter: 32px;
   }
 }
 
@@ -141,6 +195,7 @@
   --color-brand-key: var(--kt-brand-key);
   --color-brand-arrow: var(--kt-brand-arrow);
   --color-brand-rim: var(--kt-brand-rim);
+  --color-overlay: var(--kt-overlay);
 
   --font-sans: var(--font-noto-sans-kr), "Noto Sans KR", system-ui, sans-serif;
   --font-wordmark: var(--font-inter), system-ui, sans-serif;
@@ -209,8 +264,9 @@
 @utility kt-container {
   width: 100%;
   margin-inline: auto;
-  /* Content max 1280px; 24px gutters on small screens, 16px on mobile. */
-  max-width: calc(1280px + 2 * var(--kt-gutter));
+  /* Content max 1120px (Figma 96:412, 2026-12-06); gutters 32px from 1024px, 24px from 640px,
+     16px below. */
+  max-width: calc(1120px + 2 * var(--kt-gutter));
   padding-inline: var(--kt-gutter);
 }
 
