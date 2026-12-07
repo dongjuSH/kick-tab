@@ -14,6 +14,9 @@
 - fixture_details (every 5 min, only when needed): `/fixtures?ids=` for recently finished
   matches whose final record is still missing (20 ids per request) - the "once at the
   finish" collection of match records (guide §6.5).
+- prematch_lineups (on the clock every 5 min, only when a check is due - chat 04 8): the
+  official lineup 40, 30, 20, 10 and 0 minutes before kickoff, `/fixtures?ids=` for the
+  scheduled matches due (20 ids per request); an empty answer keeps a stored lineup.
 - fixtures_season (chat 05, daily for the current season, manual for past ones): the whole
   season list, one /fixtures?league=&season= request per available competition (14).
 """
@@ -44,7 +47,10 @@ from app.services.match_detail import (
     final_record_targets,
     mark_record_failures,
     needs_final_records,
+    needs_prematch_lineups,
+    prematch_lineup_targets,
     store_fixture_records,
+    store_prematch_lineups,
 )
 from app.services.reference import managed_seasons
 from app.sync.reference import FATAL
@@ -253,6 +259,48 @@ def sync_live(ctx: JobContext) -> None:
         session.commit()
     if failed:
         raise JobPartialFailure(f"Failed live fixtures: {', '.join(map(str, failed))}")
+
+
+def _prematch_precheck(session: Session, params: Mapping[str, Any]) -> bool:
+    return needs_prematch_lineups(session, datetime.now(UTC))
+
+
+@register_job(
+    "prematch_lineups",
+    description="Official lineups 40/30/20/10/0 min before kickoff (1 request per 20 matches)",
+    # On the clock (every kickoff is on a five-minute mark): one run per check, see
+    # PREMATCH_CHECKS. No start-up catch-up (scheduler.NO_CATCH_UP).
+    schedule={"trigger": "cron", "minute": "*/5"},
+    precheck=_prematch_precheck,
+)
+def sync_prematch_lineups(ctx: JobContext) -> None:
+    session = ctx.session
+    targets = prematch_lineup_targets(session, datetime.now(UTC))
+    client = ctx.api_football()
+    failed: list[int] = []
+    stored = 0
+    for i in range(0, len(targets), IDS_PER_REQUEST):
+        chunk = targets[i : i + IDS_PER_REQUEST]
+        now = datetime.now(UTC)
+        try:
+            result = client.get("/fixtures", {"ids": "-".join(map(str, chunk)), "timezone": "UTC"})
+        except ApiFootballError as exc:
+            logger.warning("prematch_lineups failed: %s", type(exc).__name__)
+            mark_record_failures(session, chunk, now, prematch=True)  # stored lineups stay
+            session.commit()
+            failed += chunk
+            if isinstance(exc, FATAL):
+                break
+            continue
+        seen, saved = store_prematch_lineups(session, result.response or [], now)
+        stored += len(saved)
+        missing = sorted(set(chunk) - seen)
+        mark_record_failures(session, missing, now, prematch=True)
+        failed.extend(missing)
+        session.commit()
+    logger.info("prematch_lineups: %d matches checked, %d lineups stored", len(targets), stored)
+    if failed:
+        raise JobPartialFailure(f"Failed fixtures: {', '.join(map(str, failed))}")
 
 
 def _final_records_precheck(session: Session, params: Mapping[str, Any]) -> bool:

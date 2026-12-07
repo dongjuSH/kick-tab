@@ -271,6 +271,7 @@ def upsert_fixture_items(
     now: datetime,
     *,
     listed_live: bool = False,
+    only_if_scheduled: bool = False,
 ) -> list[dict[str, Any]]:
     """Save provider fixtures and return the exact items accepted for record storage.
 
@@ -364,16 +365,19 @@ def upsert_fixture_items(
     add_participation(session, participation)
     values = list(rows.values())
     stmt = insert(Fixture).values(values)
-    session.execute(
+    saved = set(session.scalars(
         stmt.on_conflict_do_update(
             index_elements=[Fixture.id],
             set_={
                 **{c: getattr(stmt.excluded, c) for c in values[0] if c != "id"},
                 **_held_live_set(stmt, demoted & rows.keys(), now),
             },
-        )
-    )
-    return [accepted[fixture_id] for fixture_id in rows]
+            # Evaluated after locking the current row: a late pre-match answer cannot
+            # undo a live/final transition committed while the request was in flight.
+            where=Fixture.status == "scheduled" if only_if_scheduled else None,
+        ).returning(Fixture.id)
+    ))
+    return [accepted[fixture_id] for fixture_id in rows if fixture_id in saved]
 
 
 def _followed_live(now: datetime):

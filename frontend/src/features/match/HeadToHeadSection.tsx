@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { RecentForm } from "@/components/common/RecentForm";
 import { Badge } from "@/components/ui/Badge";
+import { cx } from "@/components/ui/cx";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -10,6 +11,7 @@ import type { FormBlock, MatchInfo, PastMeeting } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
 import { competitionName, teamName } from "@/lib/format/match";
 import { formItems } from "./model";
+import { PrematchLineup } from "./PrematchLineup";
 import { headToHeadQuery } from "./queries";
 
 const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
@@ -72,40 +74,42 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
   const home = teamName(info.match.home);
   const away = teamName(info.match.away);
 
-  if (!query.data) {
-    return (
-      <section className={CARD}>
-        <h2 className="text-subtitle font-bold">상대 전적</h2>
-        <DataState
-          status={query.isPending ? "loading" : "error"}
-          error={query.error}
-          onRetry={() => void query.refetch()}
-          errorTitle="상대 전적을 불러오지 못했습니다"
-          loadingFallback={<Skeleton className="h-40 w-full" />}
-        />
-      </section>
-    );
-  }
-  const { meetings, homeForm, awayForm } = query.data.data;
-  const list = meetings.status === "available" ? (meetings.data ?? []) : [];
+  const data = query.data?.data;
+  const meetings = data?.meetings;
+  const { homeForm, awayForm } = data ?? {
+    homeForm: { status: "unavailable", data: null } as FormBlock,
+    awayForm: { status: "unavailable", data: null } as FormBlock,
+  };
+  const list = meetings?.status === "available" ? (meetings.data ?? []) : [];
   const retry = () => void query.refetch();
 
   return (
+    // PC (Figma 63:1909): head-to-head and the official lineup on the left, recent form on
+    // the right, sticky while the left column scrolls. Mobile (63:2116): head-to-head, form,
+    // lineup. A postponed match has no lineup collection (04 8).
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,444px)] lg:gap-6">
-      <section className={CARD} aria-labelledby="h2h-title">
+      <section className={cx(CARD, "lg:col-start-1 lg:row-start-1")} aria-labelledby="h2h-title">
         <div className="flex flex-col gap-1">
           <h2 id="h2h-title" className="text-subtitle font-bold">상대 전적</h2>
-          <p className="text-small text-fg-secondary">
+          {data && <p className="text-small text-fg-secondary">
             {`친선 제외 · 최근 공식 맞대결 ${list.length}경기`}
-          </p>
+          </p>}
         </div>
-        {query.isError && (
+        {query.isError && data && (
           <p role="alert" className="text-small text-warning">
             최신 상대 전적으로 갱신하지 못했습니다. 마지막으로 확인한 정보를 보여줍니다.
             <Button variant="secondary" onClick={retry}>다시 확인</Button>
           </p>
         )}
-        {list.length ? (
+        {!data ? (
+          <DataState
+            status={query.isPending ? "loading" : "error"}
+            error={query.error}
+            onRetry={retry}
+            errorTitle="상대 전적을 불러오지 못했습니다"
+            loadingFallback={<Skeleton className="h-40 w-full" />}
+          />
+        ) : list.length ? (
           <>
             {/* PC [날짜 110 | 대회 180 | 결과], mobile [날짜·대회 94 | 결과] (Figma 63:1909 / 63:2116).
                 This match's home team is always left, with the score turned to match. */}
@@ -141,7 +145,7 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
                 })}
               </tbody>
             </table>
-            {meetings.summary && (
+            {meetings?.summary && (
               <ul className="flex flex-wrap gap-x-2 gap-y-1.5" aria-label="맞대결 요약">
                 <li><Badge>{`${home} ${meetings.summary.homeWins}승`}</Badge></li>
                 <li><Badge>{`${meetings.summary.draws}무`}</Badge></li>
@@ -149,7 +153,7 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
               </ul>
             )}
           </>
-        ) : meetings.status === "unavailable" ? (
+        ) : meetings?.status === "unavailable" ? (
           <StateMessage
             tone="error"
             title="상대 전적을 불러오지 못했습니다"
@@ -160,7 +164,19 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
           <StateMessage title="맞대결 기록이 없습니다" description="두 팀의 최근 공식 맞대결이 없습니다." />
         )}
       </section>
-      <FormCard info={info} homeForm={homeForm} awayForm={awayForm} onRetry={retry} />
+      <div className="lg:sticky lg:top-[calc(var(--kt-header-height)+16px)] lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        {!data && query.isPending ? (
+          <section className={CARD} aria-busy="true">
+            <h2 className="text-subtitle font-bold">최근 5경기 흐름</h2>
+            <Skeleton className="h-24 w-full" />
+          </section>
+        ) : <FormCard info={info} homeForm={homeForm} awayForm={awayForm} onRetry={retry} />}
+      </div>
+      {info.match.status === "scheduled" && (
+        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <PrematchLineup info={info} />
+        </div>
+      )}
     </div>
   );
 }

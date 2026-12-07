@@ -23,6 +23,7 @@ export type StatRow = Schemas["StatRow"];
 export type TeamLineup = Schemas["TeamLineup"];
 export type LineupPlayer = Schemas["LineupPlayer"];
 export type PlayerRating = Schemas["PlayerRating"];
+export type KitColors = Schemas["KitColors"];
 export type HeadToHead = Schemas["HeadToHead"];
 export type PastMeeting = Schemas["PastMeeting"];
 export type FormMatch = Schemas["FormMatch"];

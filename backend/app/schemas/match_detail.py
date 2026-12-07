@@ -75,16 +75,33 @@ class StatisticsBlock(ApiModel):
 
 
 class LineupPlayer(ApiModel):
+    # Provider player id: joins the player to `PlayerRating` (rating, goals, cards). Null
+    # when the provider gave none; such a player is never matched by name.
+    player_id: int | None
     number: int | None
     name: str
     # Provider position letter: G, D, M, F.
     position: str | None
+    # Provider pitch slot "row:column" (row 1 = goalkeeper, column 1 = the team's left);
+    # null for substitutes and when not provided. Checked on screen (`lineupGridOk`).
+    grid: str | None
+
+
+class KitColors(ApiModel):
+    """Provider outfield shirt colours as "#rrggbb" (the goalkeeper wears the same, user
+    decision 2026-12-06). Missing or malformed values are null."""
+
+    primary: str
+    number: str | None
+    border: str | None
 
 
 class TeamLineup(ApiModel):
     side: Side
     formation: str | None
     coach: str | None
+    # Null when the provider gave no (valid) primary colour: the screen picks a default.
+    colors: KitColors | None
     start_xi: list[LineupPlayer]
     substitutes: list[LineupPlayer]
 
@@ -92,6 +109,7 @@ class TeamLineup(ApiModel):
 class LineupsBlock(ApiModel):
     status: BlockStatus
     data: list[TeamLineup] | None
+    refresh_failed: bool = False
 
 
 class PlayerRating(ApiModel):
@@ -101,6 +119,13 @@ class PlayerRating(ApiModel):
     side: Side
     # Provider match rating (not a member rating); null when not provided.
     rating: float | None
+    # Provider player statistics for the lineup icons (joined by `player_id`).
+    minutes: int | None
+    goals: int
+    assists: int
+    yellow_cards: int
+    red_cards: int
+    captain: bool
 
 
 class PlayersBlock(ApiModel):
