@@ -32,6 +32,8 @@ class FixtureDetail(Base):
     players: Mapped[list[Any] | None] = mapped_column(JSONB)
     # Null until the first successful fetch (a row may exist only to record failures).
     fetched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # `scheduled` marks pre-match lineup attempts too (even when fetched_at is null).
+    # A failed first full-record fetch clears it so that its own cooldown applies.
     fetched_status: Mapped[str | None] = mapped_column(Text)
     last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

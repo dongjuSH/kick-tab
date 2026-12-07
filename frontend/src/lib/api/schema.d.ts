@@ -1490,6 +1490,11 @@ export interface components {
             status: "available" | "not_provided" | "not_yet" | "unavailable";
             /** Data */
             data: components["schemas"]["TeamLineup"][] | null;
+            /**
+             * Refreshfailed
+             * @default false
+             */
+            refreshFailed: boolean;
         };
         /** LoginRequest */
         LoginRequest: {

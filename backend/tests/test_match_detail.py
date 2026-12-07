@@ -160,6 +160,18 @@ def test_detail_fetch_timing():
     assert not detail_fetch_due(fixture(status="cancelled"), None, NOW)
 
 
+def test_prematch_attempts_do_not_count_as_live_full_record_attempts():
+    live = fixture(status="live", kickoff_at=NOW)
+    for fetched in [None, NOW]:
+        row = detail(fetched_at=fetched, fetched_status="scheduled", last_failed_at=NOW)
+        assert detail_fetch_due(live, row, NOW + timedelta(seconds=1))
+        # After a full-record failure the pre-match marker is cleared, but its stored
+        # lineup/fetched_at stays. The normal failure cooldown must then apply.
+        row.fetched_status = None
+        assert not detail_fetch_due(live, row, NOW + timedelta(seconds=1))
+        assert detail_fetch_due(live, row, NOW + timedelta(minutes=5, seconds=1))
+
+
 def result_item(fid, league_id=39, league="Premier League", short="FT", home=10, away=20,
                 goals=(1, 0), winner=(True, False), day=1):
     return {

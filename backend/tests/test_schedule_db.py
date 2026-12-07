@@ -1288,7 +1288,7 @@ def test_prematch_lineups_checks_five_times_and_keeps_a_stored_lineup(session):
     fixture = session.get(Fixture, BASE_ID + 41)
     assert read_records(session, fixture)[0].lineups.status == "not_yet"
     # A failed check before anything is stored reads as a failure (Figma 838:19030).
-    mark_record_failures(session, [BASE_ID + 41], at)
+    mark_record_failures(session, [BASE_ID + 41], at, prematch=True)
     session.flush()
     assert read_records(session, fixture)[0].lineups.status == "unavailable"
     # Published at -30: stored; an empty answer at -20 keeps it.
@@ -1304,3 +1304,152 @@ def test_prematch_lineups_checks_five_times_and_keeps_a_stored_lineup(session):
         session, [{**item(41, kickoff, "1H", elapsed=1), "lineups": lineup + lineup}], kickoff
     )
     assert stored == set()
+
+
+@pytest.mark.parametrize("short", ["1H", "FT"])
+def test_late_prematch_answer_cannot_undo_a_status_transition(session, monkeypatch, short):
+    from app.services import fixtures
+    from app.services.match_detail import store_prematch_lineups
+
+    kickoff = datetime.now(UTC)
+    original = item(70, kickoff, "NS")
+    lineup = [{"team": {"id": CITY}, "startXI": [
+        {"player": {"id": 123, "name": "Keeper", "number": 1, "pos": "G"}},
+    ]}]
+    upsert_fixtures(session, [original], kickoff - timedelta(minutes=10))
+    session.flush()
+    upsert_teams = fixtures.upsert_teams
+    injected = False
+
+    def transition_before_fixture_write(db, teams, now):
+        nonlocal injected
+        upsert_teams(db, teams, now)
+        if not injected:
+            injected = True
+            store_fixture_records(db, [{**item(70, kickoff, short, goals=(1, 0)),
+                                       "lineups": lineup, "players": [], "statistics": []}], now)
+
+    monkeypatch.setattr(fixtures, "upsert_teams", transition_before_fixture_write)
+    seen, saved = store_prematch_lineups(
+        session, [{**original, "lineups": lineup}], kickoff + timedelta(seconds=1),
+    )
+    session.flush()
+    session.expire_all()
+    match = session.get(Fixture, BASE_ID + 70)
+    row = session.get(FixtureDetail, match.id)
+    assert injected and seen == {match.id} and saved == set()
+    assert match.status == ("live" if short == "1H" else "finished")
+    assert row.fetched_status == match.status and row.lineups == lineup
+    # Even a failed response from the old pre-match request cannot touch this row.
+    from app.services.match_detail import mark_record_failures
+    mark_record_failures(session, [match.id], kickoff + timedelta(seconds=2), prematch=True)
+    assert row.last_failed_at is None
+
+
+def test_prematch_failure_and_success_do_not_delay_first_live_records(session):
+    from app.services.match_detail import (
+        mark_record_failures,
+        read_records,
+        store_prematch_lineups,
+    )
+
+    kickoff = datetime.now(UTC)
+    lineup = [{"team": {"id": CITY}, "startXI": [
+        {"player": {"id": 123, "name": "Keeper", "number": 1, "pos": "G"}},
+    ]}]
+    for fid, succeeds in [(71, False), (72, True)]:
+        answer = item(fid, kickoff, "NS")
+        upsert_fixtures(session, [answer], kickoff)
+        session.flush()
+        if succeeds:
+            store_prematch_lineups(session, [{**answer, "lineups": lineup}], kickoff)
+        else:
+            mark_record_failures(session, [BASE_ID + fid], kickoff, prematch=True)
+        session.flush()
+        upsert_fixtures(session, [item(fid, kickoff, "1H")], kickoff + timedelta(seconds=1))
+        session.flush()
+        session.expire_all()
+        match = session.get(Fixture, BASE_ID + fid)
+        row = session.get(FixtureDetail, match.id)
+        at = kickoff + timedelta(seconds=1)
+        assert detail_fetch_due(match, row, at)
+        # A real full-record failure still starts its own five-minute cooldown.
+        mark_record_failures(session, [match.id], at)
+        session.flush()
+        blocks, _ = read_records(session, match)
+        assert blocks.statistics.status == "unavailable"
+        assert blocks.events.status == "unavailable"
+        if succeeds:
+            assert blocks.lineups.status == "available"
+        assert not detail_fetch_due(match, row, at + timedelta(seconds=299))
+        assert detail_fetch_due(match, row, at + timedelta(seconds=301))
+
+
+def test_prematch_empty_success_clears_failure_and_keeps_the_lineup(session):
+    from app.services.match_detail import (
+        mark_record_failures,
+        read_records,
+        store_prematch_lineups,
+    )
+
+    kickoff = datetime.now(UTC) + timedelta(minutes=40)
+    answer = item(73, kickoff, "NS")
+    upsert_fixtures(session, [answer], kickoff - timedelta(minutes=40))
+    session.flush()
+    match = session.get(Fixture, BASE_ID + 73)
+    mark_record_failures(session, [match.id], kickoff - timedelta(minutes=40), prematch=True)
+    session.flush()
+    assert read_records(session, match)[0].lineups.status == "unavailable"
+    store_prematch_lineups(session, [{**answer, "lineups": []}], kickoff - timedelta(minutes=30))
+    session.flush()
+    assert read_records(session, match)[0].lineups.status == "not_yet"
+    lineup = [{"team": {"id": CITY}, "startXI": [
+        {"player": {"id": 123, "name": "Keeper", "number": 1, "pos": "G"}},
+    ]}]
+    store_prematch_lineups(
+        session, [{**answer, "lineups": lineup}], kickoff - timedelta(minutes=20),
+    )
+    session.flush()
+    mark_record_failures(session, [match.id], kickoff - timedelta(minutes=10), prematch=True)
+    session.flush()
+    block = read_records(session, match)[0].lineups
+    assert block.status == "available" and block.data and block.refresh_failed
+    store_prematch_lineups(session, [{**answer, "lineups": []}], kickoff)
+    session.flush()
+    block = read_records(session, match)[0].lineups
+    assert block.status == "available" and block.data and not block.refresh_failed
+
+
+def test_prematch_requires_an_active_available_competition_and_confirmed_time(session):
+    from app.models.reference import Competition
+    from app.services.match_detail import prematch_lineup_targets
+
+    kickoff = datetime.now(UTC) + timedelta(minutes=40)
+    now = kickoff - timedelta(minutes=40)
+    upsert_fixtures(session, [item(74, kickoff, "NS"), item(75, kickoff, "TBD")], now)
+    session.flush()
+    assert BASE_ID + 74 in prematch_lineup_targets(session, now)
+    assert BASE_ID + 75 not in prematch_lineup_targets(session, now)
+    competition = session.get(Competition, 39)
+    competition.active = False
+    session.flush()
+    assert BASE_ID + 74 not in prematch_lineup_targets(session, now)
+    competition.active = True
+    season = session.get(CompetitionSeason, (39, 2026))
+    season.availability = "no_data"
+    session.flush()
+    assert BASE_ID + 74 not in prematch_lineup_targets(session, now)
+
+
+def test_kickoff_overlap_is_bounded_not_claimed_as_cross_job_deduplication(session):
+    from app.services.match_detail import prematch_lineup_targets
+
+    kickoff = datetime.now(UTC).replace(second=0, microsecond=0)
+    upsert_fixtures(session, [item(76, kickoff, "NS")], kickoff)
+    session.flush()
+    assert BASE_ID + 76 in prematch_lineup_targets(session, kickoff)
+    assert BASE_ID + 76 in live_targets(session, kickoff)
+    # The final pre-match slot ends after 2.5 minutes; it never becomes a new poll loop.
+    assert BASE_ID + 76 not in prematch_lineup_targets(
+        session, kickoff + timedelta(minutes=2, seconds=30, microseconds=1),
+    )

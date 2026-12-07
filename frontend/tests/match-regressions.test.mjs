@@ -796,6 +796,15 @@ test("lineup grid: a team is drawn only when its 11 slots are complete and consi
   assert.equal(lineupGridOk(xi(["1:1", "1:2", ...GRID_433.slice(2)])), false); // two goalkeepers
   assert.equal(lineupGridOk(xi(GRID_433.map((g) => (g.startsWith("4:") ? `5:${g[2]}` : g)))), false); // row 4 skipped
   assert.equal(lineupGridOk(xi(GRID_433, "4-2-3-1")), false); // formation disagrees with the rows
+  const outfieldInGoal = xi(GRID_433);
+  outfieldInGoal.startXi[0].position = "D";
+  assert.equal(lineupGridOk(outfieldInGoal), false);
+  const keeperOutfield = xi(GRID_433);
+  keeperOutfield.startXi[1].position = "G";
+  assert.equal(lineupGridOk(keeperOutfield), false);
+  const keeper = xi(GRID_433);
+  keeper.startXi[0].position = "G";
+  assert.equal(lineupGridOk(keeper), true);
 });
 
 test("lineup slots: home on top attacking down (its left on screen right), away at the bottom", () => {
@@ -896,3 +905,47 @@ test("before kickoff the lineup shows starters only: no ratings, icons or substi
   assert.match(html, /공식 발표된 선발 명단입니다\./);
   assert.match(html, /h-\[880px\] lg:h-\[1100px\]/);
 });
+
+for (const isPending of [true, false]) {
+  test(`official lineup stays mounted while head-to-head is ${isPending ? "loading" : "failed"}`, () => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({ data: undefined, isPending, isError: !isPending, refetch() {} }) },
+      "./queries": { headToHeadQuery: () => ({}) },
+      "./PrematchLineup": { PrematchLineup: () => React.createElement("section", null, "independent official lineup") },
+    });
+    const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
+    const html = h.render(HeadToHeadSection, { info: info("scheduled") }).html;
+    assert.match(html, /independent official lineup/);
+    assert.match(html, /최근 5경기 흐름/);
+    if (!isPending) assert.match(html, /상대 전적을 불러오지 못했습니다/);
+    const postponed = h.render(HeadToHeadSection, { info: info("postponed") }).html;
+    assert.doesNotMatch(postponed, /independent official lineup/);
+  });
+}
+
+for (const source of ["collector", "browser", "none"]) {
+  test(`official lineup preserves its stored players and reports ${source} refresh failure`, () => {
+    const h = hooks();
+    const load = loader({ react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({
+        data: { data: { lineups: { status: "available", data: [{ side: "home" }], refreshFailed: source === "collector" } } },
+        isError: source === "browser", isPending: false, refetch() {},
+      }) },
+      "./queries": { matchRecordsQuery: () => ({}) },
+      "./LineupPitch": {
+        LineupsView: () => React.createElement("div", null, "kept starters"),
+        LineupState: () => { assert.fail("stored lineup replaced by a state card"); },
+      },
+    });
+    const { PrematchLineup } = load("@/features/match/PrematchLineup");
+    const html = h.render(PrematchLineup, { info: info("scheduled") }).html;
+    assert.match(html, /kept starters/);
+    if (source === "none") assert.doesNotMatch(html, /갱신하지 못했습니다/);
+    else {
+      assert.match(html, /role="alert"/);
+      assert.match(html, /라인업을 갱신하지 못했습니다/);
+      assert.match(html, /다시 확인/);
+    }
+  });
+}

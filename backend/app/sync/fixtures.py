@@ -286,7 +286,7 @@ def sync_prematch_lineups(ctx: JobContext) -> None:
             result = client.get("/fixtures", {"ids": "-".join(map(str, chunk)), "timezone": "UTC"})
         except ApiFootballError as exc:
             logger.warning("prematch_lineups failed: %s", type(exc).__name__)
-            mark_record_failures(session, chunk, now)  # lineups already stored stay
+            mark_record_failures(session, chunk, now, prematch=True)  # stored lineups stay
             session.commit()
             failed += chunk
             if isinstance(exc, FATAL):
@@ -295,7 +295,7 @@ def sync_prematch_lineups(ctx: JobContext) -> None:
         seen, saved = store_prematch_lineups(session, result.response or [], now)
         stored += len(saved)
         missing = sorted(set(chunk) - seen)
-        mark_record_failures(session, missing, now)
+        mark_record_failures(session, missing, now, prematch=True)
         failed.extend(missing)
         session.commit()
     logger.info("prematch_lineups: %d matches checked, %d lineups stored", len(targets), stored)

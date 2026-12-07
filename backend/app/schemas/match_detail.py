@@ -109,6 +109,7 @@ class TeamLineup(ApiModel):
 class LineupsBlock(ApiModel):
     status: BlockStatus
     data: list[TeamLineup] | None
+    refresh_failed: bool = False
 
 
 class PlayerRating(ApiModel):

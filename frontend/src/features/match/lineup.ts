@@ -44,6 +44,10 @@ export function lineupGridOk(lineup: Pick<TeamLineup, "startXi" | "formation">):
   const rowCount = Math.max(...rows.keys());
   if (rowCount < 2 || rowCount > 6 || rows.size !== rowCount) return false;
   if ((rows.get(1) ?? []).length !== 1) return false;
+  // Missing positions still use the trusted grid; an explicit outfield position in
+  // the keeper slot (or a keeper elsewhere) contradicts it and must be listed.
+  if (players.some((player, i) => player.position !== null &&
+    (slots[i]!.row === 1 ? player.position !== "G" : player.position === "G"))) return false;
   for (const columns of rows.values()) {
     const sorted = [...columns].sort((a, b) => a - b);
     if (sorted.some((column, index) => column !== index + 1)) return false;

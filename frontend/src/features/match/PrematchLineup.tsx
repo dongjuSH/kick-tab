@@ -2,6 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { Button } from "@/components/ui/Button";
 import type { MatchInfo } from "@/lib/api/types";
 import { teamName } from "@/lib/format/match";
 import { prematchRefetchDelay } from "./lineup";
@@ -29,6 +30,12 @@ export function PrematchLineup({ info }: { info: MatchInfo }) {
   return (
     <section className={CARD} aria-labelledby="prematch-lineup-title">
       <h2 id="prematch-lineup-title" className="text-subtitle font-bold">공식 발표 라인업</h2>
+      {block?.data?.length && (query.isError || block.refreshFailed) ? (
+        <p role="alert" className="text-small text-warning">
+          라인업을 갱신하지 못했습니다. 마지막으로 확인한 명단을 보여줍니다.
+          <Button variant="secondary" onClick={() => void query.refetch()}>다시 확인</Button>
+        </p>
+      ) : null}
       {block?.status === "available" && block.data?.length ? (
         <LineupsView lineups={block.data} ratings={[]} names={names} prematch />
       ) : query.isPending ? (
