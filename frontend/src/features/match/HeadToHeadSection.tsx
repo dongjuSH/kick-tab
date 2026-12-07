@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { RecentForm } from "@/components/common/RecentForm";
 import { Badge } from "@/components/ui/Badge";
+import { cx } from "@/components/ui/cx";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
@@ -10,6 +11,7 @@ import type { FormBlock, MatchInfo, PastMeeting } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
 import { competitionName, teamName } from "@/lib/format/match";
 import { formItems } from "./model";
+import { PrematchLineup } from "./PrematchLineup";
 import { headToHeadQuery } from "./queries";
 
 const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
@@ -91,8 +93,11 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
   const retry = () => void query.refetch();
 
   return (
+    // PC (Figma 63:1909): head-to-head and the official lineup on the left, recent form on
+    // the right, sticky while the left column scrolls. Mobile (63:2116): head-to-head, form,
+    // lineup. A postponed match has no lineup collection (04 8).
     <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,444px)] lg:gap-6">
-      <section className={CARD} aria-labelledby="h2h-title">
+      <section className={cx(CARD, "lg:col-start-1 lg:row-start-1")} aria-labelledby="h2h-title">
         <div className="flex flex-col gap-1">
           <h2 id="h2h-title" className="text-subtitle font-bold">상대 전적</h2>
           <p className="text-small text-fg-secondary">
@@ -160,7 +165,14 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
           <StateMessage title="맞대결 기록이 없습니다" description="두 팀의 최근 공식 맞대결이 없습니다." />
         )}
       </section>
-      <FormCard info={info} homeForm={homeForm} awayForm={awayForm} onRetry={retry} />
+      <div className="lg:sticky lg:top-[calc(var(--kt-header-height)+16px)] lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <FormCard info={info} homeForm={homeForm} awayForm={awayForm} onRetry={retry} />
+      </div>
+      {info.match.status === "scheduled" && (
+        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <PrematchLineup info={info} />
+        </div>
+      )}
     </div>
   );
 }

@@ -1372,6 +1372,19 @@ export interface components {
             data: components["schemas"]["PhotoCredit"][];
             meta: components["schemas"]["ImageCreditsMeta"];
         };
+        /**
+         * KitColors
+         * @description Provider outfield shirt colours as "#rrggbb" (the goalkeeper wears the same, user
+         *     decision 2026-12-06). Missing or malformed values are null.
+         */
+        KitColors: {
+            /** Primary */
+            primary: string;
+            /** Number */
+            number: string | null;
+            /** Border */
+            border: string | null;
+        };
         /** KnockoutLeg */
         KnockoutLeg: {
             /** Fixtureid */
@@ -1457,12 +1470,16 @@ export interface components {
         };
         /** LineupPlayer */
         LineupPlayer: {
+            /** Playerid */
+            playerId: number | null;
             /** Number */
             number: number | null;
             /** Name */
             name: string;
             /** Position */
             position: string | null;
+            /** Grid */
+            grid: string | null;
         };
         /** LineupsBlock */
         LineupsBlock: {
@@ -1857,6 +1874,18 @@ export interface components {
             side: "home" | "away";
             /** Rating */
             rating: number | null;
+            /** Minutes */
+            minutes: number | null;
+            /** Goals */
+            goals: number;
+            /** Assists */
+            assists: number;
+            /** Yellowcards */
+            yellowCards: number;
+            /** Redcards */
+            redCards: number;
+            /** Captain */
+            captain: boolean;
         };
         /** PlayerRef */
         PlayerRef: {
@@ -2310,6 +2339,7 @@ export interface components {
             formation: string | null;
             /** Coach */
             coach: string | null;
+            colors: components["schemas"]["KitColors"] | null;
             /** Startxi */
             startXi: components["schemas"]["LineupPlayer"][];
             /** Substitutes */

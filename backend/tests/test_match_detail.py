@@ -96,6 +96,46 @@ def test_lineups_home_first_and_ratings_sorted_with_missing_last():
     assert [(p.name, p.rating) for p in ratings] == [("C", 8.4), ("A", 7.1), ("B", None)]
 
 
+def test_lineups_carry_player_id_grid_and_kit_colours_without_new_calls():
+    # Pitch stage 1 (04 7, 2026-12-06): everything comes from the stored lineup block.
+    [home, away] = _lineups(FIXTURE, [
+        {"team": {"id": 10, "colors": {
+            "player": {"primary": "DA291C", "number": "ffffff", "border": "#000000"},
+            "goalkeeper": {"primary": "22c55e", "number": "000000", "border": "000000"},
+        }}, "formation": "4-3-3", "coach": {"name": "C"},
+         "startXI": [
+             {"player": {"id": 7, "name": "GK", "number": 1, "pos": "G", "grid": "1:1"}},
+             {"player": {"id": 8, "name": "Odd", "number": 2, "pos": "D", "grid": "two:1"}},
+             {"player": {"id": "9", "name": "No id", "number": 3, "pos": "D", "grid": None}},
+         ],
+         "substitutes": [
+             {"player": {"id": 12, "name": "Sub", "number": 12, "pos": "M", "grid": None}},
+         ]},
+        {"team": {"id": 20, "colors": {"player": {"primary": "red", "number": "fff"}}},
+         "formation": None, "coach": {},
+         "startXI": [{"player": {"id": 21, "name": "A", "number": 1, "pos": "G", "grid": " 1:1 "}}],
+         "substitutes": []},
+    ])
+    assert [(p.player_id, p.grid) for p in home.start_xi] == [(7, "1:1"), (8, None), (None, None)]
+    assert (home.substitutes[0].player_id, home.substitutes[0].grid) == (12, None)
+    # Outfield colours only (the goalkeeper wears the team colour), normalised to "#rrggbb".
+    assert home.colors.model_dump() == {
+        "primary": "#da291c", "number": "#ffffff", "border": "#000000",
+    }
+    assert away.colors is None and away.start_xi[0].grid == "1:1"
+
+
+def test_ratings_carry_the_player_statistics_used_for_pitch_icons():
+    [player] = _ratings(FIXTURE, [{"team": {"id": 10}, "players": [{
+        "player": {"id": 5, "name": "Scorer", "photo": None},
+        "statistics": [{"games": {"rating": "8.1", "minutes": 74, "captain": True},
+                        "goals": {"total": 2, "assists": None},
+                        "cards": {"yellow": 1, "red": 0}}],
+    }]}])
+    assert (player.player_id, player.minutes, player.goals, player.assists) == (5, 74, 2, 0)
+    assert (player.yellow_cards, player.red_cards, player.captain) == (1, 0, True)
+
+
 def test_detail_fetch_timing():
     # Finished: once in the final status; a live record is replaced once, then never again.
     assert detail_fetch_due(FIXTURE, None, NOW)

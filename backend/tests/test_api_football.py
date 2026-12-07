@@ -430,6 +430,9 @@ def test_reconcile_runs_hourly_at_fifty_past_and_is_caught_up_after_a_restart():
     job = build_scheduler().get_job("api_quota_seed")
     assert isinstance(job.trigger, CronTrigger)
     assert _catch_up_eligible("api_quota_seed", job.trigger)  # guarded near 00:00 UTC
+    # Pre-kickoff lineup checks are tied to each kickoff: a missed slot is not made up (04 8).
+    lineup_job = next(j for j in build_scheduler().get_jobs() if j.id == "prematch_lineups")
+    assert not _catch_up_eligible("prematch_lineups", lineup_job.trigger)
 
 
 def test_the_request_leaves_right_after_its_slot():

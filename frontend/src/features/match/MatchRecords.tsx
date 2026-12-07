@@ -15,7 +15,6 @@ import type {
   MatchRecords as Records,
   PlayerRating,
   StatRow,
-  TeamLineup,
   TeamRef,
 } from "@/lib/api/types";
 import { MISSING, formatKstTime } from "@/lib/format/kst";
@@ -25,19 +24,19 @@ import {
   eventKind,
   eventText,
   minuteText,
-  positionText,
   statLabel,
   statShares,
   statValue,
   timelineRows,
 } from "./model";
+import { LineupState, LineupsView } from "./LineupPitch";
 import { matchRecordsQuery } from "./queries";
 
+// Three tabs (Figma 52:151 · 836:23341, 2026-12-06): player ratings live in the lineup tab.
 export const RECORD_TABS = [
   { value: "timeline", label: "타임라인" },
   { value: "stats", label: "팀 통계" },
   { value: "lineups", label: "라인업" },
-  { value: "ratings", label: "선수 평점" },
 ] as const;
 export type RecordTab = (typeof RECORD_TABS)[number]["value"];
 
@@ -45,13 +44,11 @@ const BLOCK_OF: Record<RecordTab, keyof Records> = {
   timeline: "events",
   stats: "statistics",
   lineups: "lineups",
-  ratings: "players",
 };
 const BLOCK_NAME: Record<RecordTab, string> = {
   timeline: "타임라인",
   stats: "팀 통계",
   lineups: "라인업",
-  ratings: "선수 평점",
 };
 
 const CARD = "flex flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
@@ -77,13 +74,7 @@ function BlockMessage({ tab, status, onRetry }: { tab: RecordTab; status: BlockS
       />
     );
   }
-  if (status === "not_yet") {
-    return tab === "lineups" ? (
-      <StateMessage title="라인업 발표 전" description="선발 명단이 발표되면 확인할 수 있습니다." />
-    ) : (
-      <StateMessage title="경기 시작 후 제공됩니다" />
-    );
-  }
+  if (status === "not_yet") return <StateMessage title="경기 시작 후 제공됩니다" />;
   return (
     <StateMessage
       title="제공되지 않는 정보입니다"
@@ -240,45 +231,19 @@ function Statistics({ rows, names }: { rows: StatRow[]; names: Names }) {
   );
 }
 
-function LineupCard({ lineup, name }: { lineup: TeamLineup; name: string }) {
-  const subs = lineup.substitutes.map((p) => (p.number === null ? p.name : `${p.number} ${p.name}`));
+/**
+ * Lineup tab (04 7): the pitch and lists when the lineup is there; otherwise its state
+ * (Figma 838:19030) and, when the provider still gave ratings, the ratings by team.
+ */
+function LineupsPanel({ records, names, onRetry }: { records: Records; names: Names; onRetry: () => void }) {
+  const ratings = records.players.status === "available" ? (records.players.data ?? []) : [];
+  if (records.lineups.status === "available" && records.lineups.data?.length) {
+    return <LineupsView lineups={records.lineups.data} ratings={ratings} names={names} />;
+  }
   return (
-    <section className="flex flex-col gap-3 rounded-control bg-canvas p-4">
-      <div className="flex flex-col gap-1">
-        <h3 className="text-body font-bold text-fg">{name}</h3>
-        <p className="text-small font-medium text-action">
-          {`선발 ${lineup.startXi.length}명 · ${lineup.formation ?? "포메이션 미제공"}`}
-        </p>
-      </div>
-      <ol className="flex flex-col border-t border-line pt-2">
-        {lineup.startXi.map((player, index) => (
-          <li key={`${player.name}-${index}`} className="flex items-center gap-3 py-1.5 text-body">
-            <span className="w-6 shrink-0 text-small text-fg-muted">{player.number ?? MISSING}</span>
-            <span className="min-w-0 flex-1 text-fg">{player.name}</span>
-            <span className="text-small text-fg-muted">{positionText(player.position)}</span>
-          </li>
-        ))}
-      </ol>
-      <div className="flex flex-col gap-1 border-t border-line pt-3 text-small text-fg-secondary">
-        <p>
-          <span className="text-fg-muted">교체 명단 </span>
-          {subs.length ? subs.join(" · ") : MISSING}
-        </p>
-        <p>
-          <span className="text-fg-muted">감독 </span>
-          {lineup.coach ?? MISSING}
-        </p>
-      </div>
-    </section>
-  );
-}
-
-function Lineups({ lineups, names }: { lineups: TeamLineup[]; names: Names }) {
-  return (
-    <div className="grid gap-4 lg:grid-cols-2">
-      {lineups.map((lineup) => (
-        <LineupCard key={lineup.side} lineup={lineup} name={names[lineup.side]} />
-      ))}
+    <div className="flex flex-col gap-4">
+      <LineupState status={records.lineups.status} onRetry={onRetry} />
+      {ratings.length > 0 && <Ratings players={ratings} names={names} />}
     </div>
   );
 }
@@ -343,6 +308,7 @@ function Panel({
   teams: Teams;
   onRetry: () => void;
 }) {
+  if (tab === "lineups") return <LineupsPanel records={records} names={names} onRetry={onRetry} />;
   const block = records[BLOCK_OF[tab]];
   if (block.status !== "available" || !block.data) {
     return <BlockMessage tab={tab} status={block.status} onRetry={onRetry} />;
@@ -350,12 +316,8 @@ function Panel({
   switch (tab) {
     case "timeline":
       return <Timeline events={records.events.data ?? []} info={info} teams={teams} />;
-    case "stats":
-      return <Statistics rows={records.statistics.data ?? []} names={names} />;
-    case "lineups":
-      return <Lineups lineups={records.lineups.data ?? []} names={names} />;
     default:
-      return <Ratings players={records.players.data ?? []} names={names} />;
+      return <Statistics rows={records.statistics.data ?? []} names={names} />;
   }
 }
 
@@ -369,7 +331,7 @@ const loading = (
 
 /**
  * Match records (MAT-002·004, Figma 52:151 / 161:4161, mobile 52:404 / 161:5190).
- * Live and finished matches: four tabs; abandoned matches: timeline only. A missing block
+ * Live and finished matches: three tabs (ratings inside the lineup tab); abandoned matches: timeline only. A missing block
  * says so in its tab (domestic cups often have goals only). Shown from kickoff on only:
  * before kickoff there is no lineup area and no request (MAT-004 rule 4). While live the
  * header shows when the records were last updated.
@@ -435,7 +397,7 @@ export function MatchRecords({
     );
   }
 
-  const statuses = RECORD_TABS.map((t) => records[BLOCK_OF[t.value]].status);
+  const statuses = [records.events, records.statistics, records.lineups, records.players].map((b) => b.status);
   if (statuses.every((s) => s === "not_provided")) {
     return (
       <section className="flex flex-col gap-2 rounded-card bg-surface p-4 lg:p-6">

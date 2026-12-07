@@ -1245,3 +1245,62 @@ def test_news_purge_deletes_every_article_only_after_the_phrase(session):
     assert run("yes") == 2 and session.get(NewsArticle, article.id) is not None
     assert run("delete all news") == 0
     assert news_purge.news_counts(session) == (0, 0)
+
+
+def test_prematch_lineups_checks_five_times_and_keeps_a_stored_lineup(session):
+    """04 8: checks 40/30/20/10/0 min before kickoff for scheduled matches only; an empty
+    answer never wipes a stored lineup; a failed check shows as a failure before kickoff."""
+    from app.models.match_detail import FixtureDetail
+    from app.services.match_detail import (
+        mark_record_failures,
+        prematch_lineup_targets,
+        read_records,
+        store_prematch_lineups,
+    )
+
+    day = kst_today() + timedelta(days=401)
+    kickoff = datetime(day.year, day.month, day.day, 12, 30, tzinfo=UTC)
+    now0 = datetime.now(UTC)
+    upsert_fixtures(session, [
+        item(41, kickoff, "NS"),
+        item(42, kickoff, "PST"),  # postponed: never checked
+        item(43, kickoff + timedelta(minutes=5), "NS"),
+    ], now0)
+    session.flush()
+    mine = {BASE_ID + 41, BASE_ID + 43}
+
+    def due(at):
+        return set(prematch_lineup_targets(session, at)) & (mine | {BASE_ID + 42})
+
+    runs = [kickoff - timedelta(minutes=m) for m in range(50, -10, -5)]
+    checked = [r for r in runs if BASE_ID + 41 in due(r)]
+    assert [int((kickoff - r).total_seconds() // 60) for r in checked] == [40, 30, 20, 10, 0]
+    assert all(BASE_ID + 42 not in due(r) for r in runs)
+    # 12:30 and 12:35 kickoffs are checked in different runs (never twice in one).
+    assert BASE_ID + 43 not in due(kickoff - timedelta(minutes=40))
+
+    lineup = [{"team": {"id": CITY}, "formation": "4-3-3", "startXI": [], "substitutes": []}]
+    answer = item(41, kickoff, "NS")
+    at = kickoff - timedelta(minutes=40)
+    seen, stored = store_prematch_lineups(session, [{**answer, "lineups": []}], at)
+    assert seen == {BASE_ID + 41} and stored == set()
+    assert session.get(FixtureDetail, BASE_ID + 41) is None  # nothing out yet: no row
+    fixture = session.get(Fixture, BASE_ID + 41)
+    assert read_records(session, fixture)[0].lineups.status == "not_yet"
+    # A failed check before anything is stored reads as a failure (Figma 838:19030).
+    mark_record_failures(session, [BASE_ID + 41], at)
+    session.flush()
+    assert read_records(session, fixture)[0].lineups.status == "unavailable"
+    # Published at -30: stored; an empty answer at -20 keeps it.
+    before = lambda minutes: kickoff - timedelta(minutes=minutes)  # noqa: E731
+    store_prematch_lineups(session, [{**answer, "lineups": lineup}], before(30))
+    store_prematch_lineups(session, [{**answer, "lineups": []}], before(20))
+    session.flush()
+    row = session.get(FixtureDetail, BASE_ID + 41)
+    assert row.lineups == lineup and row.fetched_status == "scheduled"
+    assert row.last_failed_at is None
+    # A match that has started meanwhile is left to the live path.
+    _, stored = store_prematch_lineups(
+        session, [{**item(41, kickoff, "1H", elapsed=1), "lineups": lineup + lineup}], kickoff
+    )
+    assert stored == set()

@@ -349,7 +349,7 @@ test("timeline period rows: status on top, half time and full time on the line (
   assert.deepEqual(show([ev(30)], "AWD", null), ["30"]);
 });
 
-test("player ratings show one card per team, home first, with missing ratings as a dash (Figma 94:4418)", () => {
+test("without a lineup the lineup tab keeps the ratings by team, missing as a dash (04 7)", () => {
   const h = hooks();
   const players = [
     { playerId: 1, name: "Home Best", photoUrl: null, side: "home", rating: 8.4 },
@@ -362,7 +362,10 @@ test("player ratings show one card per team, home first, with missing ratings as
     "./queries": { matchRecordsQuery: () => ({}) },
   });
   const { MatchRecords } = load("@/features/match/MatchRecords");
-  const { html } = h.render(MatchRecords, { info: info("finished"), tab: "ratings", onTab() {} });
+  // The ratings tab is gone (three tabs): ratings show in the lineup tab, under its state.
+  const { html } = h.render(MatchRecords, { info: info("finished"), tab: "lineups", onTab() {} });
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]), ["타임라인", "팀 통계", "라인업"]);
+  assert.match(html, /공식 라인업을 기다리고 있습니다/);
   const cards = html.match(/<section class="flex min-w-0 flex-col rounded-control[\s\S]*?<\/section>/g) ?? [];
   assert.equal(cards.length, 2);
   assert.match(cards[0], /팀 50[\s\S]*Home Best[\s\S]*8\.4[\s\S]*Home Unrated[\s\S]*—/);
@@ -513,6 +516,7 @@ test("HTTP 200 unavailable H2H and both team forms have retry buttons", () => {
       meetings: unavailable, homeForm: unavailable, awayForm: unavailable,
     } }, refetch() {} }) },
     "./queries": { headToHeadQuery: () => ({}) },
+    "./PrematchLineup": { PrematchLineup: () => null },
   });
   const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
   const { html } = h.render(HeadToHeadSection, { info: info("scheduled") });
@@ -531,6 +535,7 @@ test("head-to-head rows read 'home score away' from this match's home side, chip
     const load = loader({ ...leaves, react: h.react,
       "@tanstack/react-query": { useQuery: () => ({ data: { data: { meetings, homeForm: form, awayForm: form } }, refetch() {} }) },
       "./queries": { headToHeadQuery: () => ({}) },
+    "./PrematchLineup": { PrematchLineup: () => null },
     });
     const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
     return h.render(HeadToHeadSection, { info: info("scheduled") }).html;
@@ -769,4 +774,125 @@ test("team statistics read in Korean, Free Kicks included (desktop review 2026-1
   assert.equal(statLabel({ key: "Free Kicks" }), "프리킥");
   assert.equal(statLabel({ key: "Corner Kicks" }), "코너킥");
   assert.equal(statLabel({ key: "Unknown Stat" }), "Unknown Stat"); // a new provider key stays readable
+});
+
+// ---- 04 7: lineup pitch (grid check, kit colours, slots, icons, old ratings address) ----
+
+const xi = (grids, formation = "4-3-3") => ({
+  side: "home", formation, coach: null, colors: null, substitutes: [],
+  startXi: grids.map((grid, i) => ({ playerId: i + 1, number: i + 1, name: `P${i + 1}`, position: null, grid })),
+});
+const GRID_433 = ["1:1", "2:4", "2:3", "2:2", "2:1", "3:3", "3:2", "3:1", "4:3", "4:2", "4:1"];
+
+test("lineup grid: a team is drawn only when its 11 slots are complete and consistent", () => {
+  const { lineupGridOk } = loader()("@/features/match/lineup");
+  assert.equal(lineupGridOk(xi(GRID_433)), true);
+  assert.equal(lineupGridOk(xi(GRID_433, null)), true); // no formation: slots alone
+  assert.equal(lineupGridOk(xi(GRID_433.slice(0, 10))), false); // 10 starters
+  assert.equal(lineupGridOk(xi([...GRID_433.slice(0, 10), null])), false); // a slot missing
+  assert.equal(lineupGridOk(xi([...GRID_433.slice(0, 10), "4:2"])), false); // duplicate slot
+  assert.equal(lineupGridOk(xi([...GRID_433.slice(0, 10), "4:5"])), false); // column outside the row
+  assert.equal(lineupGridOk(xi([...GRID_433.slice(0, 10), "x:1"])), false); // malformed
+  assert.equal(lineupGridOk(xi(["1:1", "1:2", ...GRID_433.slice(2)])), false); // two goalkeepers
+  assert.equal(lineupGridOk(xi(GRID_433.map((g) => (g.startsWith("4:") ? `5:${g[2]}` : g)))), false); // row 4 skipped
+  assert.equal(lineupGridOk(xi(GRID_433, "4-2-3-1")), false); // formation disagrees with the rows
+});
+
+test("lineup slots: home on top attacking down (its left on screen right), away at the bottom", () => {
+  const { slotPosition } = loader()("@/features/match/lineup");
+  const home = (row, column, size) => slotPosition({ row, column }, 4, size, "home");
+  const away = (row, column, size) => slotPosition({ row, column }, 4, size, "away");
+  assert.deepEqual(JSON.parse(JSON.stringify(home(1, 1, 1))), { x: 0.5, y: 0.055 });
+  assert.equal(home(2, 1, 4).x, 0.875); // left back: right side of the screen
+  assert.equal(away(2, 1, 4).x, 0.125); // left back: left side of the screen
+  assert.ok(Math.abs(away(1, 1, 1).y - 0.945) < 1e-9);
+  assert.ok(home(4, 1, 3).y < 0.5 && away(4, 1, 3).y > 0.5); // forwards stay in their half
+});
+
+test("kit colours: provider first, default home shirt otherwise, away changes only on a clash", () => {
+  const { teamKits, DEFAULT_HOME, DEFAULT_AWAY, shirtOutline } = loader()("@/features/match/lineup");
+  const red = { primary: "#da291c", number: "#ffffff", border: "#000000" };
+  const sky = { primary: "#6cabdd", number: "#1c2c5b", border: null };
+  const plain = (value) => JSON.parse(JSON.stringify(value));
+  assert.deepEqual(plain(teamKits(red, sky)), { home: { ...red }, away: { ...sky, border: "#0f172a59" } });
+  // No colours at all: both would wear the default home shirt -> away switches.
+  assert.deepEqual(plain(teamKits(null, null)), plain({ home: DEFAULT_HOME, away: DEFAULT_AWAY }));
+  // One team without colour wears the default home shirt when it does not clash.
+  assert.equal(teamKits(red, null).away.primary, DEFAULT_HOME.primary);
+  // Provider colours that clash: the away team changes (red vs red -> a third colour).
+  assert.equal(teamKits(red, { primary: "#c8102e", number: null, border: null }).away.primary, "#1e3a8a");
+  // An unreadable provider number colour is replaced by dark or white.
+  assert.equal(teamKits({ primary: "#ffffff", number: "#fefefe", border: null }, null).home.number, "#0f172a");
+  // A grass-green shirt gets a white outline.
+  assert.equal(shirtOutline({ primary: "#256045", number: "#fff", border: "#000000" }), "#ffffff");
+  assert.equal(shirtOutline(DEFAULT_AWAY), DEFAULT_AWAY.border);
+});
+
+test("lineup icons come from the player statistics by player id, never by name", () => {
+  const { playerFacts, ratingTier } = loader()("@/features/match/lineup");
+  const lineup = {
+    side: "home", formation: null, coach: null, colors: null,
+    startXi: [
+      { playerId: 1, number: 9, name: "Scorer", position: "F", grid: "1:1" },
+      { playerId: 2, number: 8, name: "Off", position: "M", grid: null },
+      { playerId: null, number: 7, name: "No id", position: "M", grid: null },
+      { playerId: 4, number: 4, name: "Sent off", position: "D", grid: null },
+    ],
+    substitutes: [
+      { playerId: 5, number: 17, name: "On", position: "F", grid: null },
+      { playerId: 6, number: 30, name: "Bench", position: "G", grid: null },
+    ],
+  };
+  const stat = (playerId, minutes, extra = {}) => ({
+    playerId, name: "x", photoUrl: null, side: "home", rating: 7.2, minutes,
+    goals: 0, assists: 0, yellowCards: 0, redCards: 0, captain: false, ...extra,
+  });
+  const facts = playerFacts(lineup, [
+    stat(1, 90, { goals: 2, assists: 1, yellowCards: 1, captain: true }),
+    stat(2, 68),
+    stat(4, 40, { redCards: 1 }),
+    stat(5, 22),
+    { ...stat(7, 90), name: "No id" }, // a stats row for another id is not matched by name
+    stat(6, 0, { rating: null }),
+  ]);
+  assert.deepEqual([...facts.get(1).icons], ["goal", "goal", "assist", "yellow", "captain"]);
+  assert.deepEqual([...facts.get(2).icons], ["subOut"]);
+  assert.deepEqual([...facts.get(4).icons], ["red"]); // sent off, not substituted
+  assert.deepEqual([...facts.get(5).icons], ["subIn"]);
+  assert.equal(facts.get(5).played, true);
+  assert.equal(facts.get(6).played, false);
+  assert.equal(facts.size, 5); // the starter without an id gets nothing
+  assert.deepEqual([8.1, 7, 6.9, 5.9].map(ratingTier), ["top", "good", "fair", "low"]);
+});
+
+test("old ?tab=ratings opens the lineup tab; unknown tabs open the timeline", () => {
+  const h = hooks();
+  const { recordTabOf } = loader({ ...leaves, react: h.react })("@/features/match/MatchDetail");
+  assert.deepEqual(["ratings", "lineups", "stats", "timeline", "x", null].map(recordTabOf),
+    ["lineups", "lineups", "stats", "timeline", "timeline", "timeline"]);
+});
+
+test("pre-kickoff lineup reads follow the server checks (T-40/-30/-20/-10/0, one minute after)", () => {
+  const { prematchRefetchDelay } = loader()("@/features/match/lineup");
+  const kickoff = "2026-12-07T20:00:00Z";
+  const at = (iso) => Date.parse(iso);
+  const min = 60_000;
+  assert.equal(prematchRefetchDelay(kickoff, at("2026-12-07T18:00:00Z")), 81 * min); // first read T-39
+  assert.equal(prematchRefetchDelay(kickoff, at("2026-12-07T19:21:00Z")), 0 * min + 10 * min); // T-29
+  assert.equal(prematchRefetchDelay(kickoff, at("2026-12-07T19:55:00Z")), 6 * min); // T+1 read
+  assert.equal(prematchRefetchDelay(kickoff, at("2026-12-07T20:01:00Z")), false);
+});
+
+test("before kickoff the lineup shows starters only: no ratings, icons or substitutes (Figma 838:19035)", () => {
+  const h = hooks();
+  const { LineupsView } = loader({ ...leaves, react: h.react })("@/features/match/LineupPitch");
+  const lineup = (side) => ({
+    side, formation: "4-3-3", coach: "Coach", colors: null, substitutes: [{ playerId: 99, number: 12, name: "Bench", position: "G", grid: null }],
+    startXi: GRID_433.map((grid, i) => ({ playerId: i + 1, number: i + 1, name: `${side}${i + 1}`, position: null, grid })),
+  });
+  const html = h.render(LineupsView, { lineups: [lineup("home"), lineup("away")], ratings: [], names: { home: "팀 50", away: "팀 42" }, prematch: true }).html;
+  assert.equal((html.match(/aria-label="home\d+, \d+번"/g) ?? []).length, 11);
+  assert.doesNotMatch(html, /평점|교체 명단|Bench/);
+  assert.match(html, /공식 발표된 선발 명단입니다\./);
+  assert.match(html, /h-\[880px\] lg:h-\[1100px\]/);
 });
