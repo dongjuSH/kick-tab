@@ -49,6 +49,13 @@ function isRecordTab(value: string | null): value is RecordTab {
   return RECORD_TABS.some((tab) => tab.value === value);
 }
 
+/** `?tab=` to a record tab. The old ratings tab (before 2026-12-06) opens the lineup tab,
+ * where the ratings now are; anything else opens the timeline. */
+export function recordTabOf(value: string | null): RecordTab {
+  if (value === "ratings") return "lineups";
+  return isRecordTab(value) ? value : "timeline";
+}
+
 /**
  * Match detail (MAT-001~005, REV-004, UF-08; Figma 52:151 / 52:404 and the state set 57:205).
  * One page per match id; its areas switch with the match status (MAT-001 table). The
@@ -66,7 +73,7 @@ export function MatchDetail({ id }: { id: number }) {
   const focused = useRef(false);
 
   const tabParam = params.get("tab");
-  const tab: RecordTab = isRecordTab(tabParam) ? tabParam : "timeline";
+  const tab = recordTabOf(tabParam);
   const sort: ReviewSort = params.get("sort") === "latest" ? "latest" : "popular";
   const setParam = (key: string, value: string, fallback: string) => {
     const next = new URLSearchParams(params);

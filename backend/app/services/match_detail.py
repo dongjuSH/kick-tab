@@ -6,27 +6,30 @@ Collection (guide §6.5):
 - the `fixture_details` job reads recently finished matches still missing a final record;
 - opening a page fetches `/fixtures?id=` once when nothing usable is stored (see
   `detail_fetch_due`), merging concurrent requests. Nothing is fetched before kickoff: the
-  lineup is shown from kickoff on (MAT-004 rule 4), so it is never polled ahead of time.
+  page only reads the lineup stored by the shared `prematch_lineups` job before kickoff.
   A failure keeps stored data and only sets `last_failed_at`, which also holds back further
   attempts for a while.
 """
 
 import logging
+import re
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from html import unescape
 from typing import Any
 
-from sqlalchemy import delete, insert, or_, select
+from sqlalchemy import delete, func, insert, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.locks import single_flight
 from app.models.fixture import Fixture
 from app.models.match_detail import FixtureDetail, FixtureEvent
+from app.models.reference import Competition, CompetitionSeason
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.schemas.match_detail import (
     BlockStatus,
     EventsBlock,
+    KitColors,
     LineupPlayer,
     LineupsBlock,
     MatchEvent,
@@ -40,6 +43,7 @@ from app.schemas.match_detail import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
+from app.services.reference import managed_seasons
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +80,9 @@ STAT_ORDER = (
     "goals_prevented",
 )
 EVENT_TYPES = {"goal": "goal", "card": "card", "subst": "subst", "var": "var"}
+# Lineup slot "row:column" and a 6-digit hex colour (provider kit colours come without "#").
+GRID = re.compile(r"\d{1,2}:\d{1,2}")
+HEX = re.compile(r"[0-9a-fA-F]{6}")
 
 
 # ---- storage ---------------------------------------------------------------------------
@@ -174,6 +181,7 @@ def _final_record_query(now: datetime):
                 FixtureDetail.fetched_status.is_distinct_from(Fixture.status),
             ),
             or_(
+                FixtureDetail.fetched_status == "scheduled",
                 FixtureDetail.last_failed_at.is_(None),
                 FixtureDetail.last_failed_at < now - FINAL_RECORD_RETRY,
             ),
@@ -190,11 +198,115 @@ def final_record_targets(session: Session, now: datetime) -> list[int]:
     return list(session.scalars(_final_record_query(now).limit(100)))
 
 
-def mark_record_failures(session: Session, fixture_ids: Iterable[int], now: datetime) -> None:
-    for fixture_id in fixture_ids:
+def mark_record_failures(
+    session: Session, fixture_ids: Iterable[int], now: datetime, *, prematch: bool = False
+) -> None:
+    ids = sorted(set(fixture_ids))
+    if prematch:
+        # Keep this check locked through the detail write, so a pre-match failure cannot
+        # overwrite a live lookup's failure/success after the fixture changes status.
+        ids = list(session.scalars(
+            select(Fixture.id).where(Fixture.id.in_(ids), Fixture.status == "scheduled")
+            .order_by(Fixture.id).with_for_update()
+        ))
+    for fixture_id in ids:
         row = session.get(FixtureDetail, fixture_id) or FixtureDetail(fixture_id=fixture_id)
+        # `scheduled` also identifies a pre-match attempt with no successful lineup yet.
+        # A first full-record failure drops that marker; its own cooldown then applies.
+        if prematch:
+            row.fetched_status = "scheduled"
+        elif row.fetched_status == "scheduled":
+            row.fetched_status = None
         row.last_failed_at = now
         session.add(row)
+
+
+# ---- official lineup before kickoff (prematch_lineups job, 04 8) -------------------------
+
+# Checks at 40, 30, 20, 10 and 0 minutes before kickoff (PRD / feature spec, user check
+# 2026-12-06): at most five per match, kept after the first lineup to catch corrections.
+# The job runs every five minutes on the clock and every kickoff is on a five-minute mark,
+# so each check falls in exactly one run; a missed run is not made up.
+PREMATCH_CHECKS = (40, 30, 20, 10, 0)
+PREMATCH_SLACK = timedelta(minutes=2, seconds=30)
+# A failed check counts for the lineup state only within the check span (plus a margin).
+PREMATCH_SPAN = timedelta(minutes=45)
+
+
+def _prematch_query(now: datetime):
+    windows = [
+        Fixture.kickoff_at.between(
+            now + timedelta(minutes=m) - PREMATCH_SLACK,
+            now + timedelta(minutes=m) + PREMATCH_SLACK - timedelta(microseconds=1),
+        )
+        for m in PREMATCH_CHECKS
+    ]
+    return (
+        select(Fixture.id)
+        .join(Competition, Competition.id == Fixture.competition_id)
+        .join(CompetitionSeason, (CompetitionSeason.competition_id == Fixture.competition_id)
+              & (CompetitionSeason.season == Fixture.season))
+        .where(
+            Fixture.status == "scheduled",
+            func.upper(func.trim(Fixture.status_short_raw)) == "NS",
+            Competition.active.is_(True),
+            CompetitionSeason.availability == "available",
+            Fixture.season.in_(managed_seasons()),
+            or_(*windows),
+        )
+        .order_by(Fixture.kickoff_at, Fixture.id)
+    )
+
+
+def needs_prematch_lineups(session: Session, now: datetime) -> bool:
+    return session.scalar(_prematch_query(now).limit(1)) is not None
+
+
+def prematch_lineup_targets(session: Session, now: datetime) -> list[int]:
+    """Scheduled matches with a check due now (postponed, cancelled, unknown and started
+    matches are left out: the live and final paths own a match from kickoff)."""
+    return list(session.scalars(_prematch_query(now)))
+
+
+def store_prematch_lineups(
+    session: Session, items: Iterable[dict[str, Any]], now: datetime
+) -> tuple[set[int], set[int]]:
+    """Store a pre-kickoff answer only while the stored fixture is still scheduled. The
+    lineup changes only when provided, so an empty answer never wipes a lineup already shown.
+    Returns (accepted ids, ids whose lineup was stored)."""
+    items = list(items)
+    accepted = upsert_fixture_items(session, items, now, only_if_scheduled=True)
+    ids = [item["fixture"]["id"] for item in accepted]
+    status = dict(
+        session.execute(select(Fixture.id, Fixture.status).where(Fixture.id.in_(ids))).all()
+    ) if ids else {}
+    stored: set[int] = set()
+    for item in accepted:
+        fixture_id = item["fixture"]["id"]
+        lineups = item.get("lineups") or []
+        if status.get(fixture_id) != "scheduled":
+            continue  # started or moved meanwhile (other paths own it)
+        row = session.get(FixtureDetail, fixture_id)
+        if not lineups:
+            if row is not None:
+                row.last_failed_at = None  # a successful empty check means not published yet
+                row.fetched_status = "scheduled"
+            continue  # never erase a lineup already shown
+        row = row or FixtureDetail(fixture_id=fixture_id)
+        row.lineups = lineups
+        row.statistics = row.statistics or []
+        row.players = row.players or []
+        row.fetched_at = now
+        row.fetched_status = "scheduled"
+        row.last_failed_at = None
+        session.add(row)
+        stored.add(fixture_id)
+    # A status transition while the HTTP request was in flight is not a missing answer.
+    advanced = session.scalars(select(Fixture.id).where(
+        Fixture.id.in_([(item.get("fixture") or {}).get("id") for item in items]),
+        Fixture.status != "scheduled",
+    ))
+    return set(ids) | set(advanced), stored
 
 
 # ---- supplement on request ------------------------------------------------------------
@@ -202,14 +314,16 @@ def mark_record_failures(session: Session, fixture_ids: Iterable[int], now: date
 
 def detail_fetch_due(fixture: Fixture, row: FixtureDetail | None, now: datetime) -> bool:
     """Whether opening the page should read the provider once (no request otherwise)."""
-    if row is not None and row.last_failed_at and now - row.last_failed_at < FAILURE_COOLDOWN:
+    prematch = row is not None and row.fetched_status == "scheduled"
+    if (row is not None and not prematch and row.last_failed_at
+            and now - row.last_failed_at < FAILURE_COOLDOWN):
         return False
     fetched = row is not None and row.fetched_at is not None
     if fixture.status in FINAL_STATUSES:
         # Once per final status: a record taken while live is replaced by the final one.
         return not fetched or row.fetched_status != fixture.status
     if fixture.status == "live":
-        return not fetched or now - row.fetched_at > LIVE_REFRESH
+        return not fetched or prematch or now - row.fetched_at > LIVE_REFRESH
     # Scheduled, postponed, cancelled, unknown: no record to read (MAT-004 rule 4).
     return False
 
@@ -235,9 +349,7 @@ def ensure_records(
                 raise ApiFootballError(f"API-Football returned no fixture {fixture.id}")
         except ApiFootballError as exc:
             logger.warning("Detail fetch for fixture %s failed: %s", fixture.id, type(exc).__name__)
-            row = row or FixtureDetail(fixture_id=fixture.id)
-            row.last_failed_at = now
-            session.add(row)
+            mark_record_failures(session, [fixture.id], now)
             return
         finally:
             logger.info(
@@ -308,6 +420,15 @@ def _name(value: Any) -> str | None:
     return unescape(value).strip()
 
 
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _grid(value: Any) -> str | None:
+    """Provider slot "row:column" as given (checked on screen); anything else is null."""
+    return value.strip() if isinstance(value, str) and GRID.fullmatch(value.strip()) else None
+
+
 def _players(entries: list[dict[str, Any]]) -> list[LineupPlayer]:
     players: list[LineupPlayer] = []
     for entry in entries:
@@ -316,9 +437,33 @@ def _players(entries: list[dict[str, Any]]) -> list[LineupPlayer]:
         if name is None:
             continue
         players.append(
-            LineupPlayer(number=player.get("number"), name=name, position=player.get("pos"))
+            LineupPlayer(
+                player_id=_int(player.get("id")),
+                number=player.get("number"),
+                name=name,
+                position=player.get("pos"),
+                grid=_grid(player.get("grid")),
+            )
         )
     return players
+
+
+def _hex(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip().lstrip("#")
+    return f"#{text.lower()}" if HEX.fullmatch(text) else None
+
+
+def _colors(team: dict[str, Any]) -> KitColors | None:
+    """Outfield colours only: the goalkeeper wears the team colour too (user decision)."""
+    player = ((team.get("colors") or {}).get("player")) or {}
+    primary = _hex(player.get("primary"))
+    if primary is None:
+        return None
+    return KitColors(
+        primary=primary, number=_hex(player.get("number")), border=_hex(player.get("border"))
+    )
 
 
 def _lineups(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[TeamLineup]:
@@ -333,6 +478,7 @@ def _lineups(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[TeamLineup]
                 side=side,
                 formation=block.get("formation"),
                 coach=_name((block.get("coach") or {}).get("name")),
+                colors=_colors(block.get("team") or {}),
                 start_xi=start,
                 substitutes=_players(block.get("substitutes") or []),
             )
@@ -348,7 +494,10 @@ def _ratings(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[PlayerRatin
             continue
         for entry in block.get("players") or []:
             player = entry.get("player") or {}
-            games = ((entry.get("statistics") or [{}])[0] or {}).get("games") or {}
+            stats = (entry.get("statistics") or [{}])[0] or {}
+            games = stats.get("games") or {}
+            goals = stats.get("goals") or {}
+            cards = stats.get("cards") or {}
             rating, _ = _number(games.get("rating"))
             # Unused substitutes come with minutes 0 and rating "0": a placeholder, not a
             # rating. Players without minutes did not play and are left out.
@@ -364,6 +513,12 @@ def _ratings(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[PlayerRatin
                     photo_url=player_image(player.get("id")),
                     side=side,
                     rating=rating,
+                    minutes=_int(games.get("minutes")),
+                    goals=_int(goals.get("total")) or 0,
+                    assists=_int(goals.get("assists")) or 0,
+                    yellow_cards=_int(cards.get("yellow")) or 0,
+                    red_cards=_int(cards.get("red")) or 0,
+                    captain=games.get("captain") is True,
                 )
             )
     return sorted(ratings, key=lambda p: (p.rating is None, -(p.rating or 0), p.name))
@@ -379,11 +534,29 @@ def _empty_status(fixture: Fixture, fetched: bool, failed: bool) -> BlockStatus:
     return "not_provided"
 
 
+def _prematch_lineup_status(
+    fixture: Fixture, row: FixtureDetail | None, empty: BlockStatus
+) -> BlockStatus:
+    """Before kickoff a failed pre-kickoff check with nothing stored reads as a failure
+    (Figma 838:19030 '조회 실패'); otherwise the lineup is not out yet."""
+    if (
+        fixture.status == "scheduled"
+        and row is not None
+        and row.fetched_status == "scheduled"
+        and row.last_failed_at is not None
+        and row.last_failed_at >= fixture.kickoff_at - PREMATCH_SPAN
+    ):
+        return "unavailable"
+    return empty
+
+
 def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, datetime | None]:
     row = session.get(FixtureDetail, fixture.id)
     fetched = row is not None and row.fetched_at is not None
-    failed = row is not None and row.last_failed_at is not None
-    empty = _empty_status(fixture, fetched, failed)
+    full_fetched = fetched and row.fetched_status not in (None, "scheduled")
+    failed = (row is not None and row.last_failed_at is not None
+              and (fixture.status in BEFORE_KICKOFF or row.fetched_status != "scheduled"))
+    empty = _empty_status(fixture, full_fetched, failed)
 
     events = [
         MatchEvent(
@@ -401,7 +574,7 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
             .order_by(FixtureEvent.seq)
         )
     ]
-    if events or (fixture.status == "live" and fetched):
+    if events or (fixture.status == "live" and full_fetched):
         # A live match without events yet has an empty but valid timeline.
         events_block = EventsBlock(status="available", data=events)
     else:
@@ -416,9 +589,13 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
         statistics=StatisticsBlock(status="available", data=stats)
         if stats
         else StatisticsBlock(status=empty, data=None),
-        lineups=LineupsBlock(status="available", data=lineups)
+        lineups=LineupsBlock(
+            status="available", data=lineups,
+            refresh_failed=(failed and fixture.status == "scheduled"
+                            and _prematch_lineup_status(fixture, row, empty) == "unavailable"),
+        )
         if lineups
-        else LineupsBlock(status=empty, data=None),
+        else LineupsBlock(status=_prematch_lineup_status(fixture, row, empty), data=None),
         players=PlayersBlock(status="available", data=ratings)
         if has_rating
         else PlayersBlock(status=empty, data=None),

@@ -44,7 +44,7 @@ apps/
 | --- | --- | --- | --- | --- |
 | 메인 경기 일정 `/` | `features/schedule/`, `features/favorites/`, `features/news/`, `features/standings/MainStandings.tsx` | `routes/schedule.py`, `routes/standings.py` | `services/fixtures.py`, `news.py`, `standings.py` | `sync/fixtures.py`, `news.py`, `standings.py` |
 | TOP 5 띠 | `features/top5/` | `routes/top_matches.py` | `services/top_matches.py`, `top5_selection.py` | `sync/top5.py` |
-| 경기 상세 `/matches/[id]` | `features/match/` | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `head_to_head.py`, `reviews.py` | `sync/fixtures.py`(진행 중·종료 기록) |
+| 경기 상세 `/matches/[id]` | `features/match/` | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `head_to_head.py`, `reviews.py` | `sync/fixtures.py`(진행 중·종료 기록, 경기 전 공식 라인업 `prematch_lineups`) |
 | 지난 경기 `/results` | `features/results/` | `routes/results.py` | `services/results.py` | `sync/fixtures.py`(시즌 전체) |
 | 리그 순위 `/standings` | `features/standings/` | `routes/standings.py` | `services/standings.py`, `knockouts.py` | `sync/standings.py` |
 | 팀 탐색 `/teams` | `features/teams/` | `routes/teams.py` | `services/team_browse.py`, `team_search.py` | `sync/reference.py` |
@@ -344,7 +344,8 @@ apps/
 | `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
-| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 4탭(타임라인·통계·라인업·평점), 상대 전적, 이벤트 아이콘 |
+| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 3탭(타임라인·팀 통계·라인업 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
+| | `LineupPitch.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
 | | `model.ts`, `queries.ts` | 표기 규칙, 조회 |
 | `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `url.ts`, `queries.ts` | 지난 경기 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |

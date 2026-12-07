@@ -25,10 +25,13 @@ CATCH_UP_MIN_PERIOD = timedelta(minutes=10)
 CATCH_UP_STAGGER = timedelta(seconds=15)
 # Jobs of a news-only worker (NEWS_SCHEDULER_ENABLED): collection and the expiry clean-up.
 NEWS_JOBS = ("news", "news_expire")
+# Clock jobs whose missed slots must not be made up at start-up (the pre-kickoff lineup
+# checks are tied to minutes before each kickoff, 04 8).
+NO_CATCH_UP = ("prematch_lineups",)
 
 
 def _catch_up_eligible(job_id: str, trigger: object) -> bool:
-    if job_id.startswith("top5"):
+    if job_id.startswith("top5") or job_id in NO_CATCH_UP:
         return False
     return not (isinstance(trigger, IntervalTrigger) and trigger.interval < CATCH_UP_MIN_PERIOD)
 
