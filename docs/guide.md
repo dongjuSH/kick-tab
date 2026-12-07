@@ -187,8 +187,8 @@
 | ④ | 이름 줄바꿈 — 리그 순위 팀 이름, 타임라인 이벤트 | 06·04 | ⑥ 이후 확인·결정(한글명 길이 기준) |
 | ⑤ | 시즌 전체 일정·달력, 팀 검색 공통 기간 | 03 | 완료(2026-12-06, Codex 교차 검증 통과·운영 배포 17:10 KST `main` 374916d — 표시 기간 `schedule_period()`/수집 기간 `collection_period()` 분리, 달력 `MatchCalendar`, 날짜 막대 그리기 범위 `drawnDates`. 아래 ⑤ '구현 결과') |
 | ⑥ | 선수·팀 이름 한글화 | 백엔드 데이터(담당은 착수 때 지정) | 대기 — 표본 검증 먼저 |
-| ⑦ | 경기 기록 3탭 + 라인업 피치 1단계 | 04 | 구현·로컬 확인 완료(2026-12-06, 미커밋·미배포 — 아래 ⑦ '구현 결과') |
-| ⑧ | 경기 전 공식 라인업 수집·표시 | 04 | 구현·로컬 실경기 확인 완료(2026-12-06, 미커밋·미배포 — 서버 스케줄러에는 배포 후 등록, 아래 ⑧ '구현 결과') |
+| ⑦ | 경기 기록 3탭 + 라인업 피치 1단계 | 04 | 교차 검증·운영 배포 완료(2026-12-07 18:27 KST, main `273b14e`). 라이브 320~1280px·3탭·이름 팝오버 확인 |
+| ⑧ | 경기 전 공식 라인업 수집·표시 | 04 | 교차 검증·운영 배포 완료(2026-12-07 18:27 KST). 운영 설정의 예약 등록·미공개 화면 확인. 첫 자동 수집 결과는 대기(현재 일정 기준 12/8 01:50 KST) |
 | ⑨ | 공개 운영자 표기 'KickTab 운영팀' | 10 | 대기 |
 | ⑩ | 라인업 2단계 | 04 | 보류 |
 
@@ -325,7 +325,7 @@
   - 실제 유니폼 이미지 대신 직접 만든 셔츠 SVG를 쓴다.
 - 이름 한글화(⑥) 전에는 제공사 이름을 그대로 쓴다.
 - 완료 조건: 종료·진행 중 실제 경기(예: fixture 1557503 맨유 3:1 코번트리)에서 PC·모바일 피치가 Figma와 같고, 1120 폭의 좁은 기록 카드에서도 이름이 읽힌다.
-- **구현 결과(04, 2026-12-06 — 12/7 교차 검증 완료·배포 대기):**
+- **구현 결과(04, 2026-12-06 — 12/7 교차 검증·운영 배포 완료):**
   - API: `LineupPlayer`에 `playerId`·`grid`(제공사 '행:열', 형식이 아니면 null), `TeamLineup`에 `colors: KitColors | null`(`primary`·`number`·`border`, '#rrggbb', 필드 선수 색만 — 골키퍼도 같은 색), `PlayerRating`에 `minutes`·`goals`·`assists`·`yellowCards`·`redCards`·`captain`. 모두 저장된 `fixture_details` 원본에서 만들며 외부 호출은 늘지 않는다.
   - 화면: `features/match/lineup.ts`(규칙), `LineupPitch.tsx`(피치·선수·교체 명단·명단·상태). 탭은 타임라인/팀 통계/라인업 3개, 예전 `?tab=ratings`는 라인업 탭(`recordTabOf`). 라인업이 없으면 상태 카드(838:19030 문구) + 평점이 있으면 팀별 평점.
   - grid '이상' 판정(`lineupGridOk`): 선발 11명이 아님, 선발 중 grid 없음·형식 오류, 같은 칸 중복, 1행이 1명이 아님·명시된 포지션이 골키퍼가 아님·다른 행에 골키퍼가 있음(포지션 누락은 grid 기준), 행 번호 건너뜀·7행 이상, 한 행의 열이 1..n 연속이 아님(범위 밖), 숫자 포메이션('4-2-3-1')이 행 인원과 다름. 이상하면 그 팀만 명단(838:19526 — 명단 행 끝 평점 배지·번호 한 줄로 Figma 고침). 한 팀만 피치일 때는 그 팀 쪽 절반 피치만 그린다(Figma에 상태 프레임 `957:910` 추가 — 원정 절반 피치 + 홈 명단).
@@ -357,7 +357,8 @@
   - 빈 응답·실패 때 기존 성공 데이터 보존
   - 미공개·조회 실패·미제공 상태 구분
 - 완료 조건: 실제 예정 경기에서 공개 전 → 공개 후로 바뀌는 것을 확인하고, 호출 수를 보고한다.
-- **구현 결과(04, 2026-12-06 — 12/7 교차 검증 완료·배포 대기):** 백엔드 `services/match_detail.py`(`PREMATCH_CHECKS`·`prematch_lineup_targets`·`needs_prematch_lineups`·`store_prematch_lineups`·`_prematch_lineup_status`), `sync/fixtures.py`(`prematch_lineups` 작업), `sync/scheduler.py`(`NO_CATCH_UP`). 프런트 `features/match/PrematchLineup.tsx`(공식 발표 라인업 카드, DB 재조회 `prematchRefetchDelay`), `LineupPitch.tsx`(`prematch` — 평점·아이콘·교체 명단 없음, 모바일 피치 880px), `HeadToHeadSection.tsx`(PC 왼쪽 상대 전적+라인업, 오른쪽 sticky 최근 흐름 / 모바일 상대 전적→흐름→라인업). 마이그레이션 없음. 서버에서는 배포 뒤 스케줄러가 자동 등록한다(로컬은 스케줄러 꺼짐 — 검수 때 수동 실행).
+- **구현 결과(04, 2026-12-06 — 12/7 교차 검증·운영 배포 완료):** 백엔드 `services/match_detail.py`(`PREMATCH_CHECKS`·`prematch_lineup_targets`·`needs_prematch_lineups`·`store_prematch_lineups`·`_prematch_lineup_status`), `sync/fixtures.py`(`prematch_lineups` 작업), `sync/scheduler.py`(`NO_CATCH_UP`). 프런트 `features/match/PrematchLineup.tsx`(공식 발표 라인업 카드, DB 재조회 `prematchRefetchDelay`), `LineupPitch.tsx`(`prematch` — 평점·아이콘·교체 명단 없음, 모바일 피치 880px), `HeadToHeadSection.tsx`(PC 왼쪽 상대 전적+라인업, 오른쪽 sticky 최근 흐름 / 모바일 상대 전적→흐름→라인업). 마이그레이션 없음. 운영 설정의 `prematch_lineups` 등록·cron `*/5`·시작 시 catch-up 제외를 확인했다(스케줄러를 별도로 시작하지 않는 검사). 첫 자동 실행 결과는 아래와 같이 미확인이다.
+- **운영 배포·라이브 확인(2026-12-07 18:27 KST, Codex):** 수정 `ddff2cd` → dev `5f6e335` → main `273b14e`. 운영의 실행 중 수집 0건을 확인한 뒤 전환, DB 스키마·의존성·환경값 변경 없음. 별도 디렉터리에서 프런트 빌드 후 교체했고 이전 빌드는 보존했다. 두 서비스 active·health 정상, 오류 로그 0. 라이브 `/matches/1557503?tab=ratings`의 라인업·평점·3탭 전환·팝오버·Escape, 320/375/768/1024/1280px 가로 넘침 0, 라이트·다크 가시성 확인. 예정 1550226은 상대 전적·팀 흐름 캐시의 유효성을 먼저 확인한 뒤 미공개 라인업·PC/모바일 순서를 검수. canonical·404·사이트맵 7,873개(`max-age=600`) 정상, 브라우저 오류·하이드레이션 오류 0, view 예산 2→2(검수로 추가 유료 보충 없음). 첫 예정 경기 1550226은 12/8 02:30 KST 킥오프라 첫 자동 수집은 현재 일정 기준 01:50부터 가능 — 운영 `sync_runs` 호출 수·공개 전후 전환은 아직 확인하지 않았다. 수동 수집·메일·로그인은 실행하지 않았다.
 
 **⑨ 공개 운영자 표기(10)**
 - Figma 푸터(`49:57`·`49:570`): '운영자 KickTab 운영팀 · 문의 이메일'. 처리방침의 담당부서: 'KickTab 운영팀'.
