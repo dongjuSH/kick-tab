@@ -518,8 +518,9 @@ def test_team_names_are_submitted_settled_and_shown(session, monkeypatch):
 
 
 def _daily_players(session, monkeypatch, read_at):
-    """NEW..NEW+4 shown: 0·1 new without a row, 2 new with a row to review, 3 new with a
-    'no name' row, 4 without a row but its profile read long ago (an old player)."""
+    """NEW..NEW+5 shown: 0·1 new without a row, 2 new with a row to review, 3 new with a
+    'no name' row, 4 without a row but its profile read long ago (an old player), 5 new
+    without a row, stored whole by another job so its profile was never read."""
     from app.models.name_ko import PlayerName, PlayerNameBatch
 
     PlayerNameBatch.__table__.create(session.connection(), checkfirst=True)
@@ -528,6 +529,9 @@ def _daily_players(session, monkeypatch, read_at):
          "profile_checked_at": read_at if i < 4 else datetime(2026, 11, 1, tzinfo=UTC),
          "updated_at": NOW} for i in range(5)
     ]))
+    session.execute(insert(Player).values(
+        id=NEW + 5, name="P. Player5", firstname="Piotr", lastname="Pl5",
+        birth_date=date(2000, 1, 5), profile_checked_at=None, updated_at=NOW))
     session.execute(insert(PlayerName).values([
         {"player_id": NEW + 2, "name_en": "P. Player2", "name_ko": "피오트르", "source": "ai",
          "status": "needs_review", "updated_at": NOW},
@@ -535,7 +539,7 @@ def _daily_players(session, monkeypatch, read_at):
          "status": "needs_review", "updated_at": NOW},
     ]))
     monkeypatch.setattr("app.services.name_ko.shown_players",
-                        lambda s: {NEW + i: (3, None) for i in range(5)})
+                        lambda s: {NEW + i: (3, None) for i in range(6)})
 
 
 def _free_lock():
@@ -599,7 +603,7 @@ def test_the_daily_run_is_off_until_approved_and_never_caught_up(monkeypatch):
     assert spec.precheck(None, {}) is True
     scheduler = BackgroundScheduler(timezone="UTC")
     scheduler.add_job(print, id="player_names_daily", **dict(spec.schedule))
-    # never run: a deploy must not start it before its 12:20 KST slot
+    # Never run: a deploy must not start it before its 16:20 KST slot.
     assert sched.catch_up_overdue(scheduler, {}, datetime.now(UTC)) == []
 
 
@@ -608,7 +612,10 @@ def test_the_daily_run_sends_only_new_players_without_a_row(session, monkeypatch
 
     _daily_players(session, monkeypatch, datetime.now(UTC))
     called = []
-    monkeypatch.setattr(job, "sync_player_profiles", lambda c: called.append(("p", c.params)))
+    monkeypatch.setattr(
+        job, "sync_player_profiles",
+        lambda c, *, without_name_row: called.append(("p", without_name_row)),
+    )
 
     def wikidata(c, w):  # finds a name for NEW+1 after the candidates were known
         called.append(("w", c.params))
@@ -624,24 +631,26 @@ def test_the_daily_run_sends_only_new_players_without_a_row(session, monkeypatch
     ctx = JobContext(session=session, params={})
     job.sync_player_names_daily(ctx, batches, object(), _free_lock())
     assert [c[0] for c in called][:2] == ["p", "w"] and called[1][1]["new"] == "1"
+    assert called[0][1] is True
     sent = [int(i) for i in batches.created[0][2][0].metadata["ids"].split(",")]
-    assert sent == [NEW]  # not the Wikidata one, the rows to review, nor the old player
+    # not the Wikidata one, the rows to review, nor the old player; the one stored whole is
+    assert sent == [NEW, NEW + 5]
     row = session.get(PlayerNameBatch, ctx.recorded["steps"]["ai"]["display_name"])
     assert row.round == job.DAILY_ROUND
 
     # next day: collected first; the Wikidata name is kept, nothing left to send
     ctx = JobContext(session=session, params={})
     job.sync_player_names_daily(ctx, batches, object(), _free_lock())
-    assert ctx.recorded["steps"]["collect"]["inserted"] == 1
+    assert ctx.recorded["steps"]["collect"]["inserted"] == 2
     assert session.get(PlayerName, NEW).ai_round == job.DAILY_ROUND
+    assert session.get(PlayerName, NEW + 5).ai_round == job.DAILY_ROUND
     assert session.get(PlayerName, NEW + 1).name_ko == "피오트르 위키"
     assert len(batches.created) == 1
 
 
 def test_the_daily_run_refuses_past_the_month_and_a_backlog(session, monkeypatch):
     _daily_players(session, monkeypatch, datetime.now(UTC))
-    for name in ("sync_player_profiles",):
-        monkeypatch.setattr(job, name, lambda c: None)
+    monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
     monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
     month = job.month_start(datetime.now(UTC))
     batches = FakeBatches(_answer)
@@ -651,7 +660,7 @@ def test_the_daily_run_refuses_past_the_month_and_a_backlog(session, monkeypatch
         job.sync_player_names_daily(JobContext(session=session, params={}), batches,
                                     object(), _free_lock())
     monkeypatch.setattr(job, "DAILY_MONTHLY_USD", 100.0)
-    monkeypatch.setattr(job, "DAILY_MAX_PLAYERS", 1)  # two new players: looks like a backlog
+    monkeypatch.setattr(job, "DAILY_MAX_PLAYERS", 1)  # three new players: looks like a backlog
     with pytest.raises(JobPartialFailure, match="ai"):
         job.sync_player_names_daily(JobContext(session=session, params={}), batches,
                                     object(), _free_lock())

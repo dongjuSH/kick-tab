@@ -95,15 +95,20 @@ def _tiers(value: object) -> tuple[int, ...]:
     "player_profiles",
     description="Full names and birth dates of shown players from /players/profiles (1/player)",
 )
-def sync_player_profiles(ctx: JobContext) -> None:
+def sync_player_profiles(ctx: JobContext, *, without_name_row: bool = False) -> None:
     session = ctx.session
     params = ctx.params
     player = int(params["player"]) if params.get("player") is not None else None
     recheck = str(params.get("recheck", "")).lower() in ("1", "true", "yes")
-    targets = profile_targets(session, _tiers(params.get("tier")), player, recheck)
+    targets = profile_targets(
+        session, _tiers(params.get("tier")), player, recheck, without_name_row=without_name_row,
+    )
     if params.get("limit") is not None:
         targets = targets[: int(params["limit"])]
     ctx.recorded["targets"] = len(targets)
+    if not targets:
+        ctx.recorded["saved"] = 0
+        return
     client = ctx.api_football()
     failed: list[str] = []
     saved = 0
@@ -870,9 +875,10 @@ DAILY_MAX_PLAYERS = 300
 
 def daily_targets(session, now: datetime) -> list[dict]:
     """The monthly round's players: shown, without any `player_names` row (rows to review and
-    'no name' rows included are never sent), whose profile was read within NEW_WINDOW — the
-    players new to the screens. Read right before the job is written, after the Wikidata step,
-    so a name found there is not paid for again."""
+    'no name' rows included are never sent), whose profile was read within NEW_WINDOW or was
+    stored whole by another job (`new_players`) — the players new to the screens.
+    Read right before the job is written, after the Wikidata step, so a name found there is not
+    paid for again."""
     new = new_players(session, now - NEW_WINDOW)
     return [p for p in ai_targets(session) if p["id"] in new]
 
@@ -884,7 +890,7 @@ def _daily_enabled(session, params) -> bool:
 @register_job(
     "player_names_daily",
     description="New players: profile, Wikidata label, then Gemini (Batch) within $2 a month",
-    schedule={"trigger": "cron", "hour": 3, "minute": 20},
+    schedule={"trigger": "cron", "hour": 7, "minute": 20},  # 16:20 KST
     # Off until the user approves the paid run (NAMES_DAILY_ENABLED); never caught up.
     precheck=_daily_enabled,
 )
@@ -894,8 +900,9 @@ def sync_player_names_daily(
     wikimedia: Wikimedia | None = None,
     lock=None,
 ) -> None:
-    """Once a day (12:20 KST, outside the live hours of the five leagues):
-    1. collect yesterday's batch job; 2. read the profiles of new shown players
+    """Once a day (16:20 KST, user decision 2026-12-13: an afternoon hour without matches
+    and after the day's standings, rankings and team jobs, which end by 15:35 KST):
+    1. collect pending batch jobs; 2. read the profiles of shown players without a name row
     (DAILY_PROFILES at most, 'scheduled' budget step); 3. Wikidata labels of new players
     (NEW_WINDOW); 4. submit the players still without a row to Gemini as round DAILY_ROUND,
     refused once the month's spend + the new reserve would pass DAILY_MONTHLY_USD. Players
@@ -905,10 +912,10 @@ def sync_player_names_daily(
     steps: dict[str, object] = {}
     problems: list[str] = []
 
-    def step(name: str, func, params: dict, *args) -> None:
+    def step(name: str, func, params: dict, *args, **kwargs) -> None:
         sub = JobContext(session=ctx.session, params=params, job=ctx.job)
         try:
-            func(sub, *args)
+            func(sub, *args, **kwargs)
             steps[name] = sub.recorded or "ok"
         except JobPartialFailure as exc:
             steps[name] = {**sub.recorded, "partial": str(exc)[:300]}
@@ -930,7 +937,7 @@ def sync_player_names_daily(
                 step("collect", _collect, {"collect": "1"}, client)
             else:
                 steps["collect"] = "skipped: player_names_ai is running"
-        step("profiles", sync_player_profiles, {"limit": DAILY_PROFILES})
+        step("profiles", sync_player_profiles, {"limit": DAILY_PROFILES}, without_name_row=True)
         step("wikidata", sync_player_names_wikidata,
              {"new": "1", "limit": DAILY_MATCH_DATES}, wikimedia)
         with lock("player_names_ai") as acquired:
