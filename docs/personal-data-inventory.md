@@ -62,7 +62,7 @@ Cloudflare의 도메인 등록·DNS는 DNS only로 쓰므로 이용자 요청이
 
 ## 5. 운영 단계별 메모 (2026-11-22)
 
-- **1차 목표 — 서비스 배포:** 운영자는 개인(신동주), 문의·개인정보 담당 kicktab-auth@gmail.com. 푸터는 `운영자 신동주 · 문의 kicktab-auth@gmail.com`(프런트 `SITE_OPERATOR_NAME`·`SITE_OPERATOR_EMAIL`, 배포 환경에도 같은 값). 주소는 개인 주소라 넣지 않는다. 인증 메일은 Resend(`no-reply@kicktab.app`)로 보내므로 Gmail은 문의 메일함으로만 쓰고, 문의 주소는 `kicktab-auth@gmail.com` 하나로 통일했다(2026-11-28 사용자 결정, 이전 문의 전용 `kicktab2026@gmail.com`은 쓰지 않음). 이 Gmail에 만들어 둔 SMTP 앱 비밀번호는 Resend 전환 뒤 삭제한다.
+- **1차 목표 — 서비스 배포:** 운영자는 개인(신원은 내부 보관, 대외 표기 'KickTab 운영팀' — 2026-12-13 guide §3.2 ⑨), 문의·개인정보 담당 kicktab-auth@gmail.com. 푸터는 `운영자 KickTab 운영팀 · 문의 kicktab-auth@gmail.com`(프런트 `SITE_OPERATOR_NAME`·`SITE_OPERATOR_EMAIL`, 배포 환경에도 같은 값). 주소는 개인 주소라 넣지 않는다. 인증 메일은 Resend(`no-reply@kicktab.app`)로 보내므로 Gmail은 문의 메일함으로만 쓰고, 문의 주소는 `kicktab-auth@gmail.com` 하나로 통일했다(2026-11-28 사용자 결정, 이전 문의 전용 `kicktab2026@gmail.com`은 쓰지 않음). 이 Gmail에 만들어 둔 SMTP 앱 비밀번호는 Resend 전환 뒤 삭제한다.
 - **2차 목표 — 광고 배너:** 약관 제5조 4항(광고 게재·외부 광고 사이트 책임)은 미리 넣어 두었다. 광고를 붙일 때 다시 볼 것:
   - 광고 제공자(예: Google AdSense)가 쿠키·광고 식별자를 쓰면 처리방침 제9조(자동 수집 장치)에 광고 쿠키와 맞춤 광고 거부 방법을, 제6조(국외 이전)에 광고 제공자를 추가하고, 쿠키 동의 화면이 필요한지 확인한다. 이 목록 2장의 '광고 쿠키 없음'도 고친다.
   - 광고 수익이 생기면 사업자 등록 대상인지 확인하고, 등록하면 푸터에 상호·대표자·사업자등록번호를 표시한다(지금 푸터 설정에는 대표·주소 항목만 있으므로 그때 항목을 추가).
