@@ -25,7 +25,9 @@ const GRID =
   "grid items-center grid-cols-[36px_108px_44px_148px_40px_36px_36px_36px_48px] " +
   // Tablets (768px+): the same order without sideways scrolling; the team takes the rest.
   "md:grid-cols-[40px_minmax(0,1fr)_48px_148px_44px_40px_40px_40px_52px] " +
-  "lg:grid-cols-[44px_minmax(0,1fr)_repeat(6,44px)_160px] " +
+  // 1024px: numbers 38 (Figma 44) so the longest names (아우크스부르크 103px) stay whole
+  // and two-word names keep one word a line (Codex N2, 2026-12-13).
+  "lg:grid-cols-[44px_minmax(0,1fr)_repeat(6,38px)_160px] " +
   "xl:grid-cols-[44px_minmax(0,1fr)_repeat(6,56px)_160px]";
 const ORDER = {
   played: "order-5 lg:order-none",
@@ -36,8 +38,13 @@ const ORDER = {
   points: "order-3 lg:order-none",
   recent: "order-4 lg:order-none",
 };
-const HEAD = "whitespace-nowrap px-1.5 py-2.5 text-small font-medium text-fg-secondary lg:px-2.5";
-const CELL = "px-1.5 text-body tabular-nums lg:px-2.5";
+const HEAD_BASE = "whitespace-nowrap px-1.5 py-2.5 text-small font-medium text-fg-secondary";
+const CELL_BASE = "px-1.5 text-body tabular-nums";
+const HEAD = `${HEAD_BASE} lg:px-2.5`;
+const CELL = `${CELL_BASE} lg:px-2.5`;
+// The team column keeps Figma 842:27886's 8px sides at 1024px (Codex N2, 2026-12-13).
+const HEAD_TEAM = `${HEAD_BASE} lg:px-2 xl:px-2.5`;
+const CELL_TEAM = `${CELL_BASE} min-w-0 lg:px-2 xl:px-2.5`;
 // The numbers (경기·승·무·패·득실·승점) sit centred in equal columns (2026-12-03 사용자 결정),
 // narrower at 1024px so team names keep their room.
 const HEAD_NUM = "whitespace-nowrap px-0.5 py-2.5 text-center text-small font-medium text-fg-secondary";
@@ -174,7 +181,7 @@ export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRo
         <div role="rowgroup">
           <div role="row" className={cx(GRID, bandRowClass(null), "rounded-control bg-subtle")}>
             <span role="columnheader" className={HEAD}>순위</span>
-            <span role="columnheader" className={HEAD}>팀</span>
+            <span role="columnheader" className={HEAD_TEAM}>팀</span>
             <span role="columnheader" className={cx(HEAD_NUM, ORDER.played)}>경기</span>
             <span role="columnheader" className={cx(HEAD_NUM, ORDER.win)}>승</span>
             <span role="columnheader" className={cx(HEAD_NUM, ORDER.draw)}>무</span>
@@ -193,7 +200,7 @@ export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRo
                   {row.rank}
                   {band && <span className="sr-only">, {band.label}</span>}
                 </span>
-                <span role="rowheader" className={cx(CELL, "min-w-0")}>
+                <span role="rowheader" className={CELL_TEAM}>
                   <TeamCell row={row} />
                 </span>
                 <span role="cell" className={cx(CELL_NUM, ORDER.played)}>{numberText(row.played)}</span>
