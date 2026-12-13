@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
 from app.models.sync_run import SyncRun
@@ -59,6 +59,62 @@ def pg_advisory_lock(engine: Engine) -> LockFactory:
                     connection.commit()
 
     return lock
+
+
+# Startup clean-up of rows left 'running' by a process that stopped mid-run (2026-12-13).
+INTERRUPTED_SUMMARY = "Interrupted: server restarted"
+
+
+def _defaults(
+    session_factory: SessionFactory | None, lock_factory: LockFactory | None
+) -> tuple[SessionFactory, LockFactory]:
+    if session_factory is None or lock_factory is None:
+        from app.db.session import get_engine, get_sessionmaker
+
+        session_factory = session_factory or get_sessionmaker()
+        lock_factory = lock_factory or pg_advisory_lock(get_engine())
+    return session_factory, lock_factory
+
+
+def recover_interrupted_runs(
+    *,
+    session_factory: SessionFactory | None = None,
+    lock_factory: LockFactory | None = None,
+) -> list[int]:
+    """Mark 'running' rows whose job lock is free as failed. Returns the ids changed.
+
+    run_job writes the 'running' row and its final status while it holds the job's
+    advisory lock, and the lock is released when its connection ends. So a 'running' row
+    whose lock can be taken belongs to no live run (the process stopped mid-run). A held
+    lock means another process (a server command, a local run) is still working: left as is.
+    Holding the lock while updating also keeps a new run of that job from starting meanwhile.
+    """
+    session_factory, lock_factory = _defaults(session_factory, lock_factory)
+    with session_factory() as session:
+        rows = [
+            (run.id, run.job)
+            for run in session.scalars(
+                select(SyncRun).where(SyncRun.status == "running").order_by(SyncRun.id)
+            )
+            if run.status == "running"
+        ]
+    recovered: list[int] = []
+    for job in sorted({job for _, job in rows}):
+        with lock_factory(job) as acquired:
+            if not acquired:
+                logger.info("Sync job %s is running elsewhere; its running row is kept", job)
+                continue
+            with session_factory() as session:
+                for run_id in (run_id for run_id, name in rows if name == job):
+                    run = session.get(SyncRun, run_id)
+                    if run is None or run.status != "running":
+                        continue
+                    run.status = "failed"
+                    run.finished_at = datetime.now(UTC)
+                    run.error_summary = INTERRUPTED_SUMMARY
+                    recovered.append(run_id)
+                session.commit()
+    return recovered
 
 
 def _summary(exc: BaseException) -> str:

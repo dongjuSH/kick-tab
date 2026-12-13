@@ -8,11 +8,18 @@ from app.providers.api_football import ApiFootballUnavailable
 from app.sync import __main__ as cli
 from app.sync import scheduler
 from app.sync.registry import JOBS, register_job
-from app.sync.runner import advisory_lock_key, run_job
+from app.sync.runner import (
+    INTERRUPTED_SUMMARY,
+    advisory_lock_key,
+    recover_interrupted_runs,
+    run_job,
+)
 
 
 class FakeSession:
     """Minimal stand-in for a SQLAlchemy session storing SyncRun rows in a dict."""
+
+    statements: list = []
 
     def __init__(self, store: dict[int, SyncRun]):
         self.store = store
@@ -33,6 +40,12 @@ class FakeSession:
 
     def get(self, _model, key):
         return self.store.get(key)
+
+    def scalars(self, statement):
+        # The database filters by status; the fake returns every row so the code's own
+        # status check is exercised too.
+        self.statements.append(statement)
+        return sorted(self.store.values(), key=lambda run: run.id)
 
 
 @pytest.fixture
@@ -249,3 +262,121 @@ def test_startup_catch_up_moves_only_overdue_collection_jobs(temp_job):
     times = [built.get_job(job_id).next_run_time for job_id in moved]
     assert times == [now, now + scheduler.CATCH_UP_STAGGER, now + 2 * scheduler.CATCH_UP_STAGGER]
     # Not moved: fresh jobs, short polls and the fixed TOP 5 slots (see the list above).
+
+
+def _row(store, run_id, job, status):
+    store[run_id] = SyncRun(id=run_id, job=job, params={}, status=status)
+    return store[run_id]
+
+
+def _locks(held: set[str], taken: list[str]):
+    @contextmanager
+    def lock(job):
+        taken.append(job)
+        yield job not in held
+
+    return lock
+
+
+def test_running_row_whose_lock_is_free_is_marked_failed(store, factories):
+    session_factory, _ = factories
+    stale = _row(store, 1, "fixtures", "running")
+    taken: list[str] = []
+
+    recovered = recover_interrupted_runs(
+        session_factory=session_factory, lock_factory=_locks(set(), taken)
+    )
+
+    assert recovered == [1]
+    assert stale.status == "failed"
+    assert stale.finished_at is not None
+    assert stale.error_summary == INTERRUPTED_SUMMARY
+    assert taken == ["fixtures"]
+
+
+def test_running_row_whose_lock_is_held_is_kept(store, factories):
+    session_factory, _ = factories
+    live = _row(store, 1, "news", "running")
+    stale = _row(store, 2, "fixtures", "running")
+
+    recovered = recover_interrupted_runs(
+        session_factory=session_factory, lock_factory=_locks({"news"}, [])
+    )
+
+    assert recovered == [2]
+    assert (live.status, live.finished_at, live.error_summary) == ("running", None, None)
+    assert stale.status == "failed"
+
+
+def test_rows_in_other_states_are_untouched(store, factories):
+    session_factory, _ = factories
+    done = {
+        status: _row(store, i, "fixtures", status)
+        for i, status in enumerate(("succeeded", "failed", "skipped"), start=1)
+    }
+    for row in done.values():
+        row.error_summary = "kept"
+    taken: list[str] = []
+
+    recovered = recover_interrupted_runs(
+        session_factory=session_factory, lock_factory=_locks(set(), taken)
+    )
+
+    assert recovered == []
+    assert taken == []  # no lock is even tried without a running row
+    assert {s: (r.status, r.error_summary) for s, r in done.items()} == {
+        s: (s, "kept") for s in done
+    }
+    where = str(FakeSession.statements[-1].compile(compile_kwargs={"literal_binds": True}))
+    assert "sync_runs.status = 'running'" in where
+
+
+def test_one_lock_per_job_covers_its_several_stale_rows(store, factories):
+    session_factory, _ = factories
+    _row(store, 1, "fixtures", "running")
+    _row(store, 2, "fixtures", "running")
+    taken: list[str] = []
+
+    recovered = recover_interrupted_runs(
+        session_factory=session_factory, lock_factory=_locks(set(), taken)
+    )
+
+    assert recovered == [1, 2]
+    assert taken == ["fixtures"]
+
+
+class _FakeScheduler:
+    def __init__(self, events):
+        self.events = events
+
+    def start(self):
+        self.events.append("start")
+
+    def get_jobs(self):
+        return []
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_startup_recovery_runs_first_and_never_blocks_start(monkeypatch, caplog, fails):
+    events: list[str] = []
+
+    def recover():
+        events.append("recover")
+        if fails:
+            raise ConnectionError("database unavailable")
+        return []
+
+    monkeypatch.setattr(scheduler, "settings", Settings(scheduler_enabled=True))
+    monkeypatch.setattr(scheduler, "recover_interrupted_runs", recover)
+    monkeypatch.setattr(scheduler, "build_scheduler", lambda **_: _FakeScheduler(events))
+    monkeypatch.setattr(scheduler, "last_successful_runs", dict)
+    caplog.set_level("INFO", logger="app.sync.scheduler")
+
+    started = scheduler.start_scheduler()
+
+    assert isinstance(started, _FakeScheduler)
+    assert events == ["recover", "start"]
+    if fails:
+        assert "Startup run recovery skipped: ConnectionError" in caplog.text
+    else:
+        assert "Startup run recovery: 0 interrupted run(s) marked failed" in caplog.text
