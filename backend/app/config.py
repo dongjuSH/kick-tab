@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     scheduler_enabled: bool = False
     # Run only news on an instance that should not start the other collection/AI jobs.
     news_scheduler_enabled: bool = False
+    # Paid daily name run (`player_names_daily`, Gemini): off until the user approves it; even
+    # then it runs only in its 12:20 KST slot, never as a start-up catch-up (⑥ 2026-12-12).
+    names_daily_enabled: bool = False
 
     # API-Football protection (Pro plan: 7,500/day, 300/min).
     api_football_base_url: str = "https://v3.football.api-sports.io"

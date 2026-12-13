@@ -30,6 +30,7 @@ from app.core.kst import kst_today
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.seed.competitions import LEAGUE_IDS
 from app.services.match_detail import mark_record_failures, store_fixture_records
+from app.services.name_ko import ProfileTarget, parse_profile, save_profile
 from app.services.reference import managed_seasons
 from app.services.standings import IncompleteData
 from app.services.team_detail import (
@@ -38,7 +39,6 @@ from app.services.team_detail import (
     mark_failure,
     missing_nationalities,
     never_stored,
-    parse_profile_nationality,
     parse_squad,
     parse_statistics,
     parse_team_players,
@@ -48,7 +48,6 @@ from app.services.team_detail import (
     played_league,
     record_competitions,
     save_coach,
-    save_nationality,
     save_squad,
     save_statistics,
     save_team_player_stats,
@@ -192,22 +191,25 @@ def sync_team_details(ctx: JobContext) -> None:
 
 
 def _supplement_nationalities(ctx: JobContext, team_ids: list[int]) -> list[str]:
-    """TEAM-002: one /players/profiles lookup per squad player without a nationality. A
-    failed lookup is retried on the next run (the player is not marked as checked)."""
+    """TEAM-002: one /players/profiles lookup per squad player without a nationality. The
+    same answer also fills a missing full name and birth date (⑥ 2026-12-10, so the player
+    is not asked again for its name). A failed lookup is retried on the next run (the player
+    is not marked as checked)."""
     session = ctx.session
     client = ctx.api_football()
     failed: list[str] = []
     for player_id in missing_nationalities(session, team_ids):
         try:
             result = client.get("/players/profiles", {"player": player_id})
-            nationality = parse_profile_nationality(result.response, player_id)
+            profile = parse_profile(result.response, player_id)
         except FATAL as exc:
             failed.append(f"profiles:stopped:{type(exc).__name__}")
             break
         except (ApiFootballError, IncompleteData) as exc:
             failed.append(f"profile:{player_id}:{type(exc).__name__}")
             continue
-        save_nationality(session, player_id, nationality, datetime.now(UTC))
+        save_profile(session, ProfileTarget(player_id, 1, None, True), profile,
+                     datetime.now(UTC))
         session.commit()
     return failed
 

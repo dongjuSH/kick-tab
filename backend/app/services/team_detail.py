@@ -362,22 +362,6 @@ def merge_transfers(rows: Sequence[Transfer]) -> list[Transfer]:
     return merged
 
 
-def parse_profile_nationality(response: Any, player_id: int) -> str | None:
-    """The requested player's nationality (None = the profile has none). An empty answer is
-    the provider's normal "no profile" (checked, never asked again); an answer for another
-    player is not an answer for this one and is refused, so the player is asked again
-    (Codex 1차 지적 6)."""
-    if not isinstance(response, list):
-        raise IncompleteData("profiles: no response list")
-    if not response:
-        return None
-    for entry in response:
-        player = (entry or {}).get("player") or {}
-        if player.get("id") == player_id:
-            return player.get("nationality") or None
-    raise IncompleteData(f"profiles: answer without player {player_id}")
-
-
 # ---------------------------------------------------------------------------- saving
 
 
@@ -553,18 +537,6 @@ def save_transfers(
             insert(Transfer).values([{**r, "team_id": team_id, "synced_at": now} for r in rows])
         )
     mark_success(session, team_id, season, "transfers", now, len(rows))
-
-
-def save_nationality(
-    session: Session, player_id: int, nationality: str | None, now: datetime
-) -> None:
-    """After one profile lookup: fill a missing nationality, and never ask again."""
-    player = session.get(Player, player_id)
-    if player is None:
-        return
-    if player.nationality is None and nationality:
-        player.nationality = nationality
-    player.profile_checked_at = now
 
 
 # ------------------------------------------------- team player records (2026-11-18)
@@ -1290,8 +1262,3 @@ def read_transfers(session: Session, team_id: int, season: int) -> list[Transfer
     )
 
 
-def counterpart_names(session: Session, ids: Iterable[int | None]) -> dict[int, Team]:
-    wanted = {i for i in ids if i}
-    if not wanted:
-        return {}
-    return {t.id: t for t in session.scalars(select(Team).where(Team.id.in_(wanted)))}

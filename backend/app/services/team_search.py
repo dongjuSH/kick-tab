@@ -52,6 +52,8 @@ def match_teams(session: Session, raw_query: str, teams: Mapping[int, Team]) -> 
 
     for team in teams.values():
         consider(team.id, normalize_name(team.name_en))
+        if team.korean_name:
+            consider(team.id, normalize_name(team.korean_name))
     aliases = session.execute(
         select(TeamAlias.team_id, TeamAlias.normalized).where(
             TeamAlias.for_search, TeamAlias.normalized.contains(query, autoescape=True)
@@ -62,11 +64,11 @@ def match_teams(session: Session, raw_query: str, teams: Mapping[int, Team]) -> 
 
     def order(team_id: int) -> tuple[int, bool, bool, str]:
         team = teams[team_id]
-        display = team.name_ko or team.name_en
+        display = team.korean_name or team.name_en
         return (
             best[team_id],
             not normalize_name(display).startswith(query),
-            team.name_ko is None,
+            team.korean_name is None,
             display,
         )
 

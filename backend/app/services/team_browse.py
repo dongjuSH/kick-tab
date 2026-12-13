@@ -93,7 +93,7 @@ def browse_teams(
     else:
         ordered = sorted(
             teams,
-            key=lambda i: (position[league_of[i]], teams[i].name_ko or teams[i].name_en),
+            key=lambda i: (position[league_of[i]], teams[i].korean_name or teams[i].name_en),
         )
     start = (page - 1) * PAGE_SIZE
     rows = [
