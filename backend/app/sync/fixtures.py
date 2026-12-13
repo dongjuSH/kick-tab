@@ -31,6 +31,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.models.fixture import Fixture
 from app.models.reference import Competition, CompetitionSeason
 from app.providers.api_football import ApiFootballError
 from app.services.fixtures import (
@@ -44,6 +45,7 @@ from app.services.fixtures import (
     upsert_fixtures,
 )
 from app.services.match_detail import (
+    FINAL_STATUSES,
     final_record_targets,
     mark_record_failures,
     needs_final_records,
@@ -304,7 +306,19 @@ def sync_prematch_lineups(ctx: JobContext) -> None:
 
 
 def _final_records_precheck(session: Session, params: Mapping[str, Any]) -> bool:
-    return needs_final_records(session, datetime.now(UTC))
+    return bool(params.get("fixtures")) or needs_final_records(session, datetime.now(UTC))
+
+
+def _named_final_fixtures(session: Session, value: str) -> list[int]:
+    """`fixtures=1,2,3`: finished matches to read again by hand (at most 100), e.g. when the
+    provider corrected a timeline after the final read (⑥ 2026-12-13)."""
+    ids = sorted({int(v) for v in value.split(",") if v.strip()})
+    if not ids or ids[0] <= 0 or len(ids) > 100:
+        raise ValueError("fixtures=<id,id,...> takes 1 to 100 match ids")
+    return list(session.scalars(
+        select(Fixture.id).where(Fixture.id.in_(ids), Fixture.status.in_(FINAL_STATUSES))
+        .order_by(Fixture.id)
+    ))
 
 
 @register_job(
@@ -314,8 +328,13 @@ def _final_records_precheck(session: Session, params: Mapping[str, Any]) -> bool
     precheck=_final_records_precheck,
 )
 def sync_final_records(ctx: JobContext) -> None:
+    """Every five minutes: matches finished within the window whose final records are not
+    stored yet. By hand, `fixtures=1,2,3` reads those finished matches again through the same
+    path (the timeline keeps known ids, see `save_events`)."""
     session = ctx.session
-    targets = final_record_targets(session, datetime.now(UTC))
+    named = ctx.params.get("fixtures")
+    targets = (_named_final_fixtures(session, str(named)) if named
+               else final_record_targets(session, datetime.now(UTC)))
     client = ctx.api_football()
     failed: list[int] = []
     for i in range(0, len(targets), IDS_PER_REQUEST):
