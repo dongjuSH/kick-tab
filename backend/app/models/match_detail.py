@@ -49,6 +49,10 @@ class FixtureEvent(Base):
     extra: Mapped[int | None] = mapped_column(Integer)
     team_id: Mapped[int | None] = mapped_column(BigInteger)
     player_name: Mapped[str | None] = mapped_column(Text)
+    # Provider player ids of the event (⑥ 2026-12-10): the Korean name is joined by id, never
+    # by name. Null for rows stored before 0027 and when the provider gave none.
+    player_id: Mapped[int | None] = mapped_column(Integer)
+    assist_id: Mapped[int | None] = mapped_column(Integer)
     # Goal: the assisting player; substitution: the player coming on (provider convention).
     assist_name: Mapped[str | None] = mapped_column(Text)
     type: Mapped[str] = mapped_column(Text, nullable=False)

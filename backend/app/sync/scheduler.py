@@ -27,7 +27,9 @@ CATCH_UP_STAGGER = timedelta(seconds=15)
 NEWS_JOBS = ("news", "news_expire")
 # Clock jobs whose missed slots must not be made up at start-up (the pre-kickoff lineup
 # checks are tied to minutes before each kickoff, 04 8).
-NO_CATCH_UP = ("prematch_lineups",)
+NO_CATCH_UP = ("prematch_lineups",
+               # paid (Gemini): only in its own slot, never right after a deploy (⑥)
+               "player_names_daily")
 
 
 def _catch_up_eligible(job_id: str, trigger: object) -> bool:

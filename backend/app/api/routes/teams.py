@@ -55,6 +55,7 @@ from app.seed.competitions import LEAGUE_IDS
 from app.services import team_detail as detail
 from app.services.head_to_head import competition_names, ensure_form, result_for, team_names
 from app.services.images import flag_image, player_image
+from app.services.name_ko import player_names_ko, team_names_ko
 from app.services.reference import competition_ref, team_detail_lookup, team_ref
 from app.services.results import season_item
 from app.services.team_browse import PAGE_SIZE, MembershipUnknown, browse_teams
@@ -200,7 +201,7 @@ def read_team(db: Db, team_id: TeamId, request: Request) -> TeamOverviewResponse
 
 
 def _team_name(team: Team) -> TeamName:
-    return TeamName(id=team.id, name_ko=team.name_ko, name_en=team.name_en)
+    return TeamName(id=team.id, name_ko=team.korean_name, name_en=team.name_en)
 
 
 def _recent(db: Session, team_id: int, *, supplement: bool = True) -> list[RecentMatch]:
@@ -275,11 +276,13 @@ def read_team_squad(db: Db, team_id: TeamId) -> TeamSquadResponse:
     if synced is None:
         raise _not_collected("선수단")
     _, lines_failed = detail.sync_meta(db, team_id, season, "player_stats")
+    squad = detail.read_squad(db, team_id)
+    korean = player_names_ko(db, (row.player.id for row in squad))
     players = [
         SquadPlayer(
             player=SquadPlayerRef(
                 id=row.player.id,
-                name=detail.display_text(row.player.name),
+                name=korean.get(row.player.id) or detail.display_text(row.player.name),
                 photo_url=player_image(row.player.id),
             ),
             number=row.member.number,
@@ -298,7 +301,7 @@ def read_team_squad(db: Db, team_id: TeamId) -> TeamSquadResponse:
                 for line, competition in row.lines
             ],
         )
-        for row in detail.read_squad(db, team_id)
+        for row in squad
     ]
     missing = detail.missing_record_competitions(db, team_id)
     names = {c.id: c for c in db.scalars(select(Competition).where(Competition.id.in_(missing)))}
@@ -410,18 +413,18 @@ def read_team_transfers(
     today = kst_today()
     rows = detail.merge_transfers(detail.read_transfers(db, team_id, season))
     evidence = detail.move_evidence(db, team_id, season)
-    known = detail.counterpart_names(db, (r.counterpart_id for r in rows))
+    known = team_names_ko(db, (r.counterpart_id for r in rows))
+    korean = player_names_ko(db, (r.player_id for r in rows))
     short = f"{season % 100:02d}-{(season + 1) % 100:02d}"
 
     def item(r: Transfer) -> TransferItem:
-        club = known.get(r.counterpart_id) if r.counterpart_id else None
         return TransferItem(
             transfer_date=r.transfer_date,
             direction=r.direction,
             counterpart=TransferCounterpart(
                 id=r.counterpart_id,
                 name=(
-                    club.name_ko if club and club.name_ko
+                    known.get(r.counterpart_id) if r.counterpart_id in known
                     else detail.display_text(r.counterpart_name)
                 ),
             ),
@@ -439,7 +442,8 @@ def read_team_transfers(
             groups[(group.shown, group.direction)].append(
                 TransferGroup(
                     player_id=group.player_id,
-                    player_name=detail.display_text(group.moves[-1].player_name),
+                    player_name=korean.get(group.player_id)
+                    or detail.display_text(group.moves[-1].player_name),
                     moves=[item(m) for m in group.moves],
                 )
             )

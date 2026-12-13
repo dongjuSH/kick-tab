@@ -23,7 +23,7 @@ from app.core.locks import single_flight
 from app.models.fixture import Fixture
 from app.models.match_detail import HeadToHead as HeadToHeadRow
 from app.models.match_detail import TeamForm
-from app.models.reference import Competition, Team
+from app.models.reference import Competition
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.schemas.match_detail import (
     FormBlock,
@@ -33,6 +33,7 @@ from app.schemas.match_detail import (
     MeetingSummary,
     PastMeeting,
 )
+from app.services.name_ko import team_names_ko
 
 logger = logging.getLogger(__name__)
 
@@ -263,10 +264,7 @@ def competition_names(session: Session) -> dict[int, str]:
 def team_names(session: Session, payloads: list[list[dict[str, Any]]]) -> dict[int, str]:
     """Korean names of the teams in stored results, where known (provider name otherwise)."""
     ids = {r[k] for payload in payloads for r in payload for k in ("homeId", "awayId")}
-    if not ids:
-        return {}
-    rows = session.execute(select(Team.id, Team.name_ko).where(Team.id.in_(ids)))
-    return {team_id: name for team_id, name in rows if name}
+    return team_names_ko(session, ids)
 
 
 def _name(row: dict[str, Any], side: str, teams: dict[int, str]) -> str:

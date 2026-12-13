@@ -227,7 +227,7 @@ def team_detail_lookup(session: Session, season: int | None = None) -> DetailLoo
 def team_ref(team: Team, lookup: DetailLookup) -> TeamRef:
     return TeamRef(
         id=team.id,
-        name_ko=team.name_ko,
+        name_ko=team.korean_name,
         name_en=team.name_en,
         crest_url=crest_image(team.id),
         detail_available=lookup(team.id),
