@@ -745,12 +745,15 @@ def test_event_ids_pair_regardless_of_the_provider_s_order_but_never_ambiguously
                            "name": assist[1] if assist else None},
                 "type": kind, "detail": detail, "comments": None}
 
-    subs = [event("Substitution 2", (3, "C. Three"), (4, "D. Four")),
-            event("Substitution 1", (1, "A. One"), (2, "B. Two"))]
+    # listed in another order and numbered again by the provider (2026-12-13)
+    subs = [event("Substitution 1", (3, "C. Three"), (4, "D. Four")),
+            event("Substitution 2", (1, "A. One"), (2, "B. Two"))]
     # the two identical cards answer with two different ids: which is which is unknown
     cards = [event("Yellow Card", (5, "E. Five"), kind="Card"),
              event("Yellow Card", (6, "E. Five"), kind="Card")]
     assert fill_event_ids(session, fixture, subs + cards[:1]) == "mismatch"  # one missing
+    changed = [{**cards[0], "comments": "Time Wasting"}, cards[1]]  # corrected afterwards
+    assert fill_event_ids(session, fixture, subs + changed) == "mismatch"
     assert fill_event_ids(session, fixture, cards + subs) == "filled"
     session.flush()
     assert [(e.player_id, e.assist_id) for e in session.scalars(
