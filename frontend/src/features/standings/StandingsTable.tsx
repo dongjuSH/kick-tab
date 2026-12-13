@@ -22,7 +22,9 @@ import { ScrollHint } from "@/components/common/ScrollHint";
  * Cells stay in the PC order in the DOM (read order) and `order-*` moves them on phones.
  */
 const GRID =
-  "grid items-center grid-cols-[36px_108px_44px_148px_40px_36px_36px_36px_48px] " +
+  // Phones: the team is 128 (Figma 53:2047 108) so six-syllable words such as 프랑크푸르트
+  // stay whole and 아인트라흐트 프랑크푸르트 fits the two-line clamp (Codex, 2026-12-13).
+  "grid items-center grid-cols-[36px_128px_44px_148px_40px_36px_36px_36px_48px] " +
   // Tablets (768px+): the same order without sideways scrolling; the team takes the rest.
   "md:grid-cols-[40px_minmax(0,1fr)_48px_148px_44px_40px_40px_40px_52px] " +
   // 1024px: numbers 38 (Figma 44) so the longest names (아우크스부르크 103px) stay whole
@@ -177,7 +179,7 @@ export function StandingsGrid({ rows, bands, caption }: { rows: readonly TableRo
   return (
     // Phones scroll the table sideways inside the area (guide §6.6); the page never scrolls.
     <div data-scroll-x className="-mx-4 overflow-x-auto px-4 md:mx-0 md:px-0" tabIndex={0} aria-label={`${caption} 표`}>
-      <div role="table" aria-label={caption} className="min-w-[532px] md:min-w-0">
+      <div role="table" aria-label={caption} className="min-w-[552px] md:min-w-0">
         <div role="rowgroup">
           <div role="row" className={cx(GRID, bandRowClass(null), "rounded-control bg-subtle")}>
             <span role="columnheader" className={HEAD}>순위</span>
