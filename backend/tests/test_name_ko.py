@@ -1,9 +1,13 @@
 """Korean names, step 1: profile parsing and the job's tier parameter (chat 01, ⑥)."""
 
 import json
+from contextlib import nullcontext
 from datetime import date
+from unittest.mock import MagicMock, Mock
 
 import pytest
+from sqlalchemy.engine import ScalarResult
+from sqlalchemy.orm import Session
 
 from app.services.match_detail import _event_rows
 from app.services.name_ko import parse_profile
@@ -45,6 +49,46 @@ def test_tier_parameter():
     assert _tiers("2,3") == (2, 3)
     with pytest.raises(ValueError):
         _tiers("4")
+
+
+def test_the_daily_run_makes_no_paid_requests_when_all_shown_players_have_name_rows(monkeypatch):
+    from app.services import name_ko as service
+    from app.sync import name_ko as job
+    from app.sync.registry import JobContext
+
+    monkeypatch.setattr(service, "shown_players", lambda session: {7: (1, "P. Example")})
+    session = MagicMock(spec=Session)
+    empty = MagicMock(spec=ScalarResult)
+    empty.all.return_value = []
+
+    def scalars(statement, params=None):
+        if "SELECT player_id FROM player_names WHERE player_id" in str(statement):
+            assert params == {"ids": [7]}
+            return [7]
+        return empty
+
+    def execute(statement, params=None):
+        if "SELECT id, firstname, birth_date, profile_checked_at" in str(statement):
+            return [(7, None, None, None)]  # The manual profile job would ask for this player.
+        return []
+
+    session.scalars.side_effect = scalars
+    session.execute.side_effect = execute
+    session.scalar.return_value = 0
+    assert [target.player_id for target in service.profile_targets(session)] == [7]
+    api_football = Mock(side_effect=AssertionError("unnecessary profile lookup"))
+    monkeypatch.setattr(JobContext, "api_football", api_football)
+    batches = Mock()
+    batches.jobs.return_value = []
+    wikimedia = Mock(requests=0)
+    ctx = JobContext(session=session, params={})
+
+    job.sync_player_names_daily(ctx, batches, wikimedia, lambda name: nullcontext(True))
+
+    assert ctx.recorded["steps"]["profiles"] == {"targets": 0, "saved": 0}
+    assert ctx.recorded["steps"]["ai"]["players"] == 0
+    api_football.assert_not_called()
+    batches.create.assert_not_called()
 
 
 def test_events_keep_the_provider_player_ids():

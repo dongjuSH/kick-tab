@@ -139,13 +139,20 @@ def shown_players(session: Session) -> dict[int, tuple[int, str | None]]:
 
 def profile_targets(
     session: Session, tiers: Iterable[int] = TIERS, player: int | None = None,
-    recheck: bool = False,
+    recheck: bool = False, *, without_name_row: bool = False,
 ) -> list[ProfileTarget]:
     """Players to ask, tier by tier and by id within a tier."""
     wanted = set(tiers)
     shown = shown_players(session)
     if player is not None:
         shown = {player: shown.get(player, (1, None))}
+    if without_name_row:
+        named = set(session.scalars(text(
+            "SELECT player_id FROM player_names WHERE player_id = ANY(:ids)"
+        ), {"ids": list(shown)}))
+        shown = {player_id: data for player_id, data in shown.items() if player_id not in named}
+    if not shown:
+        return []
     stored = {
         row[0]: row[1:]
         for row in session.execute(text(
@@ -249,12 +256,17 @@ class MatchTarget:
 
 
 def new_players(session: Session, since: datetime) -> set[int]:
-    """Shown players without a Korean name row whose profile was read since `since`: the new
-    ones of the daily run (an older player without a row was already tried)."""
+    """Shown players without a Korean name row whose profile was read since `since`, or never
+    read because another job had stored it whole (birth date and first name: the profile job
+    skips them; 64 of the 192 new players on 2026-12-13): the new ones of the daily run (an
+    older player read without a row was already tried)."""
     shown = [i for i in shown_players(session) if i > 0]
     return set(session.scalars(text("""
         SELECT p.id FROM players p
-        WHERE p.id = ANY(:ids) AND p.profile_checked_at >= :since
+        WHERE p.id = ANY(:ids)
+          AND (p.profile_checked_at >= :since
+               OR (p.profile_checked_at IS NULL AND p.firstname IS NOT NULL
+                   AND p.birth_date IS NOT NULL))
           AND NOT EXISTS (SELECT 1 FROM player_names n WHERE n.player_id = p.id)
     """), {"ids": shown, "since": since}))
 
