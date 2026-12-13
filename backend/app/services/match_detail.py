@@ -124,6 +124,7 @@ _EVENT_MATCH = (
     "elapsed", "extra", "team_id", "type", "detail", "player_name", "assist_name", "comments",
 )
 _EVENT_IDS = ("player_id", "assist_id")
+_SUBST_NUMBER = re.compile(r"\s*\d+$")  # 'Substitution 2' -> 'Substitution'
 
 
 def save_events(session: Session, fixture_id: int, events: Iterable[dict[str, Any]]) -> None:
@@ -161,10 +162,12 @@ def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any
 
     Only when the answer pairs one-to-one with the stored events on _EVENT_MATCH and on every
     id already stored. The order is not compared: the provider lists events of the same
-    minute in a different order from one answer to the next (2026-12-13, 43 matches left
-    unfilled). Events that are the same on every compared field form one group; a group whose
-    answers disagree on the ids is left empty. Returns 'filled' (n ids written), 'unchanged'
-    (nothing to fill), 'empty' (no events in the answer) or 'mismatch' (left as stored).
+    minute in a different order from one answer to the next and numbers the substitutions
+    ('Substitution 2') again each time (2026-12-13, 43 matches left unfilled), so a
+    substitution's number is not compared either. Events that are the same on every compared
+    field form one group; a group whose answers disagree on the ids is left empty. Returns
+    'filled' (n ids written), 'unchanged' (nothing to fill), 'empty' (no events in the
+    answer) or 'mismatch' (left as stored).
     """
     given = _event_rows(fixture_id, events)
     if not given:
@@ -174,7 +177,10 @@ def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any
 
     def event_key(event: Any) -> tuple:
         get = event.get if isinstance(event, dict) else lambda k: getattr(event, k)
-        return tuple(get(k) for k in _EVENT_MATCH)
+        values = {k: get(k) for k in _EVENT_MATCH}
+        if values["type"] == "subst" and values["detail"]:
+            values["detail"] = _SUBST_NUMBER.sub("", values["detail"])
+        return tuple(values[k] for k in _EVENT_MATCH)
 
     groups: dict[tuple, list[dict[str, Any]]] = {}
     for new in given:
@@ -193,9 +199,9 @@ def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any
             if getattr(row, key) is not None and getattr(row, key) != new[key]:
                 return "mismatch"
         pairs.append((row, new))
-    # Each id is written by a conditional update that checks the event, the empty id and the
-    # other id (empty or the answer's) again, so a timeline another job changed after the
-    # comparison above is never given another player's id (Codex 2026-12-12, twice).
+    # Each id is written by a conditional update that checks the event as read above, the
+    # empty id and the other id (empty or the answer's) again, so a timeline another job
+    # changed after the comparison is never given another player's id (Codex 2026-12-12).
     filled = 0
     for row, new in pairs:
         for key in _EVENT_IDS:
@@ -204,7 +210,8 @@ def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any
             column = getattr(FixtureEvent, key)
             other_key = "assist_id" if key == "player_id" else "player_id"
             other = getattr(FixtureEvent, other_key)
-            same = [getattr(FixtureEvent, k).is_not_distinct_from(new[k]) for k in _EVENT_MATCH]
+            same = [getattr(FixtureEvent, k).is_not_distinct_from(getattr(row, k))
+                    for k in _EVENT_MATCH]
             same.append(or_(other.is_(None), other.is_not_distinct_from(new[other_key])))
             filled += session.execute(
                 update(FixtureEvent)
