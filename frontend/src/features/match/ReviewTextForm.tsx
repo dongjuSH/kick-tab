@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type FormEvent, type ReactNode, type Ref } from "react";
+import { useEffect, useId, useRef, type FormEvent, type ReactNode, type Ref } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
 
@@ -47,13 +47,21 @@ export function ReviewTextForm({
 }) {
   const ids = useId();
   const tooLong = text.length > REVIEW_MAX;
+  const form = useRef<HTMLFormElement>(null);
+  // A refused or failed send: the pressed button was disabled while waiting, so focus fell
+  // to the page. It comes back to the kept text, which now also names the message.
+  useEffect(() => {
+    if (!error || pending) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || form.current?.contains(active)) form.current?.querySelector("textarea")?.focus();
+  }, [error, pending]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (pending || !reviewSendable(text)) return;
     onSubmit();
   };
   return (
-    <form onSubmit={submit} className="flex flex-col gap-2" noValidate>
+    <form ref={form} onSubmit={submit} className="flex flex-col gap-2" noValidate>
       <div className="flex items-center gap-1">
         <label htmlFor={`${ids}-text`} className={labelHidden ? "sr-only" : "text-label font-bold text-fg"}>
           {label}
@@ -67,7 +75,7 @@ export function ReviewTextForm({
         readOnly={pending}
         onChange={(event) => onChange(event.target.value)}
         placeholder="경기에 대한 평가를 남겨 주세요."
-        aria-describedby={`${ids}-count`}
+        aria-describedby={error ? `${ids}-count ${ids}-error` : `${ids}-count`}
         aria-invalid={tooLong || undefined}
         className={cx(
           "h-20 resize-none rounded-control border bg-surface p-3 text-body text-fg placeholder:text-fg-muted",
@@ -88,7 +96,7 @@ export function ReviewTextForm({
         </Button>
       </div>
       {error && (
-        <p role="alert" className="text-small font-medium text-error">
+        <p id={`${ids}-error`} role="alert" className="text-small font-medium text-error">
           {error}
         </p>
       )}
