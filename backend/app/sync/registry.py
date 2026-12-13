@@ -5,6 +5,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlalchemy import Connection, event
 from sqlalchemy.orm import Session
 
 from app.providers.api_football import ApiFootballClient
@@ -25,6 +26,28 @@ def job_bucket(job: str) -> str:
     return "scheduled"
 
 
+class OwnershipLost(Exception):  # noqa: N818 - names the state the run is in
+    """The run no longer owns its sync_runs row (closed elsewhere, or its heartbeat could
+    not be refreshed): it must not save or send anything more. Safe to store."""
+
+
+def _no_guard() -> None:
+    return None
+
+
+def _guard_session(
+    session: Session,
+    guard: Callable[[], None],
+    guard_write: Callable[[Session | Connection | None], None] | None = None,
+) -> Session:
+    if isinstance(session, Session):
+        if guard_write is None:
+            event.listen(session, "before_commit", lambda _session: guard())
+        else:
+            event.listen(session, "before_commit", guard_write)
+    return session
+
+
 @dataclass
 class JobContext:
     session: Session
@@ -36,6 +59,10 @@ class JobContext:
     # What the job did that a later run needs (e.g. the news queries sent), saved into this
     # run's sync_runs.params next to the parameters, also when the job fails part-way.
     recorded: dict[str, Any] = field(default_factory=dict)
+    # Raises OwnershipLost once the run lost its row (runner heartbeat): checked before every
+    # commit of the job's sessions and before every API-Football request.
+    guard: Callable[[], None] = _no_guard
+    guard_write: Callable[[Session | Connection | None], None] | None = None
     _clients: list[ApiFootballClient] = field(default_factory=list, init=False)
 
     def api_football(self, **kwargs: Any) -> ApiFootballClient:
@@ -44,8 +71,18 @@ class JobContext:
         job hands this method to worker threads as a client factory (TOP 5)."""
         kwargs.setdefault("bucket", job_bucket(self.job))
         client = ApiFootballClient(**kwargs)
+        client.before_request = self.guard
         self._clients.append(client)
         return client
+
+    def guarded_sessions(self, factory: Callable[[], Session]) -> Callable[[], Session]:
+        """Session factory whose sessions refuse to commit once the run lost its row, for
+        jobs that open their own sessions (TOP 5)."""
+
+        def make() -> Session:
+            return _guard_session(factory(), self.guard, self.guard_write)
+
+        return make
 
     @property
     def api_requests(self) -> int:
