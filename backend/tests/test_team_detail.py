@@ -496,3 +496,14 @@ def test_profile_nationality_stays_missing_when_the_profile_has_none():
     assert parse_profile([], 5) is None  # no profile: checked once
     with pytest.raises(IncompleteData):  # another player's answer: asked again
         parse_profile([{"player": {"id": 6, "nationality": "Spain"}}], 5)
+
+
+def test_a_counterpart_that_is_the_player_s_own_name_is_no_club():
+    from app.services.team_detail import counterpart_is_the_player as own
+
+    assert own(None, "Williams Rhys", "R. Williams")
+    assert own(None, "Gomes Malang", "Diockoumalang Gomes")
+    assert own(None, "Bořil Jan", "J. Boril")  # accents and order do not matter
+    assert not own(None, "Orlando City", "A. Griezmann")
+    assert not own(None, None, "R. Williams")
+    assert not own(40, "Williams Rhys", "R. Williams")  # a club id is a club
