@@ -112,9 +112,7 @@ function ReviewRow({ review, restricted }: { review: MyReview; restricted: boole
         requestAnimationFrame(() => deleteButton.current?.focus());
       });
     }
-    const closed = isApiError(caught) ? reviewEditRefusal(caught.status, caught.code) : null;
-    if (closed) setError(closed);
-    else if (isApiError(caught) && caught.status === 404) {
+    if (isApiError(caught) && caught.status === 404) {
       // Already gone (deleted in another tab): show the list as stored.
       void refresh();
       setError(caught.message);
@@ -137,7 +135,10 @@ function ReviewRow({ review, restricted }: { review: MyReview; restricted: boole
       await refresh();
       back();
     } catch (caught) {
-      fail(caught, "평가를 저장하지 못했습니다. 다시 시도해 주세요.");
+      // A closed match has its own notice; it only answers an edit, never a deletion.
+      const closed = isApiError(caught) ? reviewEditRefusal(caught.status, caught.code) : null;
+      if (closed) setError(closed);
+      else fail(caught, "평가를 저장하지 못했습니다. 다시 시도해 주세요.");
     } finally {
       setPending(false);
     }
