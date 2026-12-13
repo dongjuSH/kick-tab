@@ -150,7 +150,7 @@ export function SquadTable({ teamId }: { teamId: number }) {
                       <td className="min-w-12 px-2 py-2 text-center [&_img]:mx-auto">
                         <PlayerPhoto src={row.player.photoUrl} name={row.player.name} size={28} />
                       </td>
-                      <th scope="row" className="px-2 py-2 text-left font-medium text-fg">
+                      <th scope="row" className="px-2 py-2 text-left font-medium break-keep [overflow-wrap:anywhere] text-fg">
                         {row.player.name}
                       </th>
                       <td className="px-1 py-2 text-center tabular-nums lg:px-3">{statText(row.number)}</td>

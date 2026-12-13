@@ -300,7 +300,7 @@ function MoveList({ label, groups, teamName }: { label: string; groups: Transfer
             key={`${group.playerId}-${group.moves[0].transferDate}`}
             className="flex flex-col gap-1 border-b border-line py-3 last:border-b-0"
           >
-            <span className="text-body font-bold break-words text-fg">{group.playerName}</span>
+            <span className="text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{group.playerName}</span>
             {/* Every move keeps its own date, clubs and type, oldest first. */}
             <ol className="flex flex-col gap-1">
               {group.moves.map((move) => {
@@ -311,7 +311,7 @@ function MoveList({ label, groups, teamName }: { label: string; groups: Transfer
                     key={`${move.transferDate}-${move.direction}-${move.counterpart.id ?? move.counterpart.name}`}
                     className="flex items-start justify-between gap-3"
                   >
-                    <span className="min-w-0 text-caption break-words text-fg-muted">
+                    <span className="min-w-0 text-caption break-keep [overflow-wrap:anywhere] text-fg-muted">
                       {dotDate(move.transferDate)} · {route}
                     </span>
                     <span className="shrink-0 text-label font-medium text-action">{transferTypeText(move.type)}</span>
