@@ -188,6 +188,7 @@ def sync_player_photos(ctx: JobContext) -> None:
     params = dict(ctx.params)
     players = _targets(session, params, now)
     wiki = Wikimedia()
+    wiki.before_request = ctx.guard
     counts: dict[str, int] = defaultdict(int)
     try:
         if str(params.get("audit", "")) == "1":

@@ -183,6 +183,8 @@ def sync_player_names_wikidata(ctx: JobContext, wikimedia: Wikimedia | None = No
     params = ctx.params
     own = wikimedia is None
     client = wikimedia or Wikimedia()
+    if own:
+        client.before_request = ctx.guard
     failed: list[str] = []
     try:
         only = new_players(session, datetime.now(UTC) - NEW_WINDOW) if str(
@@ -620,10 +622,10 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
     session.add(row)
     session.commit()  # the intent is kept before anything is sent
     ctx.recorded["display_name"] = display_name
-    ctx.other_api_requests += len(chunks)
-    job = client.create(AI_MODEL, [_ai_request(c, tier, k, kind)
-                                   for c, k in zip(chunks, keys, strict=True)],
-                        display_name)
+    requests = [_ai_request(c, tier, k, kind) for c, k in zip(chunks, keys, strict=True)]
+    ctx.guard()
+    ctx.other_api_requests += len(requests)
+    job = client.create(AI_MODEL, requests, display_name)
     row.batch_name, row.state, row.updated_at = job.name, "submitted", datetime.now(UTC)
     session.commit()
     ctx.recorded["batch_job"] = job.name
@@ -913,8 +915,12 @@ def sync_player_names_daily(
     problems: list[str] = []
 
     def step(name: str, func, params: dict, *args, **kwargs) -> None:
-        sub = JobContext(session=ctx.session, params=params, job=ctx.job)
+        sub = JobContext(
+            session=ctx.session, params=params, job=ctx.job,
+            guard=ctx.guard, guard_write=ctx.guard_write,
+        )
         try:
+            sub.guard()
             func(sub, *args, **kwargs)
             steps[name] = sub.recorded or "ok"
         except JobPartialFailure as exc:

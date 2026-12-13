@@ -110,6 +110,9 @@ class ApiFootballClient:
         # Checked before reserving and again right before sending (TOP 5: its deadline or
         # cancellation). True stops this client like an auth failure, nothing is sent.
         self.should_stop: Callable[[], bool] = lambda: False
+        # Raises to refuse a send (a sync run that lost its row: runner ownership). Checked
+        # before reserving and again right before sending; nothing is sent when it raises.
+        self.before_request: Callable[[], None] = lambda: None
         self.max_retries = max_retries
         self.backoff_seconds = backoff_seconds
         self._sleep = sleep
@@ -141,7 +144,9 @@ class ApiFootballClient:
         while True:
             if self._stop_reason:
                 raise ApiFootballStopped(self._stop_reason)
+            self.before_request()
             self._reserve()
+            self.before_request()
             self.request_count += 1
             try:
                 response = self._http.get(
@@ -268,10 +273,12 @@ class ApiFootballClient:
         key = self._api_key.get_secret_value()
         if not key:
             raise ApiFootballConfigError("API_FOOTBALL_KEY is not configured")
+        self.before_request()
         try:
             self.quota.take_slot(None)
         except QuotaUnavailable as exc:
             raise ApiFootballBudgetUnavailable(str(exc)) from None
+        self.before_request()
         response = self._http.get("/status", headers={"x-apisports-key": key})
         result = self._parse("/status", {}, response)
         body = result.response if isinstance(result.response, dict) else {}

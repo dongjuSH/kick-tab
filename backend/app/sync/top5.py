@@ -12,6 +12,7 @@ Gemini model and its output are recorded on the attempt row.
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from functools import partial
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -25,12 +26,13 @@ GRACE = {"misfire_grace_time": 60}
 
 def _run(ctx: JobContext, trigger: str) -> None:
     from app.db.session import get_sessionmaker
-    from app.services.top5_selection import run_attempt
+    from app.services.top5_selection import gemini_generate, run_attempt
 
     outcome = run_attempt(
         trigger,  # type: ignore[arg-type]
-        session_factory=get_sessionmaker(),
+        session_factory=ctx.guarded_sessions(get_sessionmaker()),
         client_factory=ctx.api_football,
+        generate=partial(gemini_generate, before_request=ctx.guard),
     )
     alert = {True: ", alert sent", False: ", alert NOT delivered", None: ""}[outcome.alert_sent]
     summary = (
@@ -82,4 +84,4 @@ def top5_reconcile(ctx: JobContext) -> None:
     from app.db.session import get_sessionmaker
     from app.services.top5_selection import reconcile_attempts
 
-    reconcile_attempts(session_factory=get_sessionmaker())
+    reconcile_attempts(session_factory=ctx.guarded_sessions(get_sessionmaker()))
