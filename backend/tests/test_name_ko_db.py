@@ -717,6 +717,47 @@ def test_event_ids_are_filled_only_on_a_one_to_one_match(session):
         assert (detail.lineups, detail.players, detail.statistics) == kept
 
 
+def test_event_ids_pair_regardless_of_the_provider_s_order_but_never_ambiguously(session):
+    from sqlalchemy import select
+
+    from app.models.match_detail import FixtureEvent
+    from app.services.match_detail import fill_event_ids
+
+    fixture = session.scalar(text("SELECT fixture_id FROM fixture_events LIMIT 1"))
+    session.execute(text("DELETE FROM fixture_events WHERE fixture_id = :f"), {"f": fixture})
+    base = {"fixture_id": fixture, "extra": None, "team_id": 50, "comments": None,
+            "type": "subst", "elapsed": 60, "player_id": None, "assist_id": None}
+    session.execute(insert(FixtureEvent), [
+        {**base, "seq": 0, "detail": "Substitution 1", "player_name": "A. One",
+         "assist_name": "B. Two"},
+        {**base, "seq": 1, "detail": "Substitution 2", "player_name": "C. Three",
+         "assist_name": "D. Four"},
+        {**base, "seq": 2, "type": "Card", "detail": "Yellow Card", "player_name": "E. Five",
+         "assist_name": None},
+        {**base, "seq": 3, "type": "Card", "detail": "Yellow Card", "player_name": "E. Five",
+         "assist_name": None},
+    ])
+
+    def event(detail, player, assist=None, kind="subst"):
+        return {"time": {"elapsed": 60, "extra": None}, "team": {"id": 50},
+                "player": {"id": player[0], "name": player[1]},
+                "assist": {"id": assist[0] if assist else None,
+                           "name": assist[1] if assist else None},
+                "type": kind, "detail": detail, "comments": None}
+
+    subs = [event("Substitution 2", (3, "C. Three"), (4, "D. Four")),
+            event("Substitution 1", (1, "A. One"), (2, "B. Two"))]
+    # the two identical cards answer with two different ids: which is which is unknown
+    cards = [event("Yellow Card", (5, "E. Five"), kind="Card"),
+             event("Yellow Card", (6, "E. Five"), kind="Card")]
+    assert fill_event_ids(session, fixture, subs + cards[:1]) == "mismatch"  # one missing
+    assert fill_event_ids(session, fixture, cards + subs) == "filled"
+    session.flush()
+    assert [(e.player_id, e.assist_id) for e in session.scalars(
+        select(FixtureEvent).where(FixtureEvent.fixture_id == fixture)
+        .order_by(FixtureEvent.seq))] == [(1, 2), (3, 4), (None, None), (None, None)]
+
+
 def test_an_operator_fix_is_locked_against_every_later_run(session, monkeypatch):
     from app.models.name_ko import PlayerName
     from app.services.name_ko import AiName, player_names_ko, save_ai_name, save_wikidata_name
