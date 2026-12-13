@@ -126,7 +126,9 @@ function EventBody({ event, align }: { event: MatchEvent; align: "end" | "start"
           <span className="inline-block max-w-full">{people}</span>
         </>
       ) : (
-        kind ?? people
+        // Nothing to split (no kind or no people, e.g. an empty provider detail): the joined
+        // sentence, so a name given alone is never dropped (Codex N1).
+        eventText(event)
       )}
     </span>
   );
