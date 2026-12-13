@@ -159,28 +159,45 @@ def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any
     """Fill the empty `player_id`·`assist_id` of a stored timeline from a provider answer,
     nothing else (Codex 2026-12-12: the backfill must not replace stored records).
 
-    Only when the answer pairs one-to-one with the stored events, in order, on _EVENT_MATCH
-    and on every id already stored. Returns 'filled' (n ids written), 'unchanged' (nothing to
-    fill), 'empty' (no events in the answer) or 'mismatch' (left as stored).
+    Only when the answer pairs one-to-one with the stored events on _EVENT_MATCH and on every
+    id already stored. The order is not compared: the provider lists events of the same
+    minute in a different order from one answer to the next (2026-12-13, 43 matches left
+    unfilled). Events that are the same on every compared field form one group; a group whose
+    answers disagree on the ids is left empty. Returns 'filled' (n ids written), 'unchanged'
+    (nothing to fill), 'empty' (no events in the answer) or 'mismatch' (left as stored).
     """
     given = _event_rows(fixture_id, events)
     if not given:
         return "empty"
     stored = session.scalars(select(FixtureEvent).where(FixtureEvent.fixture_id == fixture_id)
                              .order_by(FixtureEvent.seq)).all()
-    if len(stored) != len(given):
+
+    def event_key(event: Any) -> tuple:
+        get = event.get if isinstance(event, dict) else lambda k: getattr(event, k)
+        return tuple(get(k) for k in _EVENT_MATCH)
+
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    for new in given:
+        groups.setdefault(event_key(new), []).append(new)
+    if Counter(event_key(row) for row in stored) != Counter(
+        {key: len(group) for key, group in groups.items()}
+    ):
         return "mismatch"
-    for row, new in zip(stored, given, strict=True):
-        if any(getattr(row, key) != new[key] for key in _EVENT_MATCH):
-            return "mismatch"
+    pairs: list[tuple[FixtureEvent, dict[str, Any]]] = []
+    for row in stored:
+        group = groups[event_key(row)]
+        if any({new[key] for new in group} != {group[0][key]} for key in _EVENT_IDS):
+            continue  # identical events with different ids: which is which is unknown
+        new = group[0]
         for key in _EVENT_IDS:
             if getattr(row, key) is not None and getattr(row, key) != new[key]:
                 return "mismatch"
+        pairs.append((row, new))
     # Each id is written by a conditional update that checks the event, the empty id and the
     # other id (empty or the answer's) again, so a timeline another job changed after the
     # comparison above is never given another player's id (Codex 2026-12-12, twice).
     filled = 0
-    for row, new in zip(stored, given, strict=True):
+    for row, new in pairs:
         for key in _EVENT_IDS:
             if getattr(row, key) is not None or new[key] is None:
                 continue
