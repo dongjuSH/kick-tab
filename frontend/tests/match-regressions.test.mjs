@@ -264,6 +264,16 @@ test("timeline records carry an icon kind and text: goal, substitution, cards, c
   }
 });
 
+test("timeline text splits into kind and people so a long name wraps as a whole (04 4)", () => {
+  const { eventParts } = loader()("@/features/match/model");
+  const ev = (type, detail, extra = {}) => ({ elapsed: 10, extra: null, side: "home", type, detail, player: "마테이스 더 리흐트", assist: null, ...extra });
+  const parts = (event) => JSON.parse(JSON.stringify(eventParts(event)));
+  assert.deepEqual(parts(ev("goal", "Normal Goal", { assist: "브루누 페르난드스" })), { kind: "골", people: "마테이스 더 리흐트 (도움 브루누 페르난드스)" });
+  assert.deepEqual(parts(ev("subst", "Substitution 1", { assist: "B" })), { kind: "교체", people: "마테이스 더 리흐트 → B" });
+  assert.deepEqual(parts(ev("var", "Penalty confirmed")), { kind: "VAR · 페널티킥 인정", people: "마테이스 더 리흐트" });
+  assert.deepEqual(parts(ev("card", "Yellow Card", { player: null })), { kind: "경고", people: null });
+});
+
 test("timeline puts home events left, away right, unknown-team events in the middle (MAT-002)", () => {
   const h = hooks();
   const withEvents = { ...records, events: { status: "available", data: [
@@ -287,13 +297,13 @@ test("timeline puts home events left, away right, unknown-team events in the mid
   const cells = (row) => row.replace(/^<li[^>]*>/, "").replace(/<\/li>$/, "");
   const minute = (m) => String.raw`<span class="flex min-h-\[52px\] items-center"><span class="[^"]*"><span[^>]*>${m}</span></span></span>`;
   assert.match(rows[0], /79′/);
-  assert.match(cells(rows[0]), new RegExp(String.raw`^<span class="sr-only">팀 50, </span><span class="[^"]*justify-end">[\s\S]*골 취소 · A[\s\S]*</span>${minute("79′")}<span class="[^"]*"></span>$`));
+  assert.match(cells(rows[0]), new RegExp(String.raw`^<span class="sr-only">팀 50, </span><span class="[^"]*justify-end">[\s\S]*골 취소 · <span class="inline-block max-w-full">A</span>[\s\S]*</span>${minute("79′")}<span class="[^"]*"></span>$`));
   // Figma 52:151: only '50′ / 소속 미확인' on the line; the event itself is read out only.
   assert.match(rows[1], /<span class="sr-only">소속 미확인, 경고 · Unknown Player, <\/span>/);
   const visible = rows[1].replace(/<span class="sr-only">[^<]*<\/span>/, "");
   assert.match(visible, /50′[\s\S]*소속 미확인/);
   assert.doesNotMatch(visible, /Unknown Player|<svg/);
-  assert.match(cells(rows[2]), new RegExp(String.raw`^<span class="sr-only">팀 42, </span><span class="[^"]*justify-end"></span>${minute("30′")}<span class="[^"]*">[\s\S]*경고 · Away Player`));
+  assert.match(cells(rows[2]), new RegExp(String.raw`^<span class="sr-only">팀 42, </span><span class="[^"]*justify-end"></span>${minute("30′")}<span class="[^"]*">[\s\S]*경고 · <span class="inline-block max-w-full">Away Player</span>`));
   assert.doesNotMatch(html, /데이터 제공사가 전달한 이벤트만/);
 });
 

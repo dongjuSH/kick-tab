@@ -249,12 +249,12 @@ function FavoriteRow({
             <Link
               href={`/teams/${team.id}`}
               prefetch={false}
-              className="min-w-0 text-body font-medium break-words text-fg hover:underline"
+              className="min-w-0 text-body font-medium break-keep [overflow-wrap:anywhere] text-fg hover:underline"
             >
               {name}
             </Link>
           ) : (
-            <span className="min-w-0 text-body font-medium break-words text-fg">{name}</span>
+            <span className="min-w-0 text-body font-medium break-keep [overflow-wrap:anywhere] text-fg">{name}</span>
           )}
           {note && <span className="text-label text-fg-muted">{note}</span>}
         </span>
@@ -286,11 +286,11 @@ function NextMatch({ match }: { match: MatchSummary }) {
         aria-label={`${home} 대 ${away} 경기 상세`}
         className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 self-start text-body font-medium text-fg hover:underline"
       >
-        <span className="break-words">{home}</span>
+        <span className="break-keep [overflow-wrap:anywhere]">{home}</span>
         <TeamCrest src={match.home.crestUrl} name={home} size={20} />
         <span className="text-label font-normal text-fg-muted">vs</span>
         <TeamCrest src={match.away.crestUrl} name={away} size={20} />
-        <span className="break-words">{away}</span>
+        <span className="break-keep [overflow-wrap:anywhere]">{away}</span>
       </Link>
       <span className="flex flex-wrap items-center gap-2 text-label text-fg-secondary">
         <span>

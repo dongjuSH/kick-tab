@@ -22,6 +22,7 @@ import { teamName } from "@/lib/format/match";
 import { EventIcon } from "./icons";
 import {
   eventKind,
+  eventParts,
   eventText,
   minuteText,
   statLabel,
@@ -108,14 +109,25 @@ function EventBody({ event, align }: { event: MatchEvent; align: "end" | "start"
       <EventIcon kind={eventKind(event)} />
     </span>
   );
+  // Korean names wrap by word (break-keep); the people part is one inline block, so when the
+  // row is too narrow the whole name moves below "종류 ·" (04 4, Figma 52:404). A single word
+  // wider than the column still breaks inside it (overflow-wrap:anywhere).
+  const { kind, people } = eventParts(event);
   const text = (
     <span
       className={cx(
-        "min-w-0 text-label text-fg [overflow-wrap:anywhere]",
+        "min-w-0 text-label break-keep text-fg [overflow-wrap:anywhere]",
         align === "end" ? "flex-1 text-right" : "flex-1",
       )}
     >
-      {eventText(event)}
+      {kind && people ? (
+        <>
+          {`${kind} · `}
+          <span className="inline-block max-w-full">{people}</span>
+        </>
+      ) : (
+        kind ?? people
+      )}
     </span>
   );
   return align === "end" ? (
@@ -212,8 +224,8 @@ function Statistics({ rows, names }: { rows: StatRow[]; names: Names }) {
   return (
     <div className="flex flex-col gap-4">
       <div className="flex justify-between text-small font-bold">
-        <span className="text-action">{names.home}</span>
-        <span className="text-fg">{names.away}</span>
+        <span className="break-keep [overflow-wrap:anywhere] text-action">{names.home}</span>
+        <span className="break-keep [overflow-wrap:anywhere] text-fg">{names.away}</span>
       </div>
       <dl className="flex flex-col gap-4">
         {rows.map((row) => (
@@ -252,7 +264,7 @@ function RatingCard({ name, players }: { name: string; players: PlayerRating[] }
   return (
     <section className="flex min-w-0 flex-col rounded-control bg-canvas p-3">
       <div className="flex items-baseline justify-between gap-2 pb-2">
-        <h3 className="min-w-0 text-body font-bold text-fg">{name}</h3>
+        <h3 className="min-w-0 text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h3>
         <span className="text-caption text-fg-muted" aria-hidden>평점</span>
       </div>
       {players.length ? (
@@ -263,7 +275,7 @@ function RatingCard({ name, players }: { name: string; players: PlayerRating[] }
               className="flex items-center gap-2 border-b border-line py-1.5 text-body last:border-b-0"
             >
               <PlayerPhoto src={player.photoUrl} name={player.name} size={20} />
-              <span className="min-w-0 flex-1 text-fg">{player.name}</span>
+              <span className="min-w-0 flex-1 break-keep [overflow-wrap:anywhere] text-fg">{player.name}</span>
               <span className="font-bold text-action">
                 <span className="sr-only">평점 </span>
                 {player.rating === null ? MISSING : player.rating.toFixed(1)}
