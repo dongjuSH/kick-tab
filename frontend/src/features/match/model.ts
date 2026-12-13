@@ -54,22 +54,33 @@ export function eventKind(event: Pick<MatchEvent, "type" | "detail">): EventKind
 /** "골 · 비니시우스 (도움 벨링엄)", "교체 · A → B" (A off, B on), "골 취소 · 비니시우스".
  * The team is shown by the timeline column (home left, away right), not in the text. */
 export function eventText(event: MatchEvent): string {
-  const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ");
+  const { kind, people } = eventParts(event);
+  return [kind, people].filter(Boolean).join(" · ");
+}
+
+const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" · ") || null;
+
+/**
+ * The two halves of `eventText`: the record kind ("골", "VAR · 페널티킥 인정") and the people
+ * ("A (도움 B)", "A → B"). The timeline draws them apart so a long Korean name moves to the
+ * next line as a whole instead of breaking after the kind (04 4, Figma 52:404).
+ */
+export function eventParts(event: MatchEvent): { kind: string | null; people: string | null } {
   switch (event.type) {
     case "goal": {
       const kind = GOALS[event.detail ?? ""] ?? "골";
       const assist = event.assist && kind !== "페널티킥 실축" ? ` (도움 ${event.assist})` : "";
-      return join(kind, event.player ? `${event.player}${assist}` : null);
+      return { kind, people: event.player ? `${event.player}${assist}` : null };
     }
     case "card":
-      return join(CARDS[event.detail ?? ""] ?? "카드", event.player);
+      return { kind: CARDS[event.detail ?? ""] ?? "카드", people: event.player };
     case "subst":
-      return join("교체", `${event.player ?? MISSING} → ${event.assist ?? MISSING}`);
+      return { kind: "교체", people: `${event.player ?? MISSING} → ${event.assist ?? MISSING}` };
     case "var":
-      if (event.detail === "Goal cancelled") return join(VAR["Goal cancelled"], event.player);
-      return join("VAR", VAR[event.detail ?? ""] ?? event.detail, event.player);
+      if (event.detail === "Goal cancelled") return { kind: VAR["Goal cancelled"]!, people: event.player };
+      return { kind: join("VAR", VAR[event.detail ?? ""] ?? event.detail), people: event.player };
     default:
-      return join(event.detail, event.player);
+      return { kind: event.detail, people: event.player };
   }
 }
 

@@ -347,7 +347,7 @@ apps/
 | | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 3탭(타임라인·팀 통계·라인업 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
 | | `LineupPitch.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
-| | `model.ts`, `queries.ts` | 표기 규칙, 조회 |
+| | `model.ts`, `queries.ts` | 표기 규칙(타임라인 문장 `eventText`와 종류·사람 나누기 `eventParts` — 이름 줄바꿈 ④), 조회 |
 | `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `url.ts`, `queries.ts` | 지난 경기 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |
 | `standings/` | `StandingsSection.tsx`, `StandingsTable.tsx`, `LeaguePhaseTable.tsx`, `KnockoutStage.tsx`, `PlayerRankings.tsx` | 리그 순위 화면, 리그 순위표, UEFA 리그 페이즈, 토너먼트 대진, 선수 순위 |
 | | `MainStandings.tsx`, `ChipRow.tsx`, `StageTabs.tsx` | 메인 간소 순위, 대회 칩 줄, UEFA 단계 탭 |

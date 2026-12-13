@@ -227,7 +227,7 @@ function PitchPlayer({
         <span
           aria-hidden
           className={cx(
-            "pointer-events-none absolute top-full z-10 mt-1 w-max max-w-56 rounded-control bg-fg px-2 py-1 text-center text-small text-surface shadow-lg",
+            "pointer-events-none absolute top-full z-10 mt-1 w-max max-w-56 rounded-control bg-fg px-2 py-1 text-center text-small break-keep [overflow-wrap:anywhere] text-surface shadow-lg",
             // Kept inside the pitch: edge players open towards the middle.
             entry.x < 0.3 ? "left-0" : entry.x > 0.7 ? "right-0" : "left-1/2 -translate-x-1/2",
           )}
@@ -335,7 +335,7 @@ function TeamHeader({ lineup, name, kit }: { lineup: TeamLineup; name: string; k
   return (
     <div className="flex items-center gap-2">
       <span aria-hidden className="size-2.5 shrink-0 rounded-full border lg:size-3" style={{ backgroundColor: kit.primary, borderColor: kit.border }} />
-      <h3 className="min-w-0 text-body font-bold text-fg lg:text-lead">{name}</h3>
+      <h3 className="min-w-0 text-body font-bold break-keep [overflow-wrap:anywhere] text-fg lg:text-lead">{name}</h3>
       {lineup.formation && <span className="shrink-0 text-small text-fg-secondary lg:text-body">{lineup.formation}</span>}
       <span className="ml-auto shrink-0 text-small text-fg-muted">{`감독 ${lineup.coach ?? MISSING}`}</span>
     </div>
@@ -366,7 +366,7 @@ function Substitutes({ lineup, name, facts }: { lineup: TeamLineup; name: string
   const subs = [...lineup.substitutes].sort((a, b) => Number(factsOf(b)?.played ?? false) - Number(factsOf(a)?.played ?? false));
   return (
     <section className="flex min-w-0 flex-col rounded-[12px] bg-subtle px-3 pt-3 pb-2 lg:px-4">
-      <h4 className="text-body font-bold text-fg">{`교체 명단 · ${name}`}</h4>
+      <h4 className="text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{`교체 명단 · ${name}`}</h4>
       {subs.length ? (
         <ul>
           {subs.map((player, index) => (
@@ -397,20 +397,20 @@ function Roster({
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-[12px] bg-subtle p-4">
       <div className="flex flex-col gap-1">
-        <h3 className="text-lead font-bold text-fg">{name}</h3>
+        <h3 className="text-lead font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h3>
         <p className="text-small text-action">{`선발 ${lineup.startXi.length}명 · ${lineup.formation ?? "포메이션 미제공"}`}</p>
       </div>
       <ol className="flex flex-col border-t border-line pt-2">
         {lineup.startXi.map((player, index) => (
           <li key={`${player.playerId ?? player.name}-${index}`} className="flex items-center gap-2 py-1.5 text-body">
             <span className="w-6 shrink-0 text-right text-small text-fg-muted">{player.number ?? MISSING}</span>
-            <span className="min-w-0 flex-1 text-fg">{player.name}</span>
+            <span className="min-w-0 flex-1 break-keep [overflow-wrap:anywhere] text-fg">{player.name}</span>
             <span className="shrink-0 text-small text-fg-muted">{positionText(player.position)}</span>
             {!prematch && <RatingBadge rating={rating(player)} />}
           </li>
         ))}
       </ol>
-      <div className="flex flex-col gap-1 border-t border-line pt-3 text-small text-fg-secondary">
+      <div className="flex flex-col gap-1 border-t border-line pt-3 text-small break-keep [overflow-wrap:anywhere] text-fg-secondary">
         <p>
           <span className="text-fg-muted">교체 명단 </span>
           {subs.length ? subs.join(" · ") : MISSING}

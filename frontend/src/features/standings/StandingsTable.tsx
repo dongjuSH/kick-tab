@@ -227,12 +227,12 @@ export function TeamCell({ row }: { row: TableRow }) {
           <Link
             href={`/teams/${row.team.id}`}
             prefetch={false}
-            className="line-clamp-2 max-w-full font-bold text-fg hover:text-action hover:underline xl:truncate"
+            className="line-clamp-2 max-w-full font-bold break-keep text-fg [overflow-wrap:anywhere] hover:text-action hover:underline xl:truncate"
           >
             {name}
           </Link>
         ) : (
-          <span className="line-clamp-2 max-w-full font-bold text-fg xl:truncate">{name}</span>
+          <span className="line-clamp-2 max-w-full font-bold break-keep text-fg [overflow-wrap:anywhere] xl:truncate">{name}</span>
         )}
         {row.team.detailAvailable === false && <span className="text-caption text-fg-muted">팀 상세 미제공</span>}
       </span>
