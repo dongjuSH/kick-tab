@@ -893,6 +893,16 @@ def aggregate_saves(lines: Iterable[SavesLine]) -> tuple[list[SavesTotal], set[i
     return ranked, excluded
 
 
+# Every player ranking shows at most this many (user decision 2026-11-25).
+LIST_SIZE = 20
+
+
+def shown_list(entries: list[RankedPlayer]) -> list[RankedPlayer]:
+    """The entries a ranking shows: a recorded 0 is left out (user decision 2026-11-25), then
+    the top LIST_SIZE. Shared by the rankings API and the Korean-name targets (⑥)."""
+    return [entry for entry in entries if entry.value != 0][:LIST_SIZE]
+
+
 def read_saves(session: Session, league: int, season: int) -> RankingData:
     lines = [
         SavesLine(*row)

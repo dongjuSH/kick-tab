@@ -13,12 +13,13 @@ Collection (guide §6.5):
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import datetime, timedelta
 from html import unescape
 from typing import Any
 
-from sqlalchemy import delete, func, insert, or_, select
+from sqlalchemy import delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.locks import single_flight
@@ -43,6 +44,7 @@ from app.schemas.match_detail import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
+from app.services.name_ko import player_names_ko
 from app.services.reference import managed_seasons
 
 logger = logging.getLogger(__name__)
@@ -102,6 +104,9 @@ def _event_rows(fixture_id: int, events: Iterable[dict[str, Any]]) -> list[dict[
             "team_id": (event.get("team") or {}).get("id"),
             "player_name": player.get("name"),
             "assist_name": assist.get("name"),
+            # Provider ids (⑥ 2026-12-10): the Korean name is joined by id, never by name.
+            "player_id": _int(player.get("id")),
+            "assist_id": _int(assist.get("id")),
             "type": str(event.get("type") or "").strip() or "unknown",
             "detail": event.get("detail"),
             "comments": event.get("comments"),
@@ -114,12 +119,86 @@ def _event_rows(fixture_id: int, events: Iterable[dict[str, Any]]) -> list[dict[
     return rows
 
 
+# Fields that must agree for a stored event and a provider event to be the same event.
+_EVENT_MATCH = (
+    "elapsed", "extra", "team_id", "type", "detail", "player_name", "assist_name", "comments",
+)
+_EVENT_IDS = ("player_id", "assist_id")
+
+
 def save_events(session: Session, fixture_id: int, events: Iterable[dict[str, Any]]) -> None:
-    """Replace the stored timeline of one fixture with a provider answer."""
+    """Replace a timeline, keeping known IDs on uniquely matched events with omitted IDs."""
     rows = _event_rows(fixture_id, events)
-    session.execute(delete(FixtureEvent).where(FixtureEvent.fixture_id == fixture_id))
+    removed = session.execute(
+        delete(FixtureEvent)
+        .where(FixtureEvent.fixture_id == fixture_id)
+        .returning(*(getattr(FixtureEvent, key) for key in (*_EVENT_MATCH, *_EVENT_IDS)))
+    ).mappings()
+    # DELETE RETURNING sees IDs written by a concurrent backfill before the row was removed.
+    previous = {}
+    for row in removed:
+        key = tuple(row[field] for field in _EVENT_MATCH)
+        previous[key] = None if key in previous else row
+    keys = [tuple(row[field] for field in _EVENT_MATCH) for row in rows]
+    counts = Counter(keys)
+    for row, key in zip(rows, keys, strict=True):
+        old = previous.get(key)
+        if old is None or counts[key] != 1:
+            continue
+        if any(row[field] is not None and old[field] not in (None, row[field])
+               for field in _EVENT_IDS):
+            continue
+        for field in _EVENT_IDS:
+            if row[field] is None:
+                row[field] = old[field]
     if rows:
         session.execute(insert(FixtureEvent), rows)
+
+
+def fill_event_ids(session: Session, fixture_id: int, events: list[dict[str, Any]]) -> str:
+    """Fill the empty `player_id`·`assist_id` of a stored timeline from a provider answer,
+    nothing else (Codex 2026-12-12: the backfill must not replace stored records).
+
+    Only when the answer pairs one-to-one with the stored events, in order, on _EVENT_MATCH
+    and on every id already stored. Returns 'filled' (n ids written), 'unchanged' (nothing to
+    fill), 'empty' (no events in the answer) or 'mismatch' (left as stored).
+    """
+    given = _event_rows(fixture_id, events)
+    if not given:
+        return "empty"
+    stored = session.scalars(select(FixtureEvent).where(FixtureEvent.fixture_id == fixture_id)
+                             .order_by(FixtureEvent.seq)).all()
+    if len(stored) != len(given):
+        return "mismatch"
+    for row, new in zip(stored, given, strict=True):
+        if any(getattr(row, key) != new[key] for key in _EVENT_MATCH):
+            return "mismatch"
+        for key in _EVENT_IDS:
+            if getattr(row, key) is not None and getattr(row, key) != new[key]:
+                return "mismatch"
+    # Each id is written by a conditional update that checks the event, the empty id and the
+    # other id (empty or the answer's) again, so a timeline another job changed after the
+    # comparison above is never given another player's id (Codex 2026-12-12, twice).
+    filled = 0
+    for row, new in zip(stored, given, strict=True):
+        for key in _EVENT_IDS:
+            if getattr(row, key) is not None or new[key] is None:
+                continue
+            column = getattr(FixtureEvent, key)
+            other_key = "assist_id" if key == "player_id" else "player_id"
+            other = getattr(FixtureEvent, other_key)
+            same = [getattr(FixtureEvent, k).is_not_distinct_from(new[k]) for k in _EVENT_MATCH]
+            same.append(or_(other.is_(None), other.is_not_distinct_from(new[other_key])))
+            filled += session.execute(
+                update(FixtureEvent)
+                .where(FixtureEvent.fixture_id == fixture_id, FixtureEvent.seq == row.seq,
+                       column.is_(None), *same)
+                .values({key: new[key]})
+                .execution_options(synchronize_session=False)
+            ).rowcount
+    for row in stored:
+        session.expire(row)
+    return "filled" if filled else "unchanged"
 
 
 def store_fixture_records(
@@ -414,7 +493,7 @@ def _statistics(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[StatRow]
 
 def _name(value: Any) -> str | None:
     """Provider name as given, with HTML entities decoded ("O&apos;Reilly" -> "O'Reilly").
-    Names are shown in the provider's English; nothing is translated (MAT-004)."""
+    The Korean name of ⑥ replaces it by provider id in `read_records`."""
     if not isinstance(value, str) or not value.strip():
         return None
     return unescape(value).strip()
@@ -550,6 +629,11 @@ def _prematch_lineup_status(
     return empty
 
 
+def _korean_player(player, korean: dict[int, str]):
+    name = korean.get(player.player_id) if player.player_id else None
+    return player.model_copy(update={"name": name}) if name else player
+
+
 def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, datetime | None]:
     row = session.get(FixtureDetail, fixture.id)
     fetched = row is not None and row.fetched_at is not None
@@ -558,6 +642,29 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
               and (fixture.status in BEFORE_KICKOFF or row.fetched_status != "scheduled"))
     empty = _empty_status(fixture, full_fetched, failed)
 
+    rows = list(session.scalars(
+        select(FixtureEvent)
+        .where(FixtureEvent.fixture_id == fixture.id)
+        .order_by(FixtureEvent.seq)
+    ))
+    stats = _statistics(fixture, row.statistics or []) if fetched else []
+    lineups = _lineups(fixture, row.lineups or []) if fetched else []
+    ratings = _ratings(fixture, row.players or []) if fetched else []
+    # Korean names by provider id (⑥): a player without a shown Korean name keeps the
+    # provider name; a timeline row without an id (provider gave none) too.
+    korean = player_names_ko(session, [
+        *(e.player_id for e in rows), *(e.assist_id for e in rows),
+        *(p.player_id for t in lineups for p in (*t.start_xi, *t.substitutes)),
+        *(p.player_id for p in ratings),
+    ])
+    lineups = [
+        t.model_copy(update={
+            "start_xi": [_korean_player(p, korean) for p in t.start_xi],
+            "substitutes": [_korean_player(p, korean) for p in t.substitutes],
+        })
+        for t in lineups
+    ]
+    ratings = [_korean_player(p, korean) for p in ratings]
     events = [
         MatchEvent(
             elapsed=e.elapsed,
@@ -565,14 +672,10 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
             side=_side(fixture, e.team_id),
             type=EVENT_TYPES.get(e.type.casefold(), "other"),
             detail=e.detail,
-            player=_name(e.player_name),
-            assist=_name(e.assist_name),
+            player=korean.get(e.player_id) or _name(e.player_name),
+            assist=korean.get(e.assist_id) or _name(e.assist_name),
         )
-        for e in session.scalars(
-            select(FixtureEvent)
-            .where(FixtureEvent.fixture_id == fixture.id)
-            .order_by(FixtureEvent.seq)
-        )
+        for e in rows
     ]
     if events or (fixture.status == "live" and full_fetched):
         # A live match without events yet has an empty but valid timeline.
@@ -580,9 +683,6 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
     else:
         events_block = EventsBlock(status=empty, data=None)
 
-    stats = _statistics(fixture, row.statistics or []) if fetched else []
-    lineups = _lineups(fixture, row.lineups or []) if fetched else []
-    ratings = _ratings(fixture, row.players or []) if fetched else []
     has_rating = any(p.rating is not None for p in ratings)
     records = MatchRecords(
         events=events_block,

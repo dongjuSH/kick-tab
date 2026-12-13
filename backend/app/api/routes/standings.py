@@ -41,6 +41,7 @@ from app.services.fixtures import _score
 from app.services.images import player_image
 from app.services.knockouts import Slot, Tie, build_stage
 from app.services.match_status import map_status
+from app.services.name_ko import player_names_ko
 from app.services.reference import DetailLookup, competition_ref, team_detail_lookup, team_ref
 from app.services.results import season_coverage, season_item
 from app.services.standings import (
@@ -54,6 +55,7 @@ from app.services.standings import (
     read_standings,
     read_top_list,
     recent_matches,
+    shown_list,
     sync_state,
     table_complete,
 )
@@ -70,7 +72,6 @@ NO_SEASON_DATA = "선택한 시즌에는 이 리그의 순위 데이터가 없�
 STANDINGS_NOT_COLLECTED = "리그 순위를 아직 불러오지 못했습니다. 잠시 후 다시 확인해 주세요."
 RANKING_NOT_COLLECTED = "선수 순위를 아직 불러오지 못했습니다. 잠시 후 다시 확인해 주세요."
 SUMMARY_ROWS = 6
-LIST_SIZE = 20
 
 
 def _league(
@@ -104,7 +105,7 @@ def _row(s: Standing, team: Team, lookup: DetailLookup) -> StandingRow:
 
 
 def _name(team: Team) -> TeamName:
-    return TeamName(id=team.id, name_ko=team.name_ko, name_en=team.name_en)
+    return TeamName(id=team.id, name_ko=team.korean_name, name_en=team.name_en)
 
 
 def _recent(match: RecentMatch, competition: str) -> RecentMatchItem:
@@ -208,14 +209,15 @@ def read_standings_summary(db: Db) -> StandingsSummaryResponse:
     )
 
 
-def _item(entry: RankedPlayer, lookup: DetailLookup) -> PlayerRankItem:
+def _item(entry: RankedPlayer, lookup: DetailLookup, korean: dict[int, str]) -> PlayerRankItem:
     return PlayerRankItem(
         rank=entry.rank,
         tied=entry.tied,
         player=PlayerRef(
             id=entry.player.id,
-            # Provider names may carry HTML entities ("O&apos;Reilly"): shown decoded.
-            name=display_text(entry.player.name) or entry.player.name,
+            # The Korean name (⑥) when shown, else the provider name decoded ("O&apos;Reilly").
+            name=korean.get(entry.player.id)
+            or display_text(entry.player.name) or entry.player.name,
             photo_url=player_image(entry.player.id),
         ),
         team=team_ref(entry.team, lookup) if entry.team is not None else None,
@@ -253,17 +255,17 @@ def read_player_rankings(
     # player with second yellows only, a keeper who never played — are left out). It sits at
     # the end of every list, so the others keep their ranks. A missing value (null) is not 0
     # and stays, shown as "—".
-    entries = [entry for entry in entries if entry.value != 0]
     # Every list shows at most the top LIST_SIZE (user decision 2026-11-25): the provider's
     # four lists are 20 long, and saves are cut to the same length. Saves ranks and "공동" are
     # computed over all keepers first, so a tie at the cut is still shown correctly.
-    entries = entries[:LIST_SIZE]
+    entries = shown_list(entries)
+    korean = player_names_ko(db, (entry.player.id for entry in entries))
     return PlayerRankingsResponse(
         data=PlayerRankings(
             type=type,
             league=competition_ref(competition),
             season=season_item(season),
-            items=[_item(entry, lookup) for entry in entries],
+            items=[_item(entry, lookup, korean) for entry in entries],
             excluded=excluded,
         ),
         meta=StandingsMeta(updated_at=state.synced_at, refresh_failed=state.refresh_failed),

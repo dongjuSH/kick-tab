@@ -8,6 +8,7 @@ import pytest
 from app.core.kst import KST
 from app.models.fixture import Fixture
 from app.models.team_detail import TeamSync, Transfer
+from app.services.name_ko import parse_profile
 from app.services.standings import IncompleteData
 from app.services.team_detail import (
     NO_COACH,
@@ -21,7 +22,6 @@ from app.services.team_detail import (
     last_refresh_day,
     match_result,
     merge_transfers,
-    parse_profile_nationality,
     parse_squad,
     parse_statistics,
     parse_team_players,
@@ -490,9 +490,9 @@ def test_match_result_uses_the_shoot_out_for_level_matches():
 
 
 def test_profile_nationality_stays_missing_when_the_profile_has_none():
-    assert parse_profile_nationality([{"player": {"id": 5, "nationality": None}}], 5) is None
+    assert parse_profile([{"player": {"id": 5, "nationality": None}}], 5)["nationality"] is None
     found = [{"player": {"id": 5, "nationality": "France"}}]
-    assert parse_profile_nationality(found, 5) == "France"
-    assert parse_profile_nationality([], 5) is None  # no profile: checked once
+    assert parse_profile(found, 5)["nationality"] == "France"
+    assert parse_profile([], 5) is None  # no profile: checked once
     with pytest.raises(IncompleteData):  # another player's answer: asked again
-        parse_profile_nationality([{"player": {"id": 6, "nationality": "Spain"}}], 5)
+        parse_profile([{"player": {"id": 6, "nationality": "Spain"}}], 5)

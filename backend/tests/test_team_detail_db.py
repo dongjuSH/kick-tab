@@ -276,19 +276,21 @@ def test_transfer_halves_and_the_not_started_second_half(client):
         for move in row["moves"]:
             assert "2026-06-01" <= move["transferDate"] <= "2026-12-31"
     # One row per player and half; D-08-6 still merges repeated entries (Stones: one move).
-    names = [r["playerName"] for r in rows]
-    assert len(names) == len(set(names))
-    stones = next(r for r in rows if r["playerName"] == "J. Stones")
+    # Rows are found by player id: the shown name may be the Korean one (⑥ 2026-12-12).
+    ids = [r["playerId"] for r in rows]
+    assert len(ids) == len(set(ids))
+    stones = next(r for r in rows if r["playerId"] == 626)  # J. Stones
     assert len(stones["moves"]) == 1
     # Akanji: back from loan and sold to Inter — one row, both moves kept, oldest first.
-    akanji = next(r for r in rows if r["playerName"] == "M. Akanji")
+    akanji = next(r for r in rows if r["playerId"] == 5)  # M. Akanji
     assert [(m["direction"], m["type"]) for m in akanji["moves"]] == [
         ("in", "Return from loan"), ("out", "Transfer"),
     ]
     assert akanji in first["departures"]  # listed where he ended up
-    shown = {r["playerName"] for r in [*first["arrivals"], *first["departures"]]}
-    # Departures not in the squad stay shown (they played here); so does the new signing.
-    assert {"M. Akanji", "C. Echeverri", "Rodri", "Bernardo Silva", "E. Anderson"} <= shown
+    shown = {r["playerId"] for r in [*first["arrivals"], *first["departures"]]}
+    # Departures not in the squad stay shown (they played here); so does the new signing:
+    # Akanji, Echeverri, Rodri, Bernardo Silva, E. Anderson.
+    assert {5, 414385, 44, 636, 138908} <= shown
     last = client.get(f"/api/v1/teams/{CITY}/transfers?season=2025").json()["data"]
     assert [h["state"] for h in last["halves"]] == ["open", "open"]
     assert (last["halves"][1]["label"], last["halves"][1]["period"]) == (
