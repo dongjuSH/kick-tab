@@ -67,7 +67,11 @@ def seed_api_quota(ctx: JobContext) -> None:
             raise _not_reconciled(
                 f"provider limit {limit} is below the budget {settings.api_football_daily_budget}"
             )
-        result = quota.reconcile(day, used, before)
+        ctx.guard()
+        if ctx.guard_write is None:
+            result = quota.reconcile(day, used, before)
+        else:
+            result = quota.reconcile(day, used, before, guard_write=ctx.guard_write)
     except QuotaUnavailable as exc:
         raise _not_reconciled(str(exc)) from None
     if result.stored < used:

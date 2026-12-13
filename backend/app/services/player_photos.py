@@ -24,7 +24,7 @@ import html
 import re
 import time
 import unicodedata
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Any
@@ -504,11 +504,13 @@ class Wikimedia:
             headers={"User-Agent": USER_AGENT}, timeout=60.0, transport=transport
         )
         self.requests = 0
+        self.before_request: Callable[[], None] = lambda: None
 
     def close(self) -> None:
         self._client.close()
 
     def _send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        self.before_request()
         self.requests += 1
         try:
             response = self._client.request(method, url, **kwargs)

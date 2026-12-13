@@ -629,6 +629,7 @@ def gemini_generate(
     call: Callable[..., tuple[LlmSelection, dict[str, Any]]] = generate_structured,
     clock: Callable[[], float] = monotonic,
     sleep: Callable[[float], None] = sleep,
+    before_request: Callable[[], None] | None = None,
 ) -> tuple[LlmSelection, dict[str, Any]]:
     """The configured model within `timeout_seconds` (the attempt's time left), asked again
     after transient errors at the fixed slots above. The raw JSON carries `model`."""
@@ -649,6 +650,8 @@ def gemini_generate(
                     model, failures[-1], sent + 1, wait,
                 )
             sleep(wait)
+        if before_request is not None:
+            before_request()
         sent += 1
         try:
             answer, raw = call(

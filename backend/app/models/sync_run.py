@@ -29,6 +29,8 @@ class SyncRun(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Refreshed about once a minute while the job runs (0029); see app/sync/runner.py.
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     status: Mapped[str] = mapped_column(Text, nullable=False)
     api_requests: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     error_summary: Mapped[str | None] = mapped_column(Text)

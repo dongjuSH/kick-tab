@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Protocol
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.config import settings
@@ -103,7 +103,10 @@ class Quota(Protocol):
     def total(self, day: date) -> int:
         """The day's total so far (0 when nothing was counted)."""
 
-    def reconcile(self, day: date, provider_used: int, before: int) -> "Reconciled":
+    def reconcile(
+        self, day: date, provider_used: int, before: int,
+        *, guard_write: Callable[[Connection | None], None] | None = None,
+    ) -> "Reconciled":
         """Add use the provider counted beyond ours: `before` is the day's total read just
         before the provider was asked. Adds max(0, provider_used - before) to the total as it
         is now, so reservations made while waiting for the answer are kept. Raises
@@ -162,8 +165,13 @@ class MemoryQuota:
             return self._now()
         return datetime.combine(self.today(), datetime.min.time(), UTC) + timedelta(hours=12)
 
-    def reconcile(self, day: date, provider_used: int, before: int) -> Reconciled:
+    def reconcile(
+        self, day: date, provider_used: int, before: int,
+        *, guard_write: Callable[[Connection | None], None] | None = None,
+    ) -> Reconciled:
         with self._lock:
+            if guard_write is not None:
+                guard_write(None)
             key = (day, "total")
             current = self.used.get(key, 0)
             added = max(0, provider_used - before)
@@ -328,7 +336,10 @@ class DbQuota:
                 )
             return day, reason
 
-    def reconcile(self, day: date, provider_used: int, before: int) -> Reconciled:
+    def reconcile(
+        self, day: date, provider_used: int, before: int,
+        *, guard_write: Callable[[Connection | None], None] | None = None,
+    ) -> Reconciled:
         try:
             with self._engine_factory().begin() as conn:
                 conn.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
@@ -355,6 +366,8 @@ class DbQuota:
                          "WHERE day = :day AND bucket = 'total' RETURNING used"),
                     {"day": day, "added": added, "n": provider_used},
                 ).scalar_one()
+                if guard_write is not None:
+                    guard_write(conn)
         except SQLAlchemyError as exc:
             raise QuotaUnavailable(f"API-Football budget reconcile: {type(exc).__name__}") from None
         return Reconciled(current, added, stored)

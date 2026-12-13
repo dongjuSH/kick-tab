@@ -458,6 +458,7 @@ def sync_news(ctx: JobContext) -> None:
                     break
                 before = client.request_count
                 try:
+                    ctx.guard()
                     items = client.search(query)
                     break
                 except BraveNewsTransient as exc:

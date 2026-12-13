@@ -36,7 +36,7 @@ def test_models_match_guide_tables():
     assert "ip" not in {c.name for c in Feedback.__table__.c}
     assert {c.name for c in SyncRun.__table__.c} == {
         "id", "job", "params", "started_at", "finished_at", "status", "api_requests",
-        "error_summary",
+        "error_summary", "heartbeat_at",
     }
 
 
