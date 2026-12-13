@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from app.config import settings
 from app.sync import jobs  # noqa: F401  (registers feature jobs)
 from app.sync.registry import JOBS
-from app.sync.runner import run_job
+from app.sync.runner import recover_interrupted_runs, run_job
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +96,17 @@ def build_scheduler(*, news_only: bool = False) -> BackgroundScheduler:
 def start_scheduler() -> BackgroundScheduler | None:
     if not (settings.scheduler_enabled or settings.news_scheduler_enabled):
         return None
+    # Before any job starts here: rows a stopped process left 'running' become failed.
+    try:
+        recovered = recover_interrupted_runs()
+    except Exception as exc:  # noqa: BLE001 - startup must not fail on the clean-up
+        logger.warning("Startup run recovery skipped: %s", type(exc).__name__)
+    else:
+        logger.info(
+            "Startup run recovery: %d interrupted run(s) marked failed%s",
+            len(recovered),
+            f" ({', '.join(map(str, recovered))})" if recovered else "",
+        )
     scheduler = build_scheduler(news_only=not settings.scheduler_enabled)
     scheduler.start()
     logger.info("Sync scheduler started with %d job(s)", len(scheduler.get_jobs()))
