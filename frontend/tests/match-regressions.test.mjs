@@ -274,6 +274,24 @@ test("timeline text splits into kind and people so a long name wraps as a whole 
   assert.deepEqual(parts(ev("card", "Yellow Card", { player: null })), { kind: "경고", people: null });
 });
 
+test("timeline keeps a name given without a kind and a kind given without a name (Codex N1)", () => {
+  const h = hooks();
+  const withEvents = { ...records, events: { status: "available", data: [
+    { elapsed: 20, extra: null, side: "home", type: "other", detail: "", player: "브루누 페르난드스", assist: null },
+    { elapsed: 30, extra: null, side: "away", type: "card", detail: "Yellow Card", player: null, assist: null },
+  ] } };
+  const load = loader({ ...leaves, react: h.react,
+    "@tanstack/react-query": { useQuery: () => ({ data: { data: withEvents, meta: { updatedAt: null } }, refetch() {} }) },
+    "./queries": { matchRecordsQuery: () => ({}) },
+  });
+  const { MatchRecords } = load("@/features/match/MatchRecords");
+  const { html } = h.render(MatchRecords, { info: info("finished"), tab: "timeline", onTab() {} });
+  const visible = html.replace(/<span class="sr-only">[^<]*<\/span>/g, "");
+  assert.match(visible, />브루누 페르난드스</);
+  assert.match(visible, />경고</);
+  assert.doesNotMatch(visible, /inline-block/); // nothing to split in either row
+});
+
 test("timeline puts home events left, away right, unknown-team events in the middle (MAT-002)", () => {
   const h = hooks();
   const withEvents = { ...records, events: { status: "available", data: [
