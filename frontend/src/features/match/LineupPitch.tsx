@@ -218,7 +218,7 @@ function PitchPlayer({
         <Shirt kit={kit} number={player.number} />
         <span aria-hidden className="flex w-full flex-col items-center gap-0.5">
           {!prematch && <RatingBadge rating={rating} />}
-          <span className="line-clamp-2 w-full text-center text-small leading-4 font-medium break-words text-white">
+          <span className="line-clamp-2 w-full text-center text-small leading-4 font-medium break-words break-keep text-white">
             {player.name}
           </span>
         </span>

@@ -1453,3 +1453,28 @@ def test_kickoff_overlap_is_bounded_not_claimed_as_cross_job_deduplication(sessi
     assert BASE_ID + 76 not in prematch_lineup_targets(
         session, kickoff + timedelta(minutes=2, seconds=30, microseconds=1),
     )
+
+
+def test_named_finished_matches_are_read_again_by_hand_outside_the_window(session, monkeypatch):
+    finished = session.scalar(select(Fixture.id).where(
+        Fixture.status == "finished",
+        Fixture.kickoff_at < datetime.now(UTC) - timedelta(days=30)).limit(1))
+    scheduled = session.scalar(select(Fixture.id).where(Fixture.status == "scheduled").limit(1))
+    if finished is None or scheduled is None:
+        pytest.skip("needs an old finished and a scheduled match")
+    params = {"fixtures": f"{finished},{scheduled}"}
+    assert fixture_jobs._final_records_precheck(session, params)
+    asked = []
+    monkeypatch.setattr(fixture_jobs, "store_fixture_records",
+                        lambda _s, items, _now: {i["fixture"]["id"] for i in items})
+
+    class Client:
+        def get(self, path, query):
+            asked.append(query["ids"])
+            return type("R", (), {"response": [{"fixture": {"id": finished}}]})()
+
+    monkeypatch.setattr(JobContext, "api_football", lambda *args: Client())
+    fixture_jobs.sync_final_records(JobContext(session=session, params=params))
+    assert asked == [str(finished)]  # the scheduled match is not read
+    with pytest.raises(ValueError):
+        fixture_jobs.sync_final_records(JobContext(session=session, params={"fixtures": "0"}))
