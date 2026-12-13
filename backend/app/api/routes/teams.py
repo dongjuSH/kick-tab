@@ -425,6 +425,8 @@ def read_team_transfers(
                 id=r.counterpart_id,
                 name=(
                     known.get(r.counterpart_id) if r.counterpart_id in known
+                    else None if detail.counterpart_is_the_player(
+                        r.counterpart_id, r.counterpart_name, r.player_name)
                     else detail.display_text(r.counterpart_name)
                 ),
             ),

@@ -30,6 +30,7 @@ cannot be confirmed MEMBERSHIP_UNKNOWN (never "relegated").
 import html
 import json
 import re
+import unicodedata
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -120,6 +121,24 @@ def display_text(value: str | None) -> str | None:
     """Provider names sometimes carry HTML entities ("O&apos;Reilly"): shown decoded. The
     stored value is left as given."""
     return html.unescape(value) if value else value
+
+
+def _name_words(value: str | None) -> set[str]:
+    plain = unicodedata.normalize("NFKD", html.unescape(value or "").lower())
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
+    return {w for w in re.split(r"[^a-z0-9]+", plain) if len(w) > 1}
+
+
+def counterpart_is_the_player(
+    counterpart_id: int | None, counterpart_name: str | None, player_name: str | None
+) -> bool:
+    """The provider puts the player's own name in the club slot of moves without a club
+    (free agent, end of career: 'Williams Rhys' for R. Williams, 411 rows on 2026-12-13).
+    Such a counterpart is no club: shown as unknown. Only when no club id is given."""
+    if counterpart_id is not None:
+        return False
+    club, player = _name_words(counterpart_name), _name_words(player_name)
+    return bool(club and player and club & player)
 
 
 def season_of(day: date) -> tuple[int, int]:
