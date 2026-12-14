@@ -41,7 +41,7 @@ export function MainNews() {
   return (
     <section
       aria-labelledby="news-title"
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       <h2 id="news-title" className="text-subtitle font-bold">주요 뉴스</h2>
       {/* As wide as the cards below (2026-12-04 사용자 검수); the outline is drawn inside the

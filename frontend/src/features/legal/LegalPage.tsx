@@ -132,7 +132,7 @@ export async function LegalPage({ document }: { document: LegalDocumentId }) {
   if (!published && process.env.NODE_ENV === "production") notFound();
   const blocks = await loadBlocks(source);
   return (
-    <div className="kt-container flex-1 py-6 lg:py-10">
+    <div className="kt-container kt-page-y flex-1">
       <article className="mx-auto flex max-w-[800px] flex-col gap-3 text-body text-fg-secondary">
         <h1 className="text-title font-bold text-fg lg:text-heading">{title}</h1>
         {published ? null : (

@@ -9,7 +9,7 @@ import { dataStatus } from "@/features/standings/model";
 import type { MatchSummary } from "@/lib/api/types";
 import { teamFixturesQuery } from "./queries";
 
-export const AREA = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
+export const AREA = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad";
 
 /**
  * TEAM-003 (Figma 52:1353): up to three upcoming matches (live first) and the last five

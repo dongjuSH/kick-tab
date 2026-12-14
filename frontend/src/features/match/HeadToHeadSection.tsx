@@ -14,7 +14,7 @@ import { formItems } from "./model";
 import { PrematchLineup } from "./PrematchLineup";
 import { headToHeadQuery } from "./queries";
 
-const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
+const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad";
 
 /** Score from this match's point of view: this match's home team first. */
 function score(meeting: PastMeeting): string {
@@ -87,7 +87,7 @@ export function HeadToHeadSection({ info }: { info: MatchInfo }) {
     // PC (Figma 63:1909): head-to-head and the official lineup on the left, recent form on
     // the right, sticky while the left column scrolls. Mobile (63:2116): head-to-head, form,
     // lineup. A postponed match has no lineup collection (04 8).
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,444px)] lg:gap-6">
+    <div className="grid items-start kt-section-gap lg:grid-cols-[minmax(0,1fr)_minmax(0,444px)]">
       <section className={cx(CARD, "lg:col-start-1 lg:row-start-1")} aria-labelledby="h2h-title">
         <div className="flex flex-col gap-1">
           <h2 id="h2h-title" className="text-subtitle font-bold">상대 전적</h2>

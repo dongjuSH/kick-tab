@@ -55,7 +55,7 @@ export function SeasonRecords({
   onHalf: (value: HalfChoice) => void;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-4 lg:gap-6">
+    <div className="flex min-w-0 flex-col kt-section-gap">
       <section aria-labelledby="team-season" className={AREA}>
         <h2 id="team-season" className="text-title font-bold">시즌 기록</h2>
         <SeasonSwitch value={statsSeason} onChange={onStatsSeason} label="시즌 기록 시즌" />

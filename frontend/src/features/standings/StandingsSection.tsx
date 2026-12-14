@@ -96,7 +96,7 @@ export function StandingsSection() {
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4 lg:p-6">
+    <div className="flex flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad">
       {seasons.data ? (
         <SeasonSelect seasons={seasons.data} value={seasonValue} onChange={(season) => params.select({ season })} />
       ) : seasons.isError ? (

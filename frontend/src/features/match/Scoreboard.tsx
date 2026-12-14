@@ -96,7 +96,7 @@ export function Scoreboard({
   const stale = updatedAt !== null && Math.max(clock, checkedAt) - Date.parse(updatedAt) > STALE_LIVE_MS;
 
   return (
-    <section className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6">
+    <section className="flex flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad">
       {heading}
       <div className="flex flex-wrap items-center justify-center gap-2">
         <Badge size="caption">{competitionName(match.competition)}</Badge>

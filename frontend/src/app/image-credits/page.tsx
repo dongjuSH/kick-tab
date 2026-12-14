@@ -23,7 +23,7 @@ export async function generateMetadata({ searchParams }: PageProps<"/image-credi
  */
 export default function ImageCreditsPage() {
   return (
-    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
+    <div className="kt-container kt-page-y flex-1">
       <Suspense fallback={<SectionSkeleton />}>
         <ImageCreditsSection />
       </Suspense>

@@ -38,7 +38,7 @@ export function ListSkeleton() {
 /** The section's frame with a list placeholder: Suspense fallback and pre-hydration render. */
 export function SectionSkeleton() {
   return (
-    <div className="rounded-card border border-line bg-surface p-4 lg:p-6">
+    <div className="rounded-card border border-line bg-surface kt-card-pad">
       <ListSkeleton />
     </div>
   );
@@ -378,7 +378,7 @@ export function ScheduleSection() {
   return (
     <section
       aria-labelledby="schedule-title"
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       {/* Figma 835:22626 / 835:23093: the calendar button at the title row's right end. */}
       <div className="flex min-h-11 items-center gap-2">

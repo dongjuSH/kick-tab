@@ -5,7 +5,7 @@ function Box({ title, lines }: { title: string; lines: (string | null)[] }) {
   return (
     <section
       role="status"
-      className="flex flex-col gap-2 rounded-card bg-warning-bg p-4 text-warning lg:p-6"
+      className="flex flex-col gap-2 rounded-card bg-warning-bg kt-card-pad text-warning"
     >
       <h2 className="text-lead font-bold">{title}</h2>
       {lines.filter(Boolean).map((line, index) => (

@@ -47,8 +47,8 @@ export function MyPage() {
   }
 
   return (
-    <div className="flex flex-col gap-4 lg:grid lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
-      <div className="flex min-w-0 flex-col gap-4 lg:gap-6">
+    <div className="flex flex-col kt-section-gap lg:grid lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className="flex min-w-0 flex-col kt-section-gap">
         <FavoriteTeams />
         <MyReviews />
       </div>

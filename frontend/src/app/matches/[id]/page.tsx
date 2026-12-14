@@ -27,7 +27,7 @@ export async function generateMetadata({ params }: PageProps<"/matches/[id]">): 
 
 function Fallback() {
   return (
-    <div className="flex flex-col items-center gap-4 rounded-card border border-line bg-surface p-6" aria-busy>
+    <div className="flex flex-col items-center gap-4 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
       <Skeleton className="h-6 w-40" />
       <Skeleton className="h-12 w-72" />
       <Skeleton className="h-4 w-48" />
@@ -61,7 +61,7 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
  */
 export default function MatchPage({ params }: PageProps<"/matches/[id]">) {
   return (
-    <div className="kt-container flex flex-1 flex-col gap-6 py-4 lg:pt-8 lg:pb-12">
+    <div className="kt-container kt-page-y kt-section-gap flex flex-1 flex-col">
       <Suspense fallback={<Fallback />}>
         <Detail params={params} />
       </Suspense>

@@ -38,7 +38,7 @@ function BackLink() {
           router.back();
         }
       }}
-      className="self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg"
+      className="kt-back-link self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg"
     >
       ‹ 경기 목록으로
     </Link>
@@ -106,7 +106,7 @@ export function MatchDetail({ id }: { id: number }) {
       );
     }
     return (
-      <div className="rounded-card border border-line bg-surface p-4 lg:p-6">
+      <div className="rounded-card border border-line bg-surface kt-card-pad">
         <DataState
           status={query.isPending ? "loading" : "error"}
           error={query.error}
@@ -149,7 +149,7 @@ export function MatchDetail({ id }: { id: number }) {
       )}
       <StatusNotice info={info} />
       {!hydrated && (areas.headToHead || areas.records || areas.reviews) && (
-        <div className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4 lg:p-6" aria-busy>
+        <div className="flex flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
           <Skeleton className="h-6 w-32" />
           <Skeleton className="h-24 w-full" />
           <span className="sr-only">불러오는 중</span>
@@ -161,7 +161,7 @@ export function MatchDetail({ id }: { id: number }) {
       {hydrated && (areas.records || areas.reviews) && (
       <div
         className={cx(
-          "grid items-start gap-4 lg:gap-6",
+          "grid items-start kt-section-gap",
           areas.reviewsBeside && "lg:grid-cols-[minmax(0,1fr)_minmax(0,384px)]",
         )}
       >

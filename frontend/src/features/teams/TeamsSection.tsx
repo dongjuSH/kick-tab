@@ -133,7 +133,7 @@ export function TeamsSection() {
   return (
     <section
       aria-label="팀 목록"
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       {/* One row that scrolls sideways on a narrow screen (no wrap, no page scroll). */}
       <ChipRow

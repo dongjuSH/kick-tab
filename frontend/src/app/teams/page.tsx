@@ -24,7 +24,7 @@ export async function generateMetadata({ searchParams }: PageProps<"/teams">): P
  */
 export default function TeamsPage() {
   return (
-    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
+    <div className="kt-container kt-page-y flex-1">
       <h1 className="sr-only">팀 탐색</h1>
       <Suspense fallback={<SectionSkeleton />}>
         <TeamsSection />
