@@ -49,7 +49,9 @@ export function SiteHeader() {
               <HeaderAuth layout="desktop" />
             </Suspense>
           </div>
-          <div className="lg:hidden">
+          {/* Mobile (Figma 49:572, 2026-12-14): theme button left of the menu button. */}
+          <div className="flex items-center lg:hidden">
+            <ThemeToggle />
             <Suspense fallback={<span className="block size-11" />}>
               <MobileMenu />
             </Suspense>
