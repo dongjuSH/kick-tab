@@ -41,6 +41,7 @@ from app.models.user import (
     TermsAgreement,
     User,
 )
+from app.models.video import VideoCandidate, VideoChannel
 
 __all__ = [
     "ApiQuotaDay",
@@ -85,6 +86,8 @@ __all__ = [
     "TeamSync",
     "Top5Attempt",
     "Transfer",
+    "VideoCandidate",
+    "VideoChannel",
     "Top5Publication",
     "Top5Week",
     "WeeklyTopMatch",

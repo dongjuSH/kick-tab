@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.auth import MaybeMember, Member
 from app.api.errors import ApiError
+from app.config import settings
 from app.db.session import get_db
 from app.models.fixture import Fixture
 from app.models.reference import Competition, Team
@@ -23,6 +24,8 @@ from app.schemas.match_detail import (
     MatchInfo,
     MatchInfoResponse,
     MatchRecordsResponse,
+    MatchVideoData,
+    MatchVideoResponse,
     ReviewListResponse,
     ReviewResponse,
     ReviewWrite,
@@ -32,8 +35,10 @@ from app.seed.competitions import season_label
 from app.services.fixtures import to_summary
 from app.services.head_to_head import ensure_form, ensure_meetings, read_head_to_head
 from app.services.match_detail import BEFORE_KICKOFF, ensure_records, read_records
+from app.services.match_videos import video_tab_open
 from app.services.reference import team_detail_lookup
 from app.services.reviews import ReviewSort, create_review, list_reviews, review_open
+from app.services.video_read import published_video
 
 router = APIRouter(prefix="/fixtures", tags=["matches"])
 Db = Annotated[Session, Depends(get_db)]
@@ -66,6 +71,9 @@ def read_match(db: Db, fixture_id: FixtureId) -> MatchInfoResponse:
             status_code=fixture.status_short_raw,
             reviews_available=review_open(fixture),
             head_to_head_available=fixture.status in BEFORE_KICKOFF,
+            video_available=video_tab_open(
+                fixture.status, fixture.finish_type, settings.video_links_enabled
+            ),
         ),
         meta=UpdatedMeta(updated_at=fixture.synced_at),
     )
@@ -78,6 +86,16 @@ def read_match_records(db: Db, fixture_id: FixtureId) -> MatchRecordsResponse:
     ensure_records(db, fixture, datetime.now(UTC), view_client)
     records, fetched_at = read_records(db, _fixture(db, fixture_id))
     return MatchRecordsResponse(data=records, meta=UpdatedMeta(updated_at=fetched_at))
+
+
+@router.get("/{fixture_id}/video")
+def read_match_video(db: Db, fixture_id: FixtureId) -> MatchVideoResponse:
+    """Official match video (2026-12-14): stored links only, no request to YouTube. 404 while
+    the video switch is off or the match has no video tab (not a normal finish)."""
+    fixture = _fixture(db, fixture_id)
+    if not video_tab_open(fixture.status, fixture.finish_type, settings.video_links_enabled):
+        raise ApiError(404, "NOT_FOUND", "이 경기는 영상을 제공하지 않습니다.")
+    return MatchVideoResponse(data=MatchVideoData(video=published_video(db, fixture.id)))
 
 
 @router.get("/{fixture_id}/head-to-head")

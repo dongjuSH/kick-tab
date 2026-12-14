@@ -50,10 +50,11 @@ function isRecordTab(value: string | null): value is RecordTab {
 }
 
 /** `?tab=` to a record tab. The old ratings tab (before 2026-12-06) opens the lineup tab,
- * where the ratings now are; anything else opens the timeline. */
-export function recordTabOf(value: string | null): RecordTab {
+ * where the ratings now are; anything else is no choice (null): the records then open the
+ * lineup when provided, otherwise the timeline (2026-12-14). */
+export function recordTabOf(value: string | null): RecordTab | null {
   if (value === "ratings") return "lineups";
-  return isRecordTab(value) ? value : "timeline";
+  return isRecordTab(value) ? value : null;
 }
 
 /**
@@ -171,7 +172,8 @@ export function MatchDetail({ id }: { id: number }) {
               info={info}
               infoUpdatedAt={query.dataUpdatedAt}
               tab={tab}
-              onTab={(value) => setParam("tab", value, "timeline")}
+              // The default depends on the records, so a chosen tab always stays in the URL.
+              onTab={(value) => setParam("tab", value, "")}
             />
           </div>
         )}

@@ -392,7 +392,7 @@ test("without a lineup the lineup tab keeps the ratings by team, missing as a da
   const { MatchRecords } = load("@/features/match/MatchRecords");
   // The ratings tab is gone (three tabs): ratings show in the lineup tab, under its state.
   const { html } = h.render(MatchRecords, { info: info("finished"), tab: "lineups", onTab() {} });
-  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]), ["타임라인", "팀 통계", "라인업"]);
+  assert.deepEqual([...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]), ["라인업", "타임라인", "팀 통계"]);
   assert.match(html, /공식 라인업을 기다리고 있습니다/);
   const cards = html.match(/<section class="flex min-w-0 flex-col rounded-control[\s\S]*?<\/section>/g) ?? [];
   assert.equal(cards.length, 2);
@@ -902,11 +902,58 @@ test("lineup icons come from the player statistics by player id, never by name",
   assert.deepEqual([8.1, 7, 6.9, 5.9].map(ratingTier), ["top", "good", "fair", "low"]);
 });
 
-test("old ?tab=ratings opens the lineup tab; unknown tabs open the timeline", () => {
+test("old ?tab=ratings opens the lineup tab; no or unknown tab leaves the choice to the records", () => {
   const h = hooks();
   const { recordTabOf } = loader({ ...leaves, react: h.react })("@/features/match/MatchDetail");
-  assert.deepEqual(["ratings", "lineups", "stats", "timeline", "x", null].map(recordTabOf),
-    ["lineups", "lineups", "stats", "timeline", "timeline", "timeline"]);
+  assert.deepEqual(["ratings", "lineups", "stats", "timeline", "video", "x", null].map(recordTabOf),
+    ["lineups", "lineups", "stats", "timeline", "video", null, null]);
+});
+
+test("record tabs: lineup first when provided, video only when opened, frozen default (2026-12-14)", () => {
+  const lineup = [{ side: "home", formation: "4-3-3", startXI: [], substitutes: [] }];
+  const withLineup = { ...records, lineups: { status: "available", data: lineup } };
+  const render = (data, props, h = hooks()) => {
+    let current = data;
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({ data: { data: current, meta: { updatedAt: null } }, refetch() {} }) },
+      "./queries": { matchRecordsQuery: () => ({}) },
+      "./LineupPitch": { LineupsView: () => "LINEUP_VIEW", LineupState: () => "LINEUP_STATE" },
+      "./MatchVideoPanel": { MatchVideoPanel: () => "VIDEO_PANEL" },
+    });
+    const { MatchRecords } = load("@/features/match/MatchRecords");
+    const draw = (next) => { current = next ?? current; return h.render(MatchRecords, props).html; };
+    return { draw };
+  };
+  const tabsOf = (html) => [...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]);
+  const selected = (html) => html.match(/role="tab" [^>]*aria-selected="true"[^>]*>([^<]+)</)?.[1]
+    ?? html.match(/aria-selected="true"[^>]*role="tab"[^>]*>([^<]+)</)?.[1];
+  const base = { info: info("finished"), tab: null, onTab() {} };
+
+  // No ?tab=: the lineup when provided, otherwise the timeline.
+  assert.equal(selected(render(withLineup, base).draw()), "라인업");
+  assert.equal(selected(render(records, base).draw()), "타임라인");
+  // A lineup arriving mid-match does not move the tab chosen from the first records.
+  const live = { ...base, info: info("live") };
+  const h = hooks();
+  const view = render(records, live, h);
+  assert.equal(selected(view.draw()), "타임라인");
+  assert.equal(selected(view.draw(withLineup)), "타임라인");
+  // An explicit valid tab is kept.
+  assert.equal(selected(render(withLineup, { ...base, tab: "stats" }).draw()), "팀 통계");
+
+  // Video tab: only when the server opened it; ?tab=video otherwise falls back to the default.
+  const closed = render(withLineup, { ...base, tab: "video" }).draw();
+  assert.deepEqual(tabsOf(closed), ["라인업", "타임라인", "팀 통계"]);
+  assert.equal(selected(closed), "라인업");
+  assert.doesNotMatch(closed, /VIDEO_PANEL/);
+  const opened = render(withLineup, { ...base, info: { ...info("finished"), videoAvailable: true }, tab: "video" }).draw();
+  assert.deepEqual(tabsOf(opened), ["라인업", "타임라인", "팀 통계", "영상"]);
+  assert.equal(selected(opened), "영상");
+  assert.match(opened, /VIDEO_PANEL/);
+  // Abandoned: the timeline only, whatever the URL says.
+  const abandoned = render(withLineup, { ...base, info: { ...info("abandoned"), videoAvailable: true }, tab: "video" }).draw();
+  assert.deepEqual(tabsOf(abandoned), []);
+  assert.match(abandoned, /<h2[^>]*>타임라인</);
 });
 
 test("pre-kickoff lineup reads follow the server checks (T-40/-30/-20/-10/0, one minute after)", () => {
@@ -977,3 +1024,29 @@ for (const source of ["collector", "browser", "none"]) {
     }
   });
 }
+
+test("video tab: player only after play, official link when not embeddable, empty state (2026-12-14)", () => {
+  const video = { videoId: "abc_123", title: "맨유 vs 코번트리 하이라이트", kind: "highlight",
+    channelTitle: "쿠팡플레이 스포츠", language: "ko", url: "https://www.youtube.com/watch?v=abc_123", playable: true };
+  const panel = (data) => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({ data: data && { data, meta: {} }, isPending: !data, refetch() {} }) },
+      "./queries": { matchVideoQuery: () => ({}) },
+    });
+    const { MatchVideoPanel } = load("@/features/match/MatchVideoPanel");
+    return h.render(MatchVideoPanel, { fixtureId: 1 }).html;
+  };
+  const player = panel({ video });
+  assert.doesNotMatch(player, /<iframe|youtube/); // nothing from YouTube before play
+  assert.match(player, /공식 플레이어[\s\S]*>재생</);
+  assert.match(player, /min-h-\[200px\][^"]*min-w-\[200px\]|min-w-\[200px\][^"]*min-h-\[200px\]/);
+  assert.match(player, />하이라이트<[\s\S]*쿠팡플레이 스포츠 · 한국어/);
+  const link = panel({ video: { ...video, kind: "key_moments", playable: false } });
+  assert.match(link, />주요 장면</);
+  assert.match(link, /이 영상은 여기서 재생할 수 없습니다\./);
+  assert.match(link, /href="https:\/\/www\.youtube\.com\/watch\?v=abc_123"[^>]*>공식 원문에서 보기</);
+  assert.doesNotMatch(link, /<iframe/);
+  assert.match(panel({ video: null }), /공개된 공식 영상이 없습니다/);
+  assert.doesNotMatch(panel(undefined), /공개된 공식 영상이 없습니다|<iframe/); // loading
+});

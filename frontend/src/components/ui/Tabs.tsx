@@ -33,8 +33,9 @@ export function Tabs<T extends string>({
   label: string;
   idBase: string;
   className?: string;
-  /** Share the width equally (a narrow column, e.g. the player rankings beside the table). */
-  fill?: boolean;
+  /** Share the width equally (a narrow column, e.g. the player rankings beside the table);
+   * "mobile": only below md (768px), so four match-record tabs fit a 320px screen (2026-12-14). */
+  fill?: boolean | "mobile";
   /** Small note at the right end of the tab row (e.g. "후반기는 1월부터"). */
   trailing?: ReactNode;
 }) {
@@ -62,7 +63,10 @@ export function Tabs<T extends string>({
 
   return (
     <div className={cx("flex items-center gap-2 border-b border-line", className)}>
-      <div role="tablist" aria-label={label} className={cx("-mb-px flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]", fill ? "gap-0" : "gap-2")}>
+      <div role="tablist" aria-label={label} className={cx(
+          "-mb-px flex min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]",
+          fill === "mobile" ? "gap-0 md:gap-2" : fill ? "gap-0" : "gap-2",
+        )}>
         {items.map((item, index) => {
           const selected = item.value === value;
           return (
@@ -84,7 +88,11 @@ export function Tabs<T extends string>({
                 // The outline is drawn inside the tab: the 44px scrolling row would clip it (Codex
                 // 검토 2026-12-04).
                 "flex h-11 items-center justify-center border-b-2 text-body whitespace-nowrap focus-visible:-outline-offset-3",
-                fill ? "min-w-0 flex-1 px-1" : "shrink-0 px-3",
+                fill === "mobile"
+                  ? "min-w-0 flex-1 px-0.5 md:flex-none md:shrink-0 md:px-3"
+                  : fill
+                    ? "min-w-0 flex-1 px-1"
+                    : "shrink-0 px-3",
                 item.disabled
                   ? "cursor-not-allowed border-transparent text-fg-muted opacity-50"
                   : selected
