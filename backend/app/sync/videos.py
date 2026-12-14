@@ -16,8 +16,9 @@ Every request is preceded by the runner's ownership check (OwnershipLost).
 """
 
 import logging
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import delete, or_, select
@@ -263,10 +264,24 @@ def purge_expired(session: Session, now: datetime) -> int:
     return result.rowcount or 0
 
 
+def _ready(session: Session, params: Mapping[str, Any]) -> bool:
+    """Precheck: no run (and no failure row every hour) until the server has a YouTube key
+    and at least one registered channel to read."""
+    if not settings.youtube_api_key.get_secret_value():
+        return False
+    return (
+        session.scalar(
+            select(VideoChannel.channel_id).where(VideoChannel.collect.is_(True)).limit(1)
+        )
+        is not None
+    )
+
+
 @register_job(
     "videos",
     description="Official match videos: new uploads of the YouTube channels, daily re-check",
     schedule={"trigger": "cron", "minute": 43},
+    precheck=_ready,
 )
 def sync_videos(ctx: JobContext) -> None:
     session = ctx.session
