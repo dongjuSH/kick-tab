@@ -81,7 +81,7 @@ export function TeamDetail({ id }: { id: number }) {
 
   return (
     <>
-      <Link href="/teams" className="kt-back-link self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg">
+      <Link href="/teams" className="self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg">
         ‹ 팀 탐색
       </Link>
       <div className="grid items-start kt-section-gap lg:grid-cols-[minmax(0,1fr)_360px]">

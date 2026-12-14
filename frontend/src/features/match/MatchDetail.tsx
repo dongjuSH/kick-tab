@@ -38,7 +38,7 @@ function BackLink() {
           router.back();
         }
       }}
-      className="kt-back-link self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg"
+      className="self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg"
     >
       ‹ 경기 목록으로
     </Link>
