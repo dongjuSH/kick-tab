@@ -431,3 +431,16 @@ def test_registration_publishes_new_channels_but_never_reopens_a_stopped_one():
     insert_part, update_part = sql.split("ON CONFLICT")
     assert "publish" in insert_part
     assert "publish" not in update_part
+
+
+def test_videos_job_waits_for_a_key_and_a_channel():
+    from app.sync import videos
+
+    session = MagicMock()
+    session.scalar.return_value = "UCx"
+    with patch.object(videos.settings, "youtube_api_key", SecretStr("")):
+        assert videos._ready(session, {}) is False
+    with patch.object(videos.settings, "youtube_api_key", SecretStr("k")):
+        assert videos._ready(session, {}) is True
+        session.scalar.return_value = None
+        assert videos._ready(session, {}) is False
