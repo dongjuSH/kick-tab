@@ -931,6 +931,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fixtures/{fixture_id}/video": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Match Video
+         * @description Official match video (2026-12-14): stored links only, no request to YouTube. 404 while
+         *     the video switch is off or the match has no video tab (not a normal finish).
+         */
+        get: operations["read_match_video_api_v1_fixtures__fixture_id__video_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fixtures/{fixture_id}/head-to-head": {
         parameters: {
             query?: never;
@@ -1538,6 +1559,11 @@ export interface components {
             reviewsAvailable: boolean;
             /** Headtoheadavailable */
             headToHeadAvailable: boolean;
+            /**
+             * Videoavailable
+             * @default false
+             */
+            videoAvailable: boolean;
         };
         /** MatchInfoResponse */
         MatchInfoResponse: {
@@ -1603,6 +1629,37 @@ export interface components {
             home: components["schemas"]["TeamRef"];
             away: components["schemas"]["TeamRef"];
             score: components["schemas"]["MatchScore"];
+        };
+        /**
+         * MatchVideo
+         * @description The official video chosen for a match (domestic Korean highlights first).
+         */
+        MatchVideo: {
+            /** Videoid */
+            videoId: string;
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "highlight" | "key_moments";
+            /** Channeltitle */
+            channelTitle: string;
+            /** Language */
+            language: string;
+            /** Url */
+            url: string;
+            /** Playable */
+            playable: boolean;
+        };
+        /** MatchVideoData */
+        MatchVideoData: {
+            video: components["schemas"]["MatchVideo"] | null;
+        };
+        /** MatchVideoResponse */
+        MatchVideoResponse: {
+            data: components["schemas"]["MatchVideoData"];
         };
         /** MeetingSummary */
         MeetingSummary: {
@@ -4605,6 +4662,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MatchRecordsResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_match_video_api_v1_fixtures__fixture_id__video_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Match (fixture) id */
+                fixture_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchVideoResponse"];
                 };
             };
             /** @description Client error */

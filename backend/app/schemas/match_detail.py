@@ -31,6 +31,9 @@ class MatchInfo(ApiModel):
     reviews_available: bool
     # MAT-005: head-to-head and recent form only before kickoff (scheduled/postponed).
     head_to_head_available: bool
+    # Video tab (2026-12-14): only for a normal finish (normal / aet / pen) while the video
+    # switch (VIDEO_LINKS_ENABLED) is on; the tab then reads GET /fixtures/{id}/video.
+    video_available: bool = False
 
 
 class UpdatedMeta(ApiModel):
@@ -258,3 +261,25 @@ class ReviewList(ApiModel):
 class ReviewListResponse(ApiModel):
     data: ReviewList
     meta: dict[str, object] = Field(default_factory=dict)
+
+
+class MatchVideo(ApiModel):
+    """The official video chosen for a match (domestic Korean highlights first)."""
+
+    video_id: str
+    title: str
+    kind: Literal["highlight", "key_moments"]
+    channel_title: str
+    language: str
+    # Official page on youtube.com (always given; the only way when `playable` is false).
+    url: str
+    # The embedded player may be loaded: the player switch is on and the video allows it.
+    playable: bool
+
+
+class MatchVideoData(ApiModel):
+    video: MatchVideo | None
+
+
+class MatchVideoResponse(ApiModel):
+    data: MatchVideoData

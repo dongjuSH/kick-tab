@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { PlayerPhoto, TeamCrest } from "@/components/common/TeamCrest";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
@@ -31,22 +31,36 @@ import {
   timelineRows,
 } from "./model";
 import { LineupState, LineupsView } from "./LineupPitch";
+import { MatchVideoPanel } from "./MatchVideoPanel";
 import { matchRecordsQuery } from "./queries";
 
-// Three tabs (Figma 52:151 · 836:23341, 2026-12-06): player ratings live in the lineup tab.
+// Tab order (2026-12-14, Figma 963:21865): lineup, timeline, team stats, video. Player ratings
+// live in the lineup tab; the video tab exists only for a normal finish with videos on.
 export const RECORD_TABS = [
+  { value: "lineups", label: "라인업" },
   { value: "timeline", label: "타임라인" },
   { value: "stats", label: "팀 통계" },
-  { value: "lineups", label: "라인업" },
+  { value: "video", label: "영상" },
 ] as const;
 export type RecordTab = (typeof RECORD_TABS)[number]["value"];
+type BlockTab = Exclude<RecordTab, "video">;
 
-const BLOCK_OF: Record<RecordTab, keyof Records> = {
+/** The tabs a match shows: no video tab unless the server opened it (normal finish, switch on). */
+export function recordTabsFor(info: MatchInfo) {
+  return RECORD_TABS.filter((item) => item.value !== "video" || info.videoAvailable);
+}
+
+/** Without a usable `?tab=`: the lineup when it is provided, otherwise the timeline. */
+export function defaultRecordTab(records: Records): RecordTab {
+  return records.lineups.status === "available" && records.lineups.data?.length ? "lineups" : "timeline";
+}
+
+const BLOCK_OF: Record<BlockTab, keyof Records> = {
   timeline: "events",
   stats: "statistics",
   lineups: "lineups",
 };
-const BLOCK_NAME: Record<RecordTab, string> = {
+const BLOCK_NAME: Record<BlockTab, string> = {
   timeline: "타임라인",
   stats: "팀 통계",
   lineups: "라인업",
@@ -64,7 +78,7 @@ interface Teams {
   away: TeamRef;
 }
 
-function BlockMessage({ tab, status, onRetry }: { tab: RecordTab; status: BlockStatus; onRetry: () => void }) {
+function BlockMessage({ tab, status, onRetry }: { tab: BlockTab; status: BlockStatus; onRetry: () => void }) {
   if (status === "unavailable") {
     return (
       <StateMessage
@@ -322,6 +336,7 @@ function Panel({
   teams: Teams;
   onRetry: () => void;
 }) {
+  if (tab === "video") return <MatchVideoPanel fixtureId={info.match.id} />;
   if (tab === "lineups") return <LineupsPanel records={records} names={names} onRetry={onRetry} />;
   const block = records[BLOCK_OF[tab]];
   if (block.status !== "available" || !block.data) {
@@ -362,7 +377,8 @@ export function MatchRecords({
 }: {
   info: MatchInfo;
   infoUpdatedAt: number;
-  tab: RecordTab;
+  /** From `?tab=`; null when the URL names no tab (or an unknown one). */
+  tab: RecordTab | null;
   onTab: (tab: RecordTab) => void;
 }) {
   const query = useQuery(matchRecordsQuery(info.match));
@@ -384,6 +400,11 @@ export function MatchRecords({
   const names = { home: teamName(info.match.home), away: teamName(info.match.away) };
   const teams = { home: info.match.home, away: info.match.away };
   const retry = () => void query.refetch();
+  // The default tab is decided once, from the first records shown (the tabs are drawn only
+  // then, so no other tab ever flashes first); a lineup arriving later never moves it.
+  const [firstDefault, setFirstDefault] = useState<RecordTab | null>(null);
+  const records0 = query.data?.data;
+  if (records0 && firstDefault === null) setFirstDefault(defaultRecordTab(records0));
 
   if (!query.data) {
     return (
@@ -411,8 +432,12 @@ export function MatchRecords({
     );
   }
 
+  const tabs = recordTabsFor(info);
+  const fallback = firstDefault ?? defaultRecordTab(records);
+  const shown: RecordTab = tab && tabs.some((item) => item.value === tab) ? tab : fallback;
+
   const statuses = [records.events, records.statistics, records.lineups, records.players].map((b) => b.status);
-  if (statuses.every((s) => s === "not_provided")) {
+  if (statuses.every((s) => s === "not_provided") && !info.videoAvailable) {
     return (
       <section className="flex flex-col gap-2 rounded-card bg-surface kt-card-pad">
         {query.isError && <RefreshFailure onRetry={retry} />}
@@ -432,7 +457,7 @@ export function MatchRecords({
           <p className="text-small text-fg-muted">{`마지막 갱신 ${formatKstTime(updatedAt)}`}</p>
         )}
       </div>
-      <Tabs items={RECORD_TABS} value={tab} onChange={onTab} label="경기 기록" idBase={idBase} />
+      <Tabs items={tabs} value={shown} onChange={onTab} label="경기 기록" idBase={idBase} fill="mobile" />
       {query.isError && <RefreshFailure onRetry={retry} />}
       {partial && (
         <p className="mt-4 rounded-control bg-subtle px-3 py-2 text-small text-fg-secondary">
@@ -441,12 +466,12 @@ export function MatchRecords({
       )}
       <div
         role="tabpanel"
-        id={tabPanelId(idBase, tab)}
-        aria-labelledby={tabId(idBase, tab)}
+        id={tabPanelId(idBase, shown)}
+        aria-labelledby={tabId(idBase, shown)}
         tabIndex={0}
         className="pt-4"
       >
-        <Panel tab={tab} info={info} records={records} names={names} teams={teams} onRetry={retry} />
+        <Panel tab={shown} info={info} records={records} names={names} teams={teams} onRetry={retry} />
       </div>
     </section>
   );

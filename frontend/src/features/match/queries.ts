@@ -6,6 +6,7 @@ import type {
   MatchInfo,
   MatchRecords,
   MatchSummary,
+  MatchVideoData,
   ReviewList,
   ReviewSort,
   UpdatedMeta,
@@ -65,5 +66,16 @@ export function reviewsQuery(id: number, sort: ReviewSort) {
     queryKey: queryKeys.matches.reviews(id, sort),
     queryFn: async ({ signal }) =>
       (await apiFetch<ReviewList>(`/fixtures/${id}/reviews`, { query: { sort }, signal })).data,
+  });
+}
+
+/** The official video of a normally finished match (2026-12-14). Asked only when the video
+ * tab is opened; the server reads stored links only (no YouTube request per visit). */
+export function matchVideoQuery(id: number) {
+  return queryOptions({
+    queryKey: queryKeys.matches.video(id),
+    queryFn: ({ signal }) => apiFetch<MatchVideoData>(`/fixtures/${id}/video`, { signal }),
+    staleTime: 10 * 60_000,
+    refetchOnWindowFocus: false,
   });
 }
