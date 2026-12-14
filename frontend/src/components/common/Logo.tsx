@@ -1,9 +1,9 @@
 /**
  * Approved header logo (symbol + outlined wordmark; source file public/brand/logo-header.svg).
  * Figma 49:58 shows it in a 46px slot on desktop and 49:571 in a 40px slot on mobile; the width
- * keeps its ratio. Drawn inline so its colours follow the theme (§3.2 ②): keycap, rim and
- * arrows use the brand tokens (dark: #0A0A0A / #333333 / #60A5FA) and the wordmark the text
- * colour; the ball keeps its white face in both modes.
+ * keeps its ratio. Drawn inline: keycap, rim and arrows use the brand tokens, which stay the
+ * same in both modes (2026-12-14, as in Figma); only the wordmark follows the text colour. The
+ * ball keeps its white face.
  */
 const SIZES = { header: 46, "header-mobile": 40 } as const;
 const RATIO = 154.16666666666666 / 36;

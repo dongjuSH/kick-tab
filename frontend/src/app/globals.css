@@ -42,7 +42,8 @@
   --kt-band-playoff: #f59e0b;
   --kt-band-out: #64748b;
   --kt-band-relegation: #b91c1c;
-  /* Logo keycap face / Tab arrow / keycap rim (Figma 46:258, 96:412). */
+  /* Logo keycap face / Tab arrow / keycap rim (Figma 46:258, 96:412). Same in both modes
+     (2026-12-14): the mark keeps its light look, as in Figma, the favicon and share images. */
   --kt-brand-key: #f8fafc;
   --kt-brand-arrow: #2563eb;
   --kt-brand-rim: #e2e8f0;
@@ -54,14 +55,14 @@
   /* Sticky header + TOP 5 strip with dividers: 64+1+64+1 on mobile, 56+1+44+1 on desktop
      (Figma 49:57 / 49:570, 2026-12-06 — §3.2 ③). */
   --kt-header-height: 130px;
-  /* Common spacing (Figma 964:21864, 2026-12-14): body gutter, page top/bottom, card padding,
-     gap between sections, back link to the first card. Mobile 320-767 / tablet 768-1023 /
-     PC 1024+. */
+  /* Common spacing (Figma 964:21864, revised 2026-12-14): body gutter, page top/bottom, card
+     padding, gap between sections. Page top/bottom equals the section gap at every width, so
+     header -> first content, section -> section and a detail back link -> its card are one
+     step. Mobile 320-767 / tablet 768-1023 / PC 1024+. */
   --kt-gutter: 16px;
   --kt-page-y: 16px;
   --kt-card-pad: 16px;
   --kt-section-gap: 16px;
-  --kt-back-gap: 12px;
 }
 
 /*
@@ -95,9 +96,6 @@
   --kt-band-playoff: #fbbf24;
   --kt-band-out: #a3a3a3;
   --kt-band-relegation: #f87171;
-  --kt-brand-key: #0a0a0a;
-  --kt-brand-arrow: #60a5fa;
-  --kt-brand-rim: #333333;
   --kt-overlay: rgb(0 0 0 / 0.6);
 
   color-scheme: dark;
@@ -106,18 +104,17 @@
 @media (min-width: 768px) {
   :root {
     --kt-gutter: 24px;
-    --kt-page-y: 24px;
+    --kt-page-y: 20px;
     --kt-card-pad: 20px;
     --kt-section-gap: 20px;
-    --kt-back-gap: 16px;
   }
 }
 
 @media (min-width: 1024px) {
   :root {
     --kt-header-height: 102px;
-    --kt-gutter: 32px;
-    --kt-page-y: 32px;
+    --kt-gutter: 24px;
+    --kt-page-y: 24px;
     --kt-card-pad: 24px;
     --kt-section-gap: 24px;
   }
@@ -278,13 +275,13 @@
 @utility kt-container {
   width: 100%;
   margin-inline: auto;
-  /* Content max 1120px (Figma 96:412, 2026-12-06); gutters 32px from 1024px, 24px from 768px,
-     16px below (Figma 964:21864). */
+  /* Content max 1120px (Figma 96:412, 2026-12-06); gutters 24px from 768px, 16px below
+     (Figma 964:21864). */
   max-width: calc(1120px + 2 * var(--kt-gutter));
   padding-inline: var(--kt-gutter);
 }
 
-/* Page top and bottom (16 / 24 / 32): the first element under the header sits on the same
+/* Page top and bottom (16 / 20 / 24, same as the section gap): the first element under the header sits on the same
    line on every page of a width. */
 @utility kt-page-y {
   padding-block: var(--kt-page-y);
@@ -298,12 +295,6 @@
 /* Between sections and cards (16 / 20 / 24). */
 @utility kt-section-gap {
   gap: var(--kt-section-gap);
-}
-
-/* A back link above the first card of a detail page sits in a column spaced by
-   kt-section-gap: it keeps 12 / 16 / 16 to the card instead. */
-@utility kt-back-link {
-  margin-bottom: calc(var(--kt-back-gap) - var(--kt-section-gap));
 }
 
 /*
