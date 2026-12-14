@@ -337,7 +337,7 @@ function Panel({
 
 const loading = (
   <div className="flex flex-col gap-3">
-    <Skeleton className="h-11 w-80" />
+    <Skeleton className="h-11 w-80 max-w-full" />
     <Skeleton className="h-5 w-full" />
     <Skeleton className="h-5 w-4/5" />
   </div>
