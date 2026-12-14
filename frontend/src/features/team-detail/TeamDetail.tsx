@@ -73,7 +73,7 @@ export function TeamDetail({ id }: { id: number }) {
       role="tabpanel"
       id={tabPanelId(TABS_ID, value)}
       aria-labelledby={tabId(TABS_ID, value)}
-      className={cx(tab === value ? "flex" : "hidden", "min-w-0 flex-col gap-4 lg:flex lg:gap-6")}
+      className={cx(tab === value ? "flex" : "hidden", "min-w-0 flex-col kt-section-gap lg:flex")}
     >
       {children}
     </div>
@@ -81,11 +81,11 @@ export function TeamDetail({ id }: { id: number }) {
 
   return (
     <>
-      <Link href="/teams" className="self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg">
+      <Link href="/teams" className="kt-back-link self-start rounded-control text-label font-medium text-fg-secondary hover:text-fg">
         ‹ 팀 탐색
       </Link>
-      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-6">
-        <div className="flex min-w-0 flex-col gap-4 lg:gap-6">
+      <div className="grid items-start kt-section-gap lg:grid-cols-[minmax(0,1fr)_360px]">
+        <div className="flex min-w-0 flex-col kt-section-gap">
           <TeamHeader overview={overview} name={name} refreshFailed={query.isError} onRetry={() => void query.refetch()} />
           <Tabs
             items={TEAM_TABS}
@@ -146,7 +146,7 @@ function OverviewFailure({ pending, error, onRetry }: { pending: boolean; error:
     );
   }
   return (
-    <div className="rounded-card border border-line bg-surface p-4 lg:p-6">
+    <div className="rounded-card border border-line bg-surface kt-card-pad">
       <DataState
         status={pending ? "loading" : "error"}
         error={error}
@@ -193,7 +193,7 @@ function TeamHeader({
 
   return (
     // Figma 472:18198: 16px top/bottom, 12px between rows, 56px emblem on PC.
-    <section aria-labelledby="team-name" className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4 lg:px-6">
+    <section aria-labelledby="team-name" className="flex flex-col gap-3 rounded-card border border-line bg-surface px-(--kt-card-pad) py-4">
       {refreshFailed && (
         <div role="alert" className="flex flex-wrap items-center gap-2 rounded-control bg-warning-bg px-3 py-2 text-small text-warning">
           <span className="min-w-0 flex-1">팀 정보를 다시 확인하지 못했습니다. 마지막으로 확인한 정보입니다.</span>

@@ -135,7 +135,7 @@ export function ReviewSection({
   return (
     <section
       aria-labelledby={`${idBase}-title`}
-      className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4"
+      className="flex flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       <div className="flex items-center gap-1">
         <h2 id={`${idBase}-title`} className="text-subtitle font-bold">경기 평가</h2>

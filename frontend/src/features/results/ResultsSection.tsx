@@ -193,7 +193,7 @@ export function ResultsSection() {
   return (
     <section
       aria-label="지난 경기 필터와 결과"
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       {/* Figma 53:593 / 53:995 (2026-11-24): the season alone on the first row; 초기화 sits
           beside the competition picker, like the main schedule's filter row. */}

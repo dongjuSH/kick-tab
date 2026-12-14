@@ -187,7 +187,7 @@ export function FavoriteSchedule() {
   return (
     <section
       aria-labelledby="favorite-schedule-title"
-      className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface p-4"
+      className="flex min-w-0 flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad"
     >
       <div className="flex items-center gap-2">
         <svg aria-hidden width="18" height="18" viewBox="0 0 16 16" className="shrink-0 text-action">

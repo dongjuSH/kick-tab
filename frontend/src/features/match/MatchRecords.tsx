@@ -52,7 +52,7 @@ const BLOCK_NAME: Record<RecordTab, string> = {
   lineups: "라인업",
 };
 
-const CARD = "flex flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
+const CARD = "flex flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad";
 
 interface Names {
   home: string;
@@ -414,7 +414,7 @@ export function MatchRecords({
   const statuses = [records.events, records.statistics, records.lineups, records.players].map((b) => b.status);
   if (statuses.every((s) => s === "not_provided")) {
     return (
-      <section className="flex flex-col gap-2 rounded-card bg-surface p-4 lg:p-6">
+      <section className="flex flex-col gap-2 rounded-card bg-surface kt-card-pad">
         {query.isError && <RefreshFailure onRetry={retry} />}
         <h2 className="text-lead font-bold">경기 기록 미제공</h2>
         <p className="text-body text-fg-secondary">제공되지 않은 타임라인·통계·라인업·선수 평점은 표시하지 않습니다.</p>

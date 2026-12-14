@@ -30,7 +30,7 @@ export async function generateMetadata({ params }: PageProps<"/teams/[id]">): Pr
 
 function Fallback() {
   return (
-    <div className="flex flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6" aria-busy>
+    <div className="flex flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
       <div className="flex items-center gap-4">
         <Skeleton className="size-[72px] rounded-full" />
         <Skeleton className="h-8 w-48" />
@@ -66,7 +66,7 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
  */
 export default function TeamPage({ params }: PageProps<"/teams/[id]">) {
   return (
-    <div className="kt-container flex flex-1 flex-col gap-6 py-4 lg:pt-8 lg:pb-12">
+    <div className="kt-container kt-page-y kt-section-gap flex flex-1 flex-col">
       <Suspense fallback={<Fallback />}>
         <Detail params={params} />
       </Suspense>
