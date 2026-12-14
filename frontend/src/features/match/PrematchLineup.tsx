@@ -9,7 +9,7 @@ import { prematchRefetchDelay } from "./lineup";
 import { LineupState, LineupsView } from "./LineupPitch";
 import { matchRecordsQuery } from "./queries";
 
-const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
+const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad";
 
 /**
  * Official lineup before kickoff (04 8, Figma 838:19035 PC / 894:1154 mobile). The server

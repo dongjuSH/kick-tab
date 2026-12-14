@@ -24,7 +24,7 @@ export function MyCard({
   return (
     <section
       aria-labelledby={titleId}
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       <div className="flex items-center gap-2">
         {icon}

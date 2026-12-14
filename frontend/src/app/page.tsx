@@ -40,7 +40,7 @@ const WEBSITE_JSON_LD = JSON.stringify({
 
 function Sections({ schedule, favorites, news, standings }: Record<"schedule" | "favorites" | "news" | "standings", ReactNode>) {
   return (
-    <div className="mx-auto grid max-w-[720px] gap-6 xl:max-w-none xl:grid-cols-[minmax(0,1fr)_360px]">
+    <div className="mx-auto grid max-w-[720px] kt-section-gap xl:max-w-none xl:grid-cols-[minmax(0,1fr)_360px]">
       <div className="min-w-0">{schedule}</div>
       <div className="min-w-0">
         <StickyPanel>{favorites}</StickyPanel>
@@ -107,7 +107,7 @@ async function HomeData({ searchParams }: { searchParams: Promise<SearchParams> 
 export default function Home({ searchParams }: PageProps<"/">) {
   const loading = <SectionSkeleton />;
   return (
-    <div className="kt-container flex-1 py-4 lg:pt-8 lg:pb-12">
+    <div className="kt-container kt-page-y flex-1">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: WEBSITE_JSON_LD }} />
       <h1 className="sr-only">경기 일정</h1>
       {/* The schedule reads its filters from the URL, so the sections render per request. */}

@@ -76,7 +76,7 @@ export function MainStandings() {
   return (
     <section
       aria-labelledby="main-standings-title"
-      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6"
+      className="flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad"
     >
       <h2 id="main-standings-title" className="text-subtitle font-bold">
         리그 순위

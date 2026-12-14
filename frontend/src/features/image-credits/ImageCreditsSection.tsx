@@ -12,7 +12,7 @@ import type { CreditPlayer, PhotoCredit } from "@/lib/api/types";
 import { creditPlayerSearchQuery, imageCreditsQuery } from "./queries";
 import { useImageCreditsParams, type InvalidCondition } from "./useImageCreditsParams";
 
-const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface p-4 lg:p-6";
+const CARD = "flex min-w-0 flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad";
 const INVALID_LABELS: Record<InvalidCondition, string> = { q: "검색어", player: "선수", page: "페이지" };
 const SEARCH_WORDS: SearchWords = {
   srLabel: "선수 이름 검색",
@@ -39,7 +39,7 @@ function playerName(player: { name: string; nameKo: string | null }): string {
  */
 export function ImageCreditsSection() {
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col kt-section-gap">
       <section aria-labelledby="image-credits-title" className={CARD}>
         <h1 id="image-credits-title" className="text-subtitle font-bold">이미지 출처</h1>
         <p className="text-body text-fg-secondary">
