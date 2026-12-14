@@ -77,6 +77,18 @@ class Settings(BaseSettings):
     # logged only.
     news_alert_discord_webhook_url: SecretStr = SecretStr("")
 
+    # Official match videos from YouTube (chat 04, 2026-12-14). The key is restricted to the
+    # YouTube Data API v3 and the server's addresses; never logged. The collection job only
+    # reads channel upload lists and video states (no search.list). Self-imposed daily cap in
+    # quota units (Pacific day, like the provider's own reset); the run stops before going over.
+    youtube_api_key: SecretStr = SecretStr("")
+    youtube_daily_unit_limit: int = 2000
+    # Both off until the terms that mention YouTube take effect (user decision 2026-12-14):
+    # links shows the video tab (official link only); player also loads the embedded player
+    # after the visitor presses play.
+    video_links_enabled: bool = False
+    video_player_enabled: bool = False
+
     api_football_key: SecretStr = SecretStr("")
     brave_search_api_key: SecretStr = SecretStr("")
     database_url: SecretStr = SecretStr("")

@@ -16,6 +16,7 @@ export const queryKeys = {
     info: (id: number) => ["matches", "info", { id }] as const,
     records: (id: number) => ["matches", "records", { id }] as const,
     headToHead: (id: number) => ["matches", "head-to-head", { id }] as const,
+    video: (id: number) => ["matches", "video", { id }] as const,
     reviews: (id: number, sort: string) => ["matches", "reviews", { id, sort }] as const,
   },
   competitions: {
