@@ -103,7 +103,7 @@
 
 @media (min-width: 768px) {
   :root {
-    --kt-gutter: 24px;
+    --kt-gutter: 20px;
     --kt-page-y: 20px;
     --kt-card-pad: 20px;
     --kt-section-gap: 20px;
@@ -275,7 +275,7 @@
 @utility kt-container {
   width: 100%;
   margin-inline: auto;
-  /* Content max 1120px (Figma 96:412, 2026-12-06); gutters 24px from 768px, 16px below
+  /* Content max 1120px (Figma 96:412, 2026-12-06); gutters 24px from 1024px, 20px from 768px, 16px below
      (Figma 964:21864). */
   max-width: calc(1120px + 2 * var(--kt-gutter));
   padding-inline: var(--kt-gutter);
