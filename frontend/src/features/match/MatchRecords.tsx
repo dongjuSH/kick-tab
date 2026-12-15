@@ -45,7 +45,8 @@ export const RECORD_TABS = [
 export type RecordTab = (typeof RECORD_TABS)[number]["value"];
 type BlockTab = Exclude<RecordTab, "video">;
 
-/** The tabs a match shows: no video tab unless the server opened it (normal finish, switch on). */
+/** The tabs a match shows: no video tab unless the server opened it (normal finish, switch on,
+ * a video to show — Codex N8). */
 export function recordTabsFor(info: MatchInfo) {
   return RECORD_TABS.filter((item) => item.value !== "video" || info.videoAvailable);
 }
@@ -407,15 +408,34 @@ export function MatchRecords({
   if (records0 && firstDefault === null) setFirstDefault(defaultRecordTab(records0));
 
   if (!query.data) {
+    const failure = (
+      <DataState
+        status={query.isPending ? "loading" : "error"}
+        error={query.error}
+        onRetry={retry}
+        errorTitle="경기 기록을 불러오지 못했습니다"
+        loadingFallback={loading}
+      />
+    );
+    // Codex N7: a records failure stays inside the record tabs; the video tab still opens.
+    if (query.isPending || !info.videoAvailable || info.match.status === "abandoned") {
+      return <section className={CARD}>{failure}</section>;
+    }
+    const failedTabs = recordTabsFor(info);
+    const failedShown: RecordTab = tab && failedTabs.some((item) => item.value === tab) ? tab : "timeline";
     return (
-      <section className={CARD}>
-        <DataState
-          status={query.isPending ? "loading" : "error"}
-          error={query.error}
-          onRetry={retry}
-          errorTitle="경기 기록을 불러오지 못했습니다"
-          loadingFallback={loading}
-        />
+      <section className={cx(CARD, "gap-0")} aria-labelledby={`${idBase}-title`}>
+        <h2 id={`${idBase}-title`} className="pb-3 text-subtitle font-bold">경기 기록</h2>
+        <Tabs items={failedTabs} value={failedShown} onChange={onTab} label="경기 기록" idBase={idBase} fill="mobile" />
+        <div
+          role="tabpanel"
+          id={tabPanelId(idBase, failedShown)}
+          aria-labelledby={tabId(idBase, failedShown)}
+          tabIndex={0}
+          className="pt-4"
+        >
+          {failedShown === "video" ? <MatchVideoPanel fixtureId={info.match.id} /> : failure}
+        </div>
       </section>
     );
   }

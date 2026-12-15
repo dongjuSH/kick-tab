@@ -1025,28 +1025,131 @@ for (const source of ["collector", "browser", "none"]) {
   });
 }
 
-test("video tab: player only after play, official link when not embeddable, empty state (2026-12-14)", () => {
+test("video tab: consent per video and per scope before any YouTube data, no autoplay (2026-12-14, Codex N1·N6·R1·S1·R7)", () => {
   const video = { videoId: "abc_123", title: "맨유 vs 코번트리 하이라이트", kind: "highlight",
     channelTitle: "쿠팡플레이 스포츠", language: "ko", url: "https://www.youtube.com/watch?v=abc_123", playable: true };
+  const linkOnly = { ...video, kind: "key_moments", playable: false };
+  const invalidated = [];
+  // One panel whose consent state lives across renders, as in the browser.
+  const store = { consent: null, blocked: null };
   const panel = (data) => {
     const h = hooks();
-    const load = loader({ ...leaves, react: h.react,
-      "@tanstack/react-query": { useQuery: () => ({ data: data && { data, meta: {} }, isPending: !data, refetch() {} }) },
+    let n = 0; // the panel's first state is the consent, the second the player's "not here"
+    const react = { ...h.react, useState: (initial) => {
+      const i = n++;
+      if (i === 0) return [store.consent, (value) => { store.consent = value; }];
+      if (i === 1) return [store.blocked, (value) => { store.blocked = value; }];
+      return h.react.useState(initial);
+    } };
+    const load = loader({ ...leaves, react,
+      "@tanstack/react-query": {
+        useQuery: () => ({ data: data && { data, meta: {} }, isPending: !data, refetch() {} }),
+        useQueryClient: () => ({ invalidateQueries: (options) => invalidated.push(options) }),
+      },
       "./queries": { matchVideoQuery: () => ({}) },
     });
     const { MatchVideoPanel } = load("@/features/match/MatchVideoPanel");
     return h.render(MatchVideoPanel, { fixtureId: 1 }).html;
   };
-  const player = panel({ video });
-  assert.doesNotMatch(player, /<iframe|youtube/); // nothing from YouTube before play
-  assert.match(player, /공식 플레이어[\s\S]*>재생</);
-  assert.match(player, /min-h-\[200px\][^"]*min-w-\[200px\]|min-w-\[200px\][^"]*min-h-\[200px\]/);
-  assert.match(player, />하이라이트<[\s\S]*쿠팡플레이 스포츠 · 한국어/);
-  const link = panel({ video: { ...video, kind: "key_moments", playable: false } });
-  assert.match(link, />주요 장면</);
+  const fromApi = /<iframe|youtube-nocookie|watch\?v=|맨유 vs 코번트리|쿠팡플레이 스포츠/;
+
+  // Before consent: nothing from the YouTube API, nothing from YouTube.
+  const gate = panel({ video });
+  assert.doesNotMatch(gate, fromApi);
+  assert.match(gate, /YouTube 공식 영상[\s\S]*aria-describedby="test-id"[^>]*>동의하고 재생</);
+  const notice = gate.match(/<div id="test-id"[^>]*>([\s\S]*)<\/div><\/div>$/)?.[1] ?? "";
+  assert.match(notice, /IP 주소, 브라우저·기기 정보, 재생 기록, KickTab 사이트의\s*출처 주소\(https:\/\/kicktab\.app\)/);
+  assert.match(notice, /Google LLC\(미국 등 Google 데이터센터 소재\s*국가\)가 이용자 브라우저에서 HTTPS로 직접 수집할 수 있습니다/);
+  assert.match(notice, /KickTab은 회원 정보를 플레이어에 전달하지 않으며/);
+  assert.match(notice, /브라우저 설정에 따라 쿠키 등 식별자가 전송되거나/);
+  assert.match(notice, /버튼을 누르면 위 내용과[\s\S]*href="\/privacy"[\s\S]*동의하는 것으로 봅니다/);
+  assert.match(notice, /href="https:\/\/www\.youtube\.com\/t\/terms"/);
+  assert.match(notice, /href="\/privacy#article-6"[^>]*>제6조 YouTube 정보 처리<\/a>/);
+  assert.match(notice, /href="https:\/\/support\.google\.com\/policies\?p=privpol_privts"/);
+  assert.match(notice, /플레이어 안의 재생 버튼으로/);
+
+  // A link-only video: its own consent, then the link; never the player.
+  const linkGate = panel({ video: linkOnly });
+  assert.doesNotMatch(linkGate, fromApi);
+  assert.match(linkGate, />동의하고 보기</);
+  assert.match(linkGate, /재생 전에 다시 동의를 받습니다/);
+  store.consent = { videoId: "abc_123", scope: "link" };
+  const link = panel({ video: linkOnly });
+  assert.match(link, />주요 장면<[\s\S]*YouTube · 쿠팡플레이 스포츠 · 한국어/);
   assert.match(link, /이 영상은 여기서 재생할 수 없습니다\./);
-  assert.match(link, /href="https:\/\/www\.youtube\.com\/watch\?v=abc_123"[^>]*>공식 원문에서 보기</);
+  assert.match(link, /href="https:\/\/www\.youtube\.com\/watch\?v=abc_123"[^>]*>YouTube에서 보기</);
   assert.doesNotMatch(link, /<iframe/);
+  // S1: the same video becomes embeddable — the link consent never loads the player.
+  const upgraded = panel({ video });
+  assert.doesNotMatch(upgraded, /<iframe/);
+  assert.match(upgraded, />동의하고 재생</);
+
+  // After play consent for this video: the player, never autoplay.
+  store.consent = { videoId: "abc_123", scope: "play" };
+  const player = panel({ video });
+  assert.match(player, /<iframe[^>]*src="https:\/\/www\.youtube-nocookie\.com\/embed\/abc_123\?rel=0&amp;enablejsapi=1&amp;origin=[^"]*"/);
+  assert.doesNotMatch(player, /autoplay/);
+  assert.match(player, /referrerPolicy="strict-origin-when-cross-origin"|referrerpolicy="strict-origin-when-cross-origin"/);
+  assert.match(player, /min-h-\[200px\][^"]*min-w-\[200px\]|min-w-\[200px\][^"]*min-h-\[200px\]/);
+  assert.match(player, />하이라이트<[\s\S]*YouTube · 쿠팡플레이 스포츠 · 한국어/);
+  // The player says "not here": the owner blocks other sites -> its link; removed -> no link.
+  store.blocked = { videoId: "abc_123", why: "owner" };
+  const owner = panel({ video });
+  assert.match(owner, /채널 설정으로 이 영상은 여기서 재생할 수 없습니다\./);
+  assert.match(owner, />YouTube에서 보기</);
+  assert.doesNotMatch(owner, /<iframe/);
+  store.blocked = { videoId: "abc_123", why: "gone" };
+  const gone = panel({ video });
+  assert.match(gone, /삭제되었거나 비공개로 바뀌어 볼 수 없습니다/);
+  assert.doesNotMatch(gone, /<iframe|watch\?v=/);
+  // Another video id: the old "not here" does not apply.
+  assert.match(panel({ video: { ...video, videoId: "other_1" } }), /동의하고 재생/);
+  store.blocked = null;
+  // Another video (the answer changed after a refresh): asked again.
+  assert.doesNotMatch(panel({ video: { ...video, videoId: "other_1" } }), /<iframe/);
+
+  // The video disappears: consent ends, the match info is read again; when it comes back, ask.
   assert.match(panel({ video: null }), /공개된 공식 영상이 없습니다/);
+  assert.equal(store.consent, null);
+  store.blocked = { videoId: "abc_123", why: "owner" };
+  panel({ video: null });
+  assert.equal(store.blocked, null); // a video coming back gets a fresh player
+  assert.ok(invalidated.length >= 1 && invalidated.every((o) => JSON.stringify(o.queryKey) === JSON.stringify(["matches", "info", { id: 1 }])));
+  assert.doesNotMatch(panel({ video }), /<iframe/);
   assert.doesNotMatch(panel(undefined), /공개된 공식 영상이 없습니다|<iframe/); // loading
+
+  const { videoStep } = loader({ ...leaves })("@/features/match/MatchVideoPanel");
+  assert.equal(videoStep({ videoId: "abc_123", scope: "link" }, video), "gate-play");
+  assert.equal(videoStep({ videoId: "abc_123", scope: "play" }, linkOnly), "link");
+  assert.equal(videoStep({ videoId: "x", scope: "play" }, video), "gate-play");
+  assert.equal(videoStep(null, null), "empty");
+});
+
+test("video tab survives a records failure; video reads refresh within a minute (Codex N7·N8)", () => {
+  const render = (props) => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({ data: undefined, isPending: false, isError: true,
+        error: new Error("503"), refetch() {} }) },
+      "./queries": { matchRecordsQuery: () => ({}) },
+      "./LineupPitch": { LineupsView: () => "LINEUP_VIEW", LineupState: () => "LINEUP_STATE" },
+      "./MatchVideoPanel": { MatchVideoPanel: () => "VIDEO_PANEL" },
+    });
+    const { MatchRecords } = load("@/features/match/MatchRecords");
+    return h.render(MatchRecords, props).html;
+  };
+  const opened = { ...info("finished"), videoAvailable: true };
+  const video = render({ info: opened, infoUpdatedAt: 1, tab: "video", onTab() {} });
+  assert.match(video, /VIDEO_PANEL/);
+  assert.match(video, /role="tab"[^>]*>영상</);
+  const timeline = render({ info: opened, infoUpdatedAt: 1, tab: null, onTab() {} });
+  assert.match(timeline, /경기 기록을 불러오지 못했습니다/);
+  assert.doesNotMatch(timeline, /VIDEO_PANEL/);
+  const noVideo = render({ info: info("finished"), infoUpdatedAt: 1, tab: "video", onTab() {} });
+  assert.doesNotMatch(noVideo, /role="tab"/);
+
+  const { matchVideoQuery } = loader()("@/features/match/queries");
+  const options = matchVideoQuery(1);
+  assert.equal(options.staleTime, 60_000);
+  assert.equal(options.refetchOnWindowFocus, true); // the app default is false (Codex R7)
 });

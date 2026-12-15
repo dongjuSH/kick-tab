@@ -9,6 +9,17 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   before the upload, and the upload came within 48 hours after the match (kickoff + 3 h);
 - named competition, season ("25-26") and round ("15R", "Matchweek 15") agree with it;
 - women's, youth, old re-edits, round compilations and non-match videos are held.
+- Codex 교차 검증 N2 (2026-12-14): a name two teams share holds the video, so does a B team
+  ("Real Madrid B"); a named leg, score or round must agree with the match.
+- Codex 재검증 R2 (2026-12-14): when the two teams met in the previous 60 days, or another
+  competition's meeting is in the window, every such rival match must be ruled out by a clue
+  of the title (competition, round, leg, score) — a clue both matches share proves nothing.
+  Times ("20:45"), aggregates ("agg 3-2") and shoot-outs ("4-3 PK") are not scores.
+- Codex 2차 재검증 S2 (2026-12-14): a score is read in the order of the two team names right
+  next to it ("Liverpool TV | Arsenal 2-1 Liverpool": Arsenal first); otherwise either order,
+  which never rules a rival out. A title with two different scores uses none. A named leg
+  counts only for a knockout tie with both legs stored (never a league round), and a leg we
+  cannot tell never rules a rival out.
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -24,6 +35,8 @@ from datetime import datetime, timedelta
 # penalties, stoppages) plus the 48 hours the rule allows after the end.
 MATCH_SPAN = timedelta(hours=3)
 AFTER_MATCH = timedelta(hours=48)
+# Earlier meetings of the same two teams looked at (two legs, league + cup, a replay).
+HISTORY = timedelta(days=60)
 NORMAL_FINISHES = frozenset({"normal", "aet", "pen"})
 # Matches not decided yet: a clip may arrive while the match is live; matched again later.
 UNDECIDED = frozenset({"scheduled", "live", "unknown"})
@@ -60,7 +73,8 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "youth",
         re.compile(
-            r"\bu-?(1[5-9]|2[0-3])\b|유스|youth|primavera|프리마베라|reserves?\b|\bb팀|2군|academy|아카데미",
+            r"\bu-?(1[5-9]|2[0-3])\b|유스|youth|primavera|프리마베라|reserves?\b|\bb팀|2군|academy|아카데미|"
+            r"castilla|카스티야|\bfilial\b",
             _FLAGS,
         ),
     ),
@@ -134,6 +148,54 @@ ROUND_PATTERNS = (
 # "25-26", "26/27" and "2016/17" (an old match re-edited with the same two teams).
 SEASON_PATTERN = re.compile(r"(?<!\d)(?:20)?(\d{2})\s*[-/]\s*(\d{2})(?!\d)")
 FIXTURE_ROUND = re.compile(r"^Regular Season - (\d+)$")
+# Rounds known to be played over two legs, under one provider name for both (stored fixtures of
+# 2025-26 and 2026-27 read 2026-12-15): UEFA club competitions only. Any other round - none,
+# a league stage, a name not seen yet - has no legs (Codex N1).
+TWO_LEG_COMPETITIONS = frozenset({2, 3, 848})
+TWO_LEG_ROUNDS = frozenset(
+    {
+        "1st Qualifying Round",
+        "2nd Qualifying Round",
+        "3rd Qualifying Round",
+        "Play-offs",
+        "Playoff round",
+        "Round of 32",
+        "Round of 16",
+        "Quarter-finals",
+        "Semi-finals",
+    }
+)
+LEG_PATTERNS = (
+    (
+        1,
+        re.compile(
+            r"\b(?:1st|first)\s+leg\b|1 ?차전|\bida\b|\bandata\b|\baller\b|hinspiel", _FLAGS
+        ),
+    ),
+    (
+        2,
+        re.compile(
+            r"\b(?:2nd|second)\s+leg\b|2 ?차전|\bvuelta\b|\britorno\b|\bretour\b|r[üu]ckspiel",
+            _FLAGS,
+        ),
+    ),
+)
+# "2 - 2", "(1-2)", "4:0" — not a season ("25-26") and not part of "2026/27".
+SCORE_PATTERN = re.compile(r"(?<![\d/:.])(\d{1,2})\s*([-–:])\s*(\d{1,2})(?![\d/:.])")
+# Not the match score: an aggregate or a shoot-out named right before or after it.
+_NOT_SCORE_BEFORE = re.compile(
+    r"(agg(?:regate)?|합계|합산|총합|pk|p\.?s\.?o|pens?|penalties|승부차기)\W*$", _FLAGS
+)
+_NOT_SCORE_AFTER = re.compile(
+    r"^\W*(agg(?:regate)?\b|합계|합산|총합|pk\b|p\b|pso\b|pens?\b|penalties|on pen|승부차기)",
+    _FLAGS,
+)
+MAX_GOALS = 15
+# A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
+_RESERVE_EN = re.compile(r"\s*(?:b|ii)(?![0-9a-z])")
+# After a Korean name, read in the text with its spaces ("레알 B", "레알B vs ..." but not
+# "레알 - Barcelona").
+_RESERVE_KO = re.compile(r"\s*(?:b|ii|2군)(?![0-9a-z])")
 
 
 def fold(text: str) -> str:
@@ -158,6 +220,18 @@ class FixtureRef:
     finish_type: str | None
     home_team_id: int
     away_team_id: int
+    goals_home: int | None = None
+    goals_away: int | None = None
+
+
+@dataclass(frozen=True)
+class TeamScan:
+    teams: set[int]
+    ambiguous: bool  # one name stands for two teams ("Milan" of AC Milan and Inter)
+    reserve: bool  # a team name followed by "B" / "II"
+    # The team named right before the title's one score (the other named right after it): the
+    # order the score follows. None when it cannot be told.
+    first: int | None = None
 
 
 @dataclass(frozen=True)
@@ -205,14 +279,21 @@ class TeamIndex:
                     self._en.append((re.compile(rf"(?<![0-9a-z]){pattern}(?![0-9a-z])"), team_id))
 
     @staticmethod
-    def _longest(hits: list[tuple[int, int, int]]) -> set[int]:
+    def _longest(hits: list[tuple[int, int, int]]) -> tuple[list[tuple[int, int, int]], bool]:
         kept: list[tuple[int, int, int]] = []
+        ambiguous = False
         for start, end, team in sorted(hits, key=lambda h: (h[0] - h[1], h[0])):
-            if not any(start < e and s < end for s, e, _ in kept):
+            same = [k for k in kept if (k[0], k[1]) == (start, end)]
+            if same:
+                ambiguous = ambiguous or any(k[2] != team for k in same)
+            elif not any(start < e and s < end for s, e, _ in kept):
                 kept.append((start, end, team))
-        return {team for _, _, team in kept}
+        return kept, ambiguous
 
     def teams(self, text: str) -> set[int]:
+        return self.scan(text).teams
+
+    def scan(self, text: str) -> TeamScan:
         compact = _compact(text)
         ko_hits = []
         for alias, team in self._ko:
@@ -226,8 +307,25 @@ class TeamIndex:
             for pattern, team in self._en
             for m in pattern.finditer(folded)
         ]
-        singles = {team for pattern, team in self._ko_single if pattern.search(folded)}
-        return self._longest(ko_hits) | self._longest(en_hits) | singles
+        single_hits: dict[str, set[int]] = {}
+        for pattern, team in self._ko_single:
+            if pattern.search(folded):
+                single_hits.setdefault(pattern.pattern, set()).add(team)
+        ko, ko_ambiguous = self._longest(ko_hits)
+        en, en_ambiguous = self._longest(en_hits)
+        teams = (
+            {t for *_, t in ko}
+            | {t for *_, t in en}
+            | {t for group in single_hits.values() for t in group}
+        )
+        # Where each compact character stands in the folded text (Korean hits are compact).
+        kept = [i for i, ch in enumerate(folded) if re.match(r"[0-9a-z가-힣]", ch)]
+        reserve = any(_RESERVE_EN.match(folded, end) for _, end, _ in en) or any(
+            end and _RESERVE_KO.match(folded, kept[end - 1] + 1) for _, end, _ in ko
+        )
+        ambiguous = ko_ambiguous or en_ambiguous or any(len(g) > 1 for g in single_hits.values())
+        hits = [(kept[s], kept[e - 1] + 1, t) for s, e, t in ko if e] + en
+        return TeamScan(teams, ambiguous, reserve, _team_before_score(folded, hits, teams))
 
 
 def video_kind(title: str) -> str | None:
@@ -264,7 +362,103 @@ def _named_season(text: str) -> int | None:
     return None
 
 
-def _clues_disagree(text: str, fixture: FixtureRef) -> str | None:
+def _named_leg(text: str) -> int | None:
+    for leg, pattern in LEG_PATTERNS:
+        if pattern.search(text):
+            return leg
+    return None
+
+
+def _scores(text: str) -> list[re.Match[str]]:
+    """Scores of the title, skipping seasons, times, aggregates and shoot-outs."""
+    found = []
+    for match in SCORE_PATTERN.finditer(text):
+        first, sep, second = match.groups()
+        a, b = int(first), int(second)
+        if len(first) == 2 and len(second) == 2 and (a + 1) % 100 == b:
+            continue  # a season ("25-26")
+        if sep == ":" and len(second) == 2:
+            continue  # a time ("20:45")
+        if a > MAX_GOALS or b > MAX_GOALS:
+            continue
+        before, after = text[max(0, match.start() - 16) : match.start()], text[match.end() :]
+        if _NOT_SCORE_BEFORE.search(before) or _NOT_SCORE_AFTER.match(after):
+            continue
+        found.append(match)
+    return found
+
+
+def _named_score(text: str) -> tuple[int, int] | None:
+    """The title's score; None when there is none or two different ones."""
+    scores = {(int(m.group(1)), int(m.group(3))) for m in _scores(text)}
+    return scores.pop() if len(scores) == 1 else None
+
+
+_GAP = re.compile(r"[^0-9a-z가-힣]*")
+
+
+def _team_before_score(
+    folded: str, hits: Sequence[tuple[int, int, int]], teams: set[int]
+) -> int | None:
+    """The team named right before the one score when the other is named right after it."""
+    scores = _scores(folded)
+    if len(teams) != 2 or len(scores) != 1:
+        return None
+    start, end = scores[0].span()
+    before = {t for s, e, t in hits if e <= start and _GAP.fullmatch(folded, e, start)}
+    after = {t for s, e, t in hits if s >= end and _GAP.fullmatch(folded, end, s)}
+    if len(before) == 1 and len(after) == 1 and before != after and before | after == teams:
+        return before.pop()
+    return None
+
+
+def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
+    """1 or 2 for a knockout tie whose both stored meetings in this competition and season are
+    known (around a match the stored fixtures reach 60 days either side); None otherwise (a
+    league round, a missing leg) — a title naming a leg is then not taken on trust."""
+    if fixture.competition_id not in TWO_LEG_COMPETITIONS or fixture.round not in TWO_LEG_ROUNDS:
+        return None
+    pair = {fixture.home_team_id, fixture.away_team_id}
+    # One tie: the same round name too (a quarter-final and a final of the same pair are not
+    # two legs, Codex A1).
+    meetings = sorted(
+        f.kickoff_at
+        for f in fixtures
+        if {f.home_team_id, f.away_team_id} == pair
+        and f.competition_id == fixture.competition_id
+        and f.season == fixture.season
+        and f.round == fixture.round
+        and abs(f.kickoff_at - fixture.kickoff_at) <= HISTORY
+    )
+    if len(meetings) != 2 or fixture.kickoff_at not in meetings:
+        return None
+    return meetings.index(fixture.kickoff_at) + 1
+
+
+def _score_disagrees(text: str, fixture: FixtureRef, first: int | None = None) -> bool:
+    """The title's score against the match: in the title's team order when known, otherwise
+    either order."""
+    score = _named_score(text)
+    if score is None or fixture.goals_home is None or fixture.goals_away is None:
+        return False
+    home_first = (fixture.goals_home, fixture.goals_away)
+    away_first = (fixture.goals_away, fixture.goals_home)
+    if first == fixture.home_team_id:
+        return score != home_first
+    if first == fixture.away_team_id:
+        return score != away_first
+    return score not in (home_first, away_first)
+
+
+def _clues_disagree(
+    text: str,
+    fixture: FixtureRef,
+    fixtures: Sequence[FixtureRef] = (),
+    first: int | None = None,
+    unordered_score: bool = True,
+) -> str | None:
+    """Why the title's clues do not fit the match, or None. `unordered_score=False`: a score
+    whose team order is unknown is not a clue (ruling a rival out needs the order, Codex A1)."""
     named = _named_competitions(text)
     if named and fixture.competition_id not in named:
         return "competition_mismatch"
@@ -275,6 +469,15 @@ def _clues_disagree(text: str, fixture: FixtureRef) -> str | None:
     fixture_round = FIXTURE_ROUND.match(fixture.round or "")
     if title_round is not None and fixture_round and int(fixture_round.group(1)) != title_round:
         return "round_mismatch"
+    leg = _named_leg(text)
+    if leg is not None:
+        fixture_leg = _leg_of(fixture, fixtures or (fixture,))
+        if fixture_leg is None:
+            return "leg_unknown"
+        if leg != fixture_leg:
+            return "leg_mismatch"
+    if (first is not None or unordered_score) and _score_disagrees(text, fixture, first):
+        return "score_mismatch"
     return None
 
 
@@ -295,7 +498,12 @@ def decide(
         return Decision("held", None, None, "not_highlight")
     if published_at is None:
         return Decision("held", None, kind, "no_upload_time")
-    teams = index.teams(title)
+    scan = index.scan(title)
+    teams = scan.teams
+    if scan.ambiguous:
+        return Decision("held", None, kind, "ambiguous_team")
+    if scan.reserve:
+        return Decision("held", None, kind, "youth")
     if len(teams) < 2:
         return Decision("held", None, kind, "one_team" if teams else "no_team")
     if len(teams) > 2:
@@ -311,12 +519,28 @@ def decide(
     own = [f for f in nearby if f.competition_id in channel.competition_ids]
     if not own:
         return Decision("held", None, kind, "competition_outside_channel")
-    agreeing = [f for f in own if _clues_disagree(title, f) is None]
+    first = scan.first
+    agreeing = [f for f in own if _clues_disagree(title, f, fixtures, first) is None]
     if not agreeing:
-        return Decision("held", None, kind, _clues_disagree(title, own[0]))
+        return Decision("held", None, kind, _clues_disagree(title, own[0], fixtures, first))
     if len(agreeing) > 1:
         return Decision("held", None, kind, "several_matches")
     fixture = agreeing[0]
+    # Every other match this video could show — another competition's meeting in the window,
+    # an earlier meeting (leg, replay, league + cup) — must be ruled out by the title.
+    rivals = [
+        f
+        for f in fixtures
+        if f.id != fixture.id
+        and {f.home_team_id, f.away_team_id} == teams
+        and (f in nearby or fixture.kickoff_at - HISTORY <= f.kickoff_at < fixture.kickoff_at)
+    ]
+    # A leg we cannot tell for the rival does not rule it out.
+    if any(
+        _clues_disagree(title, r, fixtures, first, unordered_score=False) in (None, "leg_unknown")
+        for r in rivals
+    ):
+        return Decision("held", None, kind, "needs_clue")
     if fixture.status in UNDECIDED:
         return Decision("pending", None, kind, "match_not_finished")
     if fixture.status != "finished" or fixture.finish_type not in NORMAL_FINISHES:

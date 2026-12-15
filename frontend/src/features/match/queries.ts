@@ -75,7 +75,9 @@ export function matchVideoQuery(id: number) {
   return queryOptions({
     queryKey: queryKeys.matches.video(id),
     queryFn: ({ signal }) => apiFetch<MatchVideoData>(`/fixtures/${id}/video`, { signal }),
-    staleTime: 10 * 60_000,
-    refetchOnWindowFocus: false,
+    // A video the operator takes down (or YouTube removes) leaves an open page on return to
+    // the window once a minute old (Codex N8·R7; the app default turns focus reads off).
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
   });
 }

@@ -72,6 +72,7 @@ apps/
 | `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
 | `app/video_admin.py` | 운영 명령 `python -m app.video_admin` — 영상 채널 등록·공개·수집 켜고 끄기, 잘못 연결된 영상 내리기, 채널별 연결·보류 수 |
 | `app/video_trial.py` | 영상 매칭 비공개 시험 `python -m app.video_trial`(DB 쓰기 없음, 채널별 결과·CSV) |
+| `app/services/youtube_units.py` | YouTube 공유 사용량(태평양 날짜별, 요청 직전 원자적 차감) — 수집·운영 명령·시험·채우기 공통 |
 | `app/news_purge.py` | 운영 명령 `python -m app.news_purge` — 저장 뉴스·팀 연결 전부 삭제(Brave 계약 종료 때만, 확인 문구 입력 필수, 예약 없음) |
 
 ### `app/core/` 공용 도구
@@ -127,7 +128,7 @@ apps/
 | `standings.py` | 리그 순위, 선수, 선수 순위, 선수 시즌 기록, 리그 수집 상태 |
 | `team_detail.py` | 감독, 선수단, 팀 시즌 기록, 팀 선수 기록, 이적, 팀 수집 상태 |
 | `news.py` | 뉴스 기사와 팀 연결 |
-| `video.py` | YouTube 영상 채널, 영상 후보(연결·대기·보류·재생 불가) |
+| `video.py` | YouTube 영상 채널, 영상 후보(연결·대기·보류·재생 불가), 공유 사용량(`youtube_units`) |
 | `review.py` | 경기 평가, 평가 반응 |
 | `user.py` | 회원, 인증번호, 갱신 토큰, 약관 확인 기록, 회원 관심 팀 |
 | `top_matches.py` | TOP 5 주간 상태·선정 시도·공개 버전·주간 결과 |

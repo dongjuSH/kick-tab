@@ -71,9 +71,11 @@ def read_match(db: Db, fixture_id: FixtureId) -> MatchInfoResponse:
             status_code=fixture.status_short_raw,
             reviews_available=review_open(fixture),
             head_to_head_available=fixture.status in BEFORE_KICKOFF,
+            # The tab exists only when a video can be shown (Codex N8: no empty tab).
             video_available=video_tab_open(
                 fixture.status, fixture.finish_type, settings.video_links_enabled
-            ),
+            )
+            and published_video(db, fixture.id) is not None,
         ),
         meta=UpdatedMeta(updated_at=fixture.synced_at),
     )

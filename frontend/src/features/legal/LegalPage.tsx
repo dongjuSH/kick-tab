@@ -75,11 +75,19 @@ function sectionOf(blocks: LegalBlock[], index: number, fallback: string): strin
   return fallback;
 }
 
+function articleId(text: string): string | undefined {
+  const article = /^제(\d+)조/.exec(text);
+  return article ? `article-${article[1]}` : undefined;
+}
+
 function Block({ block, section }: { block: LegalBlock; section: string }): ReactNode {
   switch (block.type) {
     case "heading":
       return block.level === 2 ? (
-        <h2 className="mt-4 text-lead font-bold text-fg lg:text-subtitle">{block.text}</h2>
+        // "제6조 ..." -> id "article-6": other screens link straight to an article (video consent).
+        <h2 id={articleId(block.text)} className="mt-4 scroll-mt-24 text-lead font-bold text-fg lg:text-subtitle">
+          {block.text}
+        </h2>
       ) : (
         <h3 className="mt-2 text-body font-bold text-fg">{block.text}</h3>
       );

@@ -4,8 +4,10 @@ the database: channels are resolved from the seed, matches read from the stored 
     uv run python -m app.video_trial [--days 7] [--csv out.csv] [key ...]
 
 Reads each channel's uploads back to `days` + 2 (playlistItems.list, 1 unit a page, at most 20
-pages) and their states (videos.list, 1 unit per 50). Prints per channel: uploads read, linked,
-pending and held by reason, and the units used; the CSV lists every decision for review.
+pages) and their states (videos.list, 1 unit per 50), within the shared daily count
+(services/youtube_units.py). Prints per channel: uploads read, linked, pending and held by
+reason, and the units used; the CSV lists every decision for review. The CSV holds YouTube API
+data: keep it outside the repository and delete it within 30 days (policy III.E.4).
 """
 
 import argparse
@@ -18,6 +20,7 @@ from app.db.session import get_sessionmaker
 from app.providers.youtube import YouTubeClient, YouTubeError
 from app.seed.video_channels import CHANNELS
 from app.services.match_videos import ChannelRef
+from app.services.youtube_units import DailyUnitsReached, UnitBudget
 from app.sync.videos import Matcher
 
 MAX_PAGES = 20
@@ -34,6 +37,9 @@ def main(argv: list[str] | None = None) -> int:
     seeds = [c for c in CHANNELS if not args.keys or c.key in args.keys]
     decisions = []
     with YouTubeClient() as client, get_sessionmaker()() as session:
+        budget = UnitBudget()  # the shared daily count (Codex N4)
+        client.before_spend = budget.reserve
+        client.before_send = budget.confirm_day
         matcher = Matcher(session, since, now)
         fixtures = {f.id: f for f in matcher.fixtures}
         for seed in seeds:
@@ -52,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                     if not token or any(u.published_at and u.published_at < since for u in uploads):
                         break
                 states = client.videos_in_batches(ids)
-            except YouTubeError as exc:
+            except (YouTubeError, DailyUnitsReached) as exc:
                 print(f"{seed.key}: stopped ({exc}), units so far {client.request_count}")
                 return 1
             ref = ChannelRef(channel.channel_id, seed.tier, frozenset(seed.competition_ids))

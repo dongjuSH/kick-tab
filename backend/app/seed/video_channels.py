@@ -25,15 +25,19 @@ class ChannelSeed:
     language: str
     competition_ids: tuple[int, ...]
     publish: bool = True
+    # Plays in other sites' players. Checked 2026-12-14 from a local page with the same embed
+    # as KickTab (youtube-nocookie, Referer origin): LaLiga 12/12 and Ligue 1 12/12 videos
+    # blocked (player error 150), UEFA 9/10; the other five 0 of 2-6.
+    embed: bool = True
 
 
 CHANNELS: tuple[ChannelSeed, ...] = (
     ChannelSeed("coupangplay", "@coupangplaysports", "domestic", "ko", (39, 140, 78, 61)),
     ChannelSeed("spotv", "@SPOTV", "domestic", "ko", (2, 3, 848, 135)),
     ChannelSeed("premierleague", "@premierleague", "overseas", "en", (39,)),
-    ChannelSeed("laliga", "@LaLiga", "overseas", "es", (140,)),
+    ChannelSeed("laliga", "@LaLiga", "overseas", "es", (140,), embed=False),
     ChannelSeed("bundesliga", "@bundesliga", "overseas", "en", (78,)),
     ChannelSeed("seriea", "@SerieA", "overseas", "en", (135,)),
-    ChannelSeed("ligue1", "@Ligue1", "overseas", "fr", (61,)),
-    ChannelSeed("uefa", "@UEFA", "overseas", "en", (2, 3, 848)),
+    ChannelSeed("ligue1", "@Ligue1", "overseas", "fr", (61,), embed=False),
+    ChannelSeed("uefa", "@UEFA", "overseas", "en", (2, 3, 848), embed=False),
 )

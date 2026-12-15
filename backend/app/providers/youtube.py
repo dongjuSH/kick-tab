@@ -8,14 +8,20 @@ uploads playlist, from its handle or id), `playlistItems.list` (newest uploads, 
   an error message.
 - `before_request` runs before every send (the runner's ownership check, OwnershipLost) and
   `before_spend` before every unit (the job's daily cap); both may raise to stop the run.
-- A refused key or project (400, 401, 403 other than quota) and quota exhaustion stop every
-  further call of the run. Timeouts, connection failures and 5xx are YouTubeTransient: the
-  caller decides; nothing is retried here, so every request sent is counted.
+- A refused key or project (400, 401, 403), rate limiting (429) and quota exhaustion stop
+  every further call of the run, whatever the body (JSON or not). Timeouts, connection
+  failures and 5xx are YouTubeTransient: the caller decides; nothing is retried here, so every
+  request sent is counted.
+- A 200 answer is used only when it has the list `kind` and an `items` list (Codex N5), and
+  every item is well formed for its call: an id of the right type that was asked for (by id
+  calls), no id twice, and the fields we read (Codex R5). One broken item fails the whole
+  answer, so the caller keeps what it had; only an id missing from a valid answer means
+  "gone".
 """
 
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -26,6 +32,58 @@ from app.config import settings
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 QUOTA_REASONS = frozenset({"quotaExceeded", "dailyLimitExceeded", "rateLimitExceeded"})
 VIDEOS_PER_CALL = 50
+STOP_STATUSES = frozenset({400, 401, 403, 429})
+
+
+PRIVACY = frozenset({"public", "unlisted", "private"})
+
+
+def _items(
+    body: dict[str, Any], kind: str, asked: Sequence[str] | None = None
+) -> list[dict[str, Any]]:
+    """The items of a well-formed list answer; anything else is an error, not "none". With
+    `asked`, every id must be one of them, and none twice."""
+    items = body.get("items")
+    if body.get("kind") != f"youtube#{kind}ListResponse" or not isinstance(items, list):
+        raise YouTubeError(f"malformed {kind} answer")
+    ids = [item.get("id") if isinstance(item, dict) else None for item in items]
+    if not all(isinstance(i, str) and i for i in ids):
+        raise YouTubeError(f"malformed {kind} item")
+    if len(set(ids)) != len(ids) or (asked is not None and not set(ids) <= set(asked)):
+        raise YouTubeError(f"unexpected {kind} ids")
+    return items
+
+
+def _text(value: Any, what: str) -> str:
+    if not isinstance(value, str):
+        raise YouTubeError(f"malformed {what}")
+    return value
+
+
+def _timestamp(value: Any, what: str) -> datetime | None:
+    """A time the API may leave out (None) or must give with its zone (Codex S5): a value that
+    is there but unreadable or without a zone fails the answer. Returned in UTC."""
+    if value is None:
+        return None
+    parsed = _time(value)
+    if parsed is None or parsed.tzinfo is None:
+        raise YouTubeError(f"malformed {what}")
+    return parsed.astimezone(UTC)
+
+
+def _region(value: Any) -> dict[str, Any] | None:
+    """regionRestriction: absent, or `allowed` / `blocked` lists of country codes (S5)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise YouTubeError("malformed video region")
+    for key in ("allowed", "blocked"):
+        codes = value.get(key)
+        if codes is not None and not (
+            isinstance(codes, list) and all(isinstance(c, str) for c in codes)
+        ):
+            raise YouTubeError("malformed video region")
+    return value
 
 
 class YouTubeError(Exception):
@@ -34,6 +92,11 @@ class YouTubeError(Exception):
 
 class YouTubeStopped(YouTubeError):
     """No further calls this run: refused key / project, or quota exhausted."""
+
+
+class YouTubePageTokenInvalid(YouTubeError):
+    """A saved page token the API no longer takes (400 invalidPageToken): only that scan
+    starts again, the run goes on (Codex A2)."""
 
 
 class YouTubeTransient(YouTubeError):
@@ -92,6 +155,21 @@ def _noop() -> None:
     return None
 
 
+def _channel(item: dict[str, Any]) -> Channel:
+    details, snippet = item.get("contentDetails"), item.get("snippet")
+    if not isinstance(details, dict) or not isinstance(snippet, dict):
+        raise YouTubeError("malformed channel item")
+    playlists = details.get("relatedPlaylists")
+    uploads = playlists.get("uploads") if isinstance(playlists, dict) else None
+    handle = snippet.get("customUrl")
+    return Channel(
+        item["id"],
+        _text(snippet.get("title"), "channel title"),
+        _text(uploads, "channel uploads"),
+        handle if isinstance(handle, str) else None,
+    )
+
+
 class YouTubeClient:
     def __init__(
         self,
@@ -112,6 +190,8 @@ class YouTubeClient:
         self.request_count = 0
         self.before_request: Callable[[], None] = _noop
         self.before_spend: Callable[[int], None] = lambda _units: None
+        # Last check right before the send (the shared count's day, Codex S6).
+        self.before_send: Callable[[], None] = _noop
         self._stop_reason: str | None = None
 
     def __enter__(self) -> "YouTubeClient":
@@ -134,8 +214,11 @@ class YouTubeClient:
         if not key:
             self._stop_reason = "missing YOUTUBE_API_KEY"
             raise YouTubeStopped(self._stop_reason)
-        self.before_request()
+        # The unit first (it may wait on the shared count), then the ownership check right
+        # before sending (Codex R4): a run that lost its lock in the wait sends nothing.
         self.before_spend(1)
+        self.before_request()
+        self.before_send()
         self.request_count += 1
         try:
             response = self._http.get(path, params={**params, "key": key})
@@ -146,7 +229,12 @@ class YouTubeClient:
         try:
             body = response.json()
         except ValueError:
-            raise YouTubeError(f"HTTP {response.status_code} non-JSON body") from None
+            body = None
+        if response.status_code in STOP_STATUSES and not isinstance(body, dict):
+            self._stop_reason = f"HTTP {response.status_code}"
+            raise YouTubeStopped(self._stop_reason)
+        if body is None:
+            raise YouTubeError(f"HTTP {response.status_code} non-JSON body")
         if response.status_code != 200 or not isinstance(body, dict) or "error" in body:
             error = body.get("error") if isinstance(body, dict) else None
             reasons = [
@@ -154,7 +242,9 @@ class YouTubeClient:
             ]
             reason = next((r for r in reasons if r), None) or str(response.status_code)
             message = f"HTTP {response.status_code} {reason}"
-            if response.status_code in (400, 401, 403) or reason in QUOTA_REASONS:
+            if reason == "invalidPageToken":
+                raise YouTubePageTokenInvalid(message)
+            if response.status_code in STOP_STATUSES or reason in QUOTA_REASONS:
                 self._stop_reason = message
                 raise YouTubeStopped(message)
             raise YouTubeError(message)
@@ -170,17 +260,21 @@ class YouTubeClient:
             params["forHandle"] = handle
         else:
             raise ValueError("handle or channel_id")
-        items = self._get("/channels", params).get("items") or []
-        if not items:
-            return None
-        item = items[0]
-        uploads = (item.get("contentDetails") or {}).get("relatedPlaylists", {}).get("uploads")
-        if not isinstance(uploads, str):
-            return None
-        snippet = item.get("snippet") or {}
-        return Channel(
-            item["id"], str(snippet.get("title") or ""), uploads, snippet.get("customUrl")
+        items = _items(self._get("/channels", params), "channel")
+        if len(items) > 1 or (channel_id and items and items[0]["id"] != channel_id):
+            raise YouTubeError("unexpected channel ids")
+        return _channel(items[0]) if items else None
+
+    def channels(self, channel_ids: Sequence[str]) -> dict[str, Channel]:
+        """Up to 50 channels by id (1 unit); a channel missing from the answer is gone."""
+        if not channel_ids:
+            return {}
+        body = self._get(
+            "/channels",
+            {"part": "snippet,contentDetails", "id": ",".join(channel_ids), "maxResults": 50},
         )
+        found = [_channel(item) for item in _items(body, "channel", channel_ids)]
+        return {c.channel_id: c for c in found}
 
     def uploads(
         self, playlist_id: str, page_token: str | None = None
@@ -195,13 +289,18 @@ class YouTubeClient:
             params["pageToken"] = page_token
         body = self._get("/playlistItems", params)
         uploads = []
-        for item in body.get("items") or []:
-            details = item.get("contentDetails") or {}
-            video_id = details.get("videoId")
-            if isinstance(video_id, str):
-                uploads.append(Upload(video_id, _time(details.get("videoPublishedAt"))))
+        for item in _items(body, "playlistItem"):
+            details = item.get("contentDetails")
+            if not isinstance(details, dict):
+                raise YouTubeError("malformed playlistItem item")
+            video_id = _text(details.get("videoId"), "playlistItem video id")
+            # videoPublishedAt is left out for private or deleted videos (documented).
+            published = _timestamp(details.get("videoPublishedAt"), "playlistItem time")
+            uploads.append(Upload(video_id, published))
         token = body.get("nextPageToken")
-        return uploads, token if isinstance(token, str) else None
+        if token is not None and not (isinstance(token, str) and token):
+            raise YouTubeError("malformed page token")
+        return uploads, token
 
     def videos(self, video_ids: Sequence[str]) -> dict[str, VideoState]:
         """States of up to 50 videos. A video missing from the answer is deleted or private."""
@@ -218,22 +317,27 @@ class YouTubeClient:
             },
         )
         states = {}
-        for item in body.get("items") or []:
-            snippet = item.get("snippet") or {}
-            status = item.get("status") or {}
-            details = item.get("contentDetails") or {}
+        for item in _items(body, "video", video_ids):
+            snippet, status = item.get("snippet"), item.get("status")
+            details = item.get("contentDetails")
+            if not all(isinstance(part, dict) for part in (snippet, status, details)):
+                raise YouTubeError("malformed video item")
+            privacy = status.get("privacyStatus")
+            if privacy not in PRIVACY or not isinstance(status.get("embeddable"), bool):
+                raise YouTubeError("malformed video status")
+            region = _region(details.get("regionRestriction"))
             states[item["id"]] = VideoState(
                 video_id=item["id"],
-                channel_id=str(snippet.get("channelId") or ""),
-                title=str(snippet.get("title") or ""),
+                channel_id=_text(snippet.get("channelId"), "video channel"),
+                title=_text(snippet.get("title"), "video title"),
                 description=str(snippet.get("description") or ""),
-                published_at=_time(snippet.get("publishedAt")),
-                privacy=str(status.get("privacyStatus") or ""),
+                published_at=_timestamp(snippet.get("publishedAt"), "video time"),
+                privacy=privacy,
                 # Made-for-kids videos are never embedded here (policy III.E.4 item 10: tracking
                 # off and COPPA duties): they get the official link like a blocked embed.
-                embeddable=status.get("embeddable") is True
-                and status.get("madeForKids") is not True,
-                plays_in_korea=plays_in(details.get("regionRestriction")),
+                # An answer without the made-for-kids flag gets the link only (Codex N5).
+                embeddable=status.get("embeddable") is True and status.get("madeForKids") is False,
+                plays_in_korea=plays_in(region),
                 duration=details.get("duration")
                 if isinstance(details.get("duration"), str)
                 else None,

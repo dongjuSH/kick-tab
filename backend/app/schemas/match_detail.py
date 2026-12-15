@@ -32,7 +32,8 @@ class MatchInfo(ApiModel):
     # MAT-005: head-to-head and recent form only before kickoff (scheduled/postponed).
     head_to_head_available: bool
     # Video tab (2026-12-14): only for a normal finish (normal / aet / pen) while the video
-    # switch (VIDEO_LINKS_ENABLED) is on; the tab then reads GET /fixtures/{id}/video.
+    # switch (VIDEO_LINKS_ENABLED) is on, and only when a video can be shown (Codex N8); the
+    # tab then reads GET /fixtures/{id}/video.
     video_available: bool = False
 
 
