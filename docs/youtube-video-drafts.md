@@ -22,7 +22,7 @@
 6. 그다음에만 서버 `backend/.env` 원본에 `VIDEO_LINKS_ENABLED=true`·`VIDEO_PLAYER_ENABLED=true`(사용자가 원본 수정, 사본 금지) → 실행 중 수집 0·진행 중 경기 없음·정각 아님 확인 후 백엔드 재시작.
 7. 운영 도메인 확인(Codex 4차, localhost 결과는 운영 허가를 증명하지 않음): 국내 채널(쿠팡플레이·SPOTV) 영상이 kicktab.app에서 재생되는지, `embed=false` 채널 영상은 처음부터 '동의하고 보기'인지, 플레이어 오류 101·150이면 링크 화면·100이면 '삭제되었거나 비공개' 화면으로 바뀌는지(오류 전환은 공식 문서에 없는 메시지 방식이라 확인되지 않아도 공개를 막지 않음 — 플레이어가 자체 오류 화면을 보이고 아래 'YouTube에서 보기' 링크가 남는다), 동의 전 iframe·YouTube 요청 0, CSP 위반 0, 영상 없는 경기는 탭 없음, 새 가입 동의 버전 2026-12-22. 운영에서 국내 채널도 재생되지 않으면 **두 스위치를 모두 끄고**(`VIDEO_LINKS_ENABLED=false`·`VIDEO_PLAYER_ENABLED=false`, 공개 범위가 '재생까지'라 링크만 남기지 않는다) 백엔드를 재시작한 뒤, 새 창에서 '영상' 탭이 없고 `GET /fixtures/{id}/video`가 404인지 확인하고 원인을 찾는다(약관·처리방침·CSP는 그대로 둬도 된다). `docs/personal-data-inventory.md` 에는 YouTube 플레이어의 직접 수집을 별도 항목으로 기록.
 
-**12/22 전에 미리 할 코드 전환(Codex N1~N8·R1~R7·S1~S6·4차 A1~A3 수정, 스위치는 끈 채)**
+**12/22 전에 미리 할 코드 전환(Codex N1~N8·R1~R7·S1~S6·4차 A1~A3 수정, 스위치는 끈 채)** — 1~4 완료(2026-12-15 KST 12:19, 커밋 `974a621`, `rematch` 변경 0건이라 `--apply` 없음). 남은 것은 5(0032). `alembic upgrade head`는 0032까지 올리므로 관찰이 끝나기 전에는 쓰지 않는다.
 
 1. 마이그레이션 `0031_youtube_units` 적용(공유 예산 표, 채널 `confirmed_at`·`scanned_through`·`scan_token`·`scan_head`·`unresolved`·`embed` — LaLiga·Ligue 1·UEFA는 `embed=false`). 새 열은 기본값이 있거나 비어 있어도 되므로 옛 코드도 그대로 돈다.
 2. 태평양 날짜 확인: 새 코드 첫 실행과 같은 태평양 날짜에 옛 수집·수동 명령이 이미 단위를 썼으면 그날은 옮기지 않거나 사용량을 표에 반영한다(시각만으로는 이어지지 않음, Codex 4차). 기준 시각은 태평양 자정 뒤·그날 첫 정기 실행(:43) 전 — 겨울 KST 17:05~17:40(정각 앞뒤 제외).
