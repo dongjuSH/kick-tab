@@ -254,6 +254,7 @@ def _run(db, args: argparse.Namespace, now: datetime) -> None:
                     "the earlier one.\n"
                 )
             print(f"Violation and facts: {args.violation_id}:{by_hand.facts}")
+            print("Send a new mail, from the next minute on: one of this minute does not count")
             print(f"To: {by_hand.to}\nSubject: {by_hand.subject}\n\n{by_hand.text}")
         case "confirm-delivery":
             earliest = moderation.confirm_delivery(

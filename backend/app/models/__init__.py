@@ -7,6 +7,7 @@ from app.models.image_asset import ImageAsset
 from app.models.match_detail import FixtureDetail, FixtureEvent, HeadToHead, TeamForm
 from app.models.moderation import (
     AdminConfirmation,
+    ClosingMailRef,
     ClosingNotice,
     ReviewMailSend,
     ReviewModerationLog,
@@ -61,6 +62,7 @@ __all__ = [
     "RefreshToken",
     "TermsAgreement",
     "User",
+    "ClosingMailRef",
     "ClosingNotice",
     "Competition",
     "CompetitionSeason",

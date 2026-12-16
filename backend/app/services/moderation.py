@@ -28,6 +28,7 @@ from app.models.fixture import Fixture
 from app.models.moderation import (
     REMOVAL_REASONS,
     AdminConfirmation,
+    ClosingMailRef,
     ClosingNotice,
     ReviewModerationLog,
     ReviewRemoval,
@@ -595,10 +596,14 @@ def record_closing_notice(
     fourth step and the `mail_facts` it told. Those have to be the ones of now, and it has to
     have arrived after their text was read (`notice-text`), so nothing sent before a change
     counts; it falls with them (`_drop_announcement`). None: a serious violation apart from
-    the count. Returns the first moment the account may be closed."""
+    the count. Either way a mail counts once (`ClosingMailRef`), also when its notice fell or
+    was cancelled. Returns the first moment the account may be closed."""
     user = _locked_member(db, email)
     strike, facts = None, None
-    problem = None
+    problem, ref = None, mail_ref.strip("<>").lower()
+    used = db.get(ClosingMailRef, ref) is not None or db.scalar(
+        select(ReviewStrike.id).where(ReviewStrike.mail_ref == ref)
+    )
     if announces is not None:
         strike_id, facts = announces
         strike = next((s for s in live_strikes(db, user.id) if s.id == strike_id), None)
@@ -612,18 +617,20 @@ def record_closing_notice(
     elif arrived_at > now:
         problem = "The notice cannot arrive in the future"
     elif db.get(ClosingNotice, user.id) is not None:
-        problem = "A closing notice is already recorded; cancel it first"
+        problem = "A closing notice is already recorded; cancel it and send a new one"
+    elif used:
+        problem = "This mail is already written down: send a new notice"
     elif strike is not None and strike.mail_state in ("waiting", "sending", "unknown", "manual"):
         problem = "Settle the notice of the fourth step on the admin page first"
     elif strike is not None and strike.mail_outdated:
         problem = "That notice needs a correction first (see history)"
     elif strike is not None and not (facts == strike.mail_facts == strike.mail_given):
         problem = "Send the text that `notice-text` shows now first"
+    # Arrivals are known to the minute: one in the minute of the reading may be an earlier mail.
     elif strike is not None and (
-        strike.mail_given_at is None
-        or arrived_at < strike.mail_given_at.replace(second=0, microsecond=0)
+        strike.mail_given_at is None or arrived_at <= strike.mail_given_at
     ):
-        problem = "This arrived before the text of now was read: it is an earlier notice"
+        problem = "It has to arrive in a later minute than the text of now was read: send it again"
     if problem:
         db.rollback()
         raise ModerationError(problem)
@@ -637,6 +644,7 @@ def record_closing_notice(
             strike_id=strike.id if strike is not None else None,
         )
     )
+    db.add(ClosingMailRef(mail_ref=ref, user_id=user.id))
     db.flush()
     _apply_restriction(db, user)
     db.commit()

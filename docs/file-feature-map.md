@@ -249,6 +249,7 @@ apps/
 | `versions/0025` | 뉴스 `description` 열 삭제(Brave 전환) |
 | `versions/0026` | API-Football 공유 예산(`api_quota_days`, `api_send_pace`) |
 | `versions/0033` | 경기 평가 검수(공개 여부, 위반 횟수·안내 메일, 삭제 기록, 관리자 인증) |
+| `versions/0034` | 해지 예고에 이미 쓴 메일 ID(다시 쓰지 못하게) |
 
 ### `tests/` 백엔드 테스트
 

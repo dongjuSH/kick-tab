@@ -158,6 +158,18 @@ class ClosingNotice(Base):
     appeal_open: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
+class ClosingMailRef(Base):
+    """A mail that was written down as a closing notice. It counts once: after its notice fell
+    or was cancelled, closing the account takes a new mail. Kept until the member leaves."""
+
+    __tablename__ = "closing_mail_refs"
+
+    mail_ref: Mapped[str] = mapped_column(Text, primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+
+
 class ReviewRemoval(Base):
     """A review the operator deleted: the match, the reason and when. Shown to its author on
     my page; kept for good only while it is part of a strike (retention.py)."""

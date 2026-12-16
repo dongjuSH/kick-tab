@@ -675,7 +675,12 @@ def test_a_serious_violation_waits_for_the_same_seven_days_and_explanation(world
     moderation.cancel_closing_notice(world.db, email)
     world.db.refresh(user)
     assert not user.review_closing
-    record()
+    # The mail of a cancelled notice does not count again (Codex N36).
+    with pytest.raises(moderation.ModerationError, match="already written down"):
+        record()
+    with pytest.raises(moderation.ModerationError, match="already written down"):
+        record(mail_ref="CAABC123@mail.gmail.com")
+    record(mail_ref="<CAsecond@mail.test>")
     with pytest.raises(moderation.ModerationError, match="Seven"):
         moderation.close_account(world.db, email, closing_from(arrived) - MINUTE)
     moderation.set_appeal(world.db, email, True)
@@ -1294,7 +1299,7 @@ def test_a_closing_notice_with_changed_facts_closes_nothing(world):
     read = world.now - 9 * DAY
     notice = moderation.notice_to_write(world.db, strike.id, read)
     assert notice.replaces and notice.facts == facts
-    with pytest.raises(moderation.ModerationError, match="earlier notice"):
+    with pytest.raises(moderation.ModerationError, match="later minute"):
         record(arrived, facts)
     with pytest.raises(moderation.ModerationError, match="notice-text"):
         record(read + MINUTE, facts - 1)
@@ -1432,7 +1437,7 @@ def test_a_hand_sent_notice_of_the_fourth_step_falls_with_that_step(world, chang
     moderation.notice_to_write(world.db, strike.id, t + 42 * DAY)
     path, facts = f"/api/v1/admin/notices/{strike.id}/accepted", {"facts": strike.mail_facts}
     assert admin.post(path, json=facts).status_code == 204
-    with pytest.raises(moderation.ModerationError, match="earlier notice"):
+    with pytest.raises(moderation.ModerationError, match="later minute"):
         record(t)
     if recorded:
         record()
@@ -1561,6 +1566,58 @@ def test_records_out_of_the_count_under_other_terms_go_after_a_year(world):
     assert len(removal_ids(world, user)) == 1
     purge_expired(world.db, t + 366 * DAY)
     assert removal_ids(world, user) == []
+
+
+def test_an_earlier_mail_of_the_same_minute_is_no_new_notice(world):
+    """Codex N36: the first notice arrives at 12:00:05, the facts change, and the new text is
+    read at 12:00:50. Arrivals are written down to the minute."""
+    from app.services import moderation
+    from app.services.review_mail import closing_from
+
+    user, t = world.member("a"), world.now - 60 * DAY
+    for number, at in enumerate((t, t + DAY, t + 9 * DAY)):
+        world.violate(user, number, at)
+    last = t + 40 * DAY
+    for number in (3, 4):
+        world.remove(world.review(user, number, saved=last), at=last + MINUTE)
+    assert world.send(last + 12 * MINUTE) == 1
+    strike = world.strikes(user)[-1]
+    noon = (last + 2 * DAY).replace(hour=3, minute=0, second=0, microsecond=0)
+
+    def record(at, ref):
+        return moderation.record_closing_notice(
+            world.db,
+            user.email,
+            "abuse",
+            "reply",
+            ref,
+            at,
+            world.now,
+            announces=(strike.id, strike.mail_facts),
+        )
+
+    old, unknown = "<CAold1@mail.test>", "<CAold2@mail.test>"
+    moderation.notice_to_write(world.db, strike.id, noon - 5 * MINUTE)
+    record(noon + timedelta(seconds=5), old)
+    moderation.overturn_removal(world.db, removal_ids(world, user)[-1], noon)
+    world.db.refresh(strike)
+    moderation.notice_to_write(world.db, strike.id, noon + timedelta(seconds=50))
+    moderation.mark_corrected(world.db, user.email, {strike.id: strike.mail_facts})
+    for at in (noon, noon + timedelta(seconds=5), noon + timedelta(seconds=50)):
+        with pytest.raises(moderation.ModerationError, match="later minute"):
+            record(at, unknown)
+        with pytest.raises(moderation.ModerationError, match="already written down"):
+            record(at, old)
+    with pytest.raises(moderation.ModerationError, match="already written down"):
+        record(noon + MINUTE, old)
+    with pytest.raises(moderation.ModerationError, match="already written down"):
+        moderation.record_closing_notice(
+            world.db, user.email, "abuse", "reply", old, noon, world.now, announces=None
+        )
+    with pytest.raises(moderation.ModerationError, match="facts of now"):
+        moderation.close_account(world.db, user.email, world.now)
+    assert record(noon + MINUTE, "<CAnew1@mail.test>") == closing_from(noon + MINUTE)
+    moderation.close_account(world.db, user.email, world.now)
 
 
 def test_paused_mails_wait_and_go_out_afterwards(world, monkeypatch):
