@@ -91,10 +91,19 @@ export type ErrorResponse = Schemas["ErrorResponse"];
 export type Member = Schemas["Member"];
 export type MemberFavorites = Schemas["MemberFavorites"];
 export type MyReview = Schemas["MyReview"];
+export type ReviewRemovalItem = Schemas["ReviewRemovalItem"];
 export type PasswordChange = Schemas["PasswordChangeRequest"];
 export type EmailCodeSent = Schemas["EmailCodeSent"];
 export type EmailCodeVerified = Schemas["EmailCodeVerified"];
 export type VerificationPurpose = Schemas["EmailCodeRequest"]["purpose"];
+
+// The operator's page (review moderation).
+export type AdminSession = Schemas["AdminSession"];
+export type AdminReviews = Schemas["AdminReviews"];
+export type HeldReview = Schemas["HeldReview"];
+export type NoticeProblem = Schemas["NoticeProblem"];
+export type RemovalOutcome = Schemas["RemovalOutcome"];
+export type RemovalReason = Schemas["RemoveRequest"]["reason"];
 
 // SEO C sitemap list (GET /sitemap).
 export type SitemapData = Schemas["SitemapData"];

@@ -19,7 +19,8 @@ from app.models.user import User
 from app.schemas.auth import Member as MemberSchema
 from app.services import auth_security as sec
 from app.services.accounts import SessionTokens
-from app.services.reviews import review_restriction
+from app.services.review_policy import admin_on
+from app.services.reviews import review_restriction, terms_refused
 
 ACCESS_COOKIE = "kt_access"
 REFRESH_COOKIE = "kt_refresh"
@@ -46,6 +47,15 @@ def clear_session_cookies(response: Response) -> None:
     common = {"httponly": True, "samesite": "lax", "secure": settings.secure_cookies}
     response.delete_cookie(ACCESS_COOKIE, path="/", **common)
     response.delete_cookie(REFRESH_COOKIE, path=REFRESH_PATH, **common)
+
+
+def session_family(request: Request) -> uuid.UUID | None:
+    """The login session of this browser's access token (None for tokens issued before the
+    claim existed; they last 15 minutes)."""
+    try:
+        return sec.decode_access_token(request.cookies.get(ACCESS_COOKIE) or "").family
+    except (sec.AuthNotConfigured, sec.AccessTokenExpired, sec.AccessTokenInvalid):
+        return None
 
 
 def member_id_from_cookie(request: Request) -> uuid.UUID | None:
@@ -99,13 +109,17 @@ def optional_member(request: Request, db: Annotated[Session, Depends(get_db)]) -
 
 
 def member_schema(user: User) -> MemberSchema:
+    now = datetime.now(UTC)
     return MemberSchema(
         id=user.id,
         email=user.email,
         nickname=user.nickname,
         login_method=user.login_method,  # type: ignore[arg-type]
         created_at=user.created_at,
-        review_restricted_until=review_restriction(user, datetime.now(UTC)),
+        review_restricted_until=review_restriction(user, now),
+        review_closing=user.review_closing,
+        review_terms_refused=terms_refused(user, now),
+        is_admin=user.is_admin and admin_on(now),
     )
 
 

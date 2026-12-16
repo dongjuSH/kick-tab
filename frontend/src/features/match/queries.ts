@@ -61,9 +61,12 @@ export function headToHeadQuery(id: number) {
   });
 }
 
-export function reviewsQuery(id: number, sort: ReviewSort) {
+/** `viewer`: the signed-in member's id, "guest", or null while that is not known yet (nothing
+ * is asked then, so one member's answer never stands in for another's). */
+export function reviewsQuery(id: number, sort: ReviewSort, viewer: string | null) {
   return queryOptions({
-    queryKey: queryKeys.matches.reviews(id, sort),
+    queryKey: queryKeys.matches.reviews(id, sort, viewer ?? "unknown"),
+    enabled: viewer !== null,
     queryFn: async ({ signal }) =>
       (await apiFetch<ReviewList>(`/fixtures/${id}/reviews`, { query: { sort }, signal })).data,
   });

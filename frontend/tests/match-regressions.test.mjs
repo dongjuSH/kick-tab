@@ -425,10 +425,10 @@ test("match reviews show the count only: no star rating or average", () => {
     { id: 2, authorNickname: "축구좋아", body: "후반 집중력", likes: 0, dislikes: 0, createdAt: "", updatedAt: "" },
   ] };
   const reviewLoader = (data, react = h.react) => loader({ ...leaves, react,
-    "@tanstack/react-query": { useQuery: () => ({ data, isPending: false }), useQueryClient: () => ({}) },
+    "@tanstack/react-query": { useQuery: (o) => (o.reviews ? { data, isPending: false } : {}), useQueryClient: () => ({}) },
     "next/navigation": { useRouter: () => ({ push() {} }) },
     "@/features/auth/session": { useAuth: () => ({ status: "guest" }) },
-    "./queries": { reviewsQuery: () => ({}) },
+    "./queries": { reviewsQuery: () => ({ reviews: true }), matchInfoQuery: () => ({}) },
   }, { URL })("@/features/match/ReviewSection");
   const { html } = h.render(reviewLoader(list).ReviewSection, { fixtureId: 1, sort: "popular", onSort() {} });
   assert.match(html, /경기 평가/);
@@ -448,6 +448,133 @@ test("match reviews show the count only: no star rating or average", () => {
     { fixtureId: 1, sort: "latest", onSort() {} }).html;
   assert.match(none, /아직 평가가 없습니다/);
   assert.match(none, /평가 0건/);
+});
+
+/** The composer with a real storage and a scripted server; `form()` is the field's last props. */
+function composer({ mine, answers = [], onSavedNote }) {
+  const h = hooks();
+  const stored = new Map();
+  const forms = [];
+  const load = loader({ ...leaves, react: h.react,
+    "@tanstack/react-query": { useQueryClient: () => ({ invalidateQueries: async () => {} }) },
+    "next/navigation": { useRouter: () => ({ push() {} }) },
+    "@/features/auth/returnTo": { hasReviewIntent: () => false, clearReviewIntent() {} },
+    "@/features/auth/session": { REVIEW_DRAFT_PREFIX: "kt-review-draft:", memberRequest: (send) => send(), checkSession: async () => "member" },
+    "@/lib/api/client": { apiFetch: async () => { const next = answers.shift(); if (next.name === "ApiError") throw next; return { data: next }; } },
+    "./ReviewTextForm": { ReviewTextForm: (props) => { forms.push(props); return null; } },
+  }, { DOMException, sessionStorage: {
+    getItem: (key) => stored.get(key) ?? null,
+    setItem: (key, value) => stored.set(key, value),
+    removeItem: (key) => stored.delete(key),
+  } });
+  const { ApiError } = load("@/lib/api/errors");
+  const { ReviewComposer } = load("@/features/match/ReviewComposer");
+  const render = (props = {}) =>
+    h.render(ReviewComposer, { memberId: "m", fixtureId: 1, mine, restrictedUntil: null, onSavedNote, ...props }).html;
+  return { ApiError, answers, stored, render, form: () => { render(); return forms.at(-1); } };
+}
+
+test("a refused review stays in the field and in no storage until a save goes through", async () => {
+  const c = composer({ onSavedNote() {} });
+  c.answers.push(new c.ApiError(422, "REVIEW_BLOCKED", "저장할 수 없습니다."));
+  c.form().onChange("막힌 글");
+  assert.deepEqual([...c.stored.values()], ["막힌 글"]);
+  await c.form().onSubmit();
+  assert.equal(c.form().text, "막힌 글");
+  assert.equal(c.form().error, "저장할 수 없습니다.");
+  assert.equal(c.stored.size, 0);
+  c.form().onChange("막힌 글을 고치는 중");
+  assert.equal(c.stored.size, 0); // still the refused text until something is saved
+  c.answers.push({ id: 9, holdReason: null });
+  await c.form().onSubmit();
+  c.form().onChange("다음 글");
+  assert.deepEqual([...c.stored.values()], ["다음 글"]);
+});
+
+test("a review kept for checking says so to its author only", async () => {
+  const notes = [];
+  const c = composer({ onSavedNote: (note) => notes.push(note), answers: [{ id: 9, holdReason: "외부 링크 확인 필요" }] });
+  c.form().onChange("링크");
+  await c.form().onSubmit();
+  assert.match(notes[0], /^평가를 저장했습니다\. 운영자 확인이 필요한/);
+  const held = composer({ mine: { id: 9, body: "링크", holdReason: "외부 링크 확인 필요" } });
+  const html = held.render();
+  assert.match(html, /검토 중/);
+  assert.match(html, /다른 이용자에게 보이지 않습니다/);
+  assert.match(html, /사유: 외부 링크 확인 필요\./);
+  assert.match(held.render({ savedNote: notes[0] }), /평가를 저장했습니다/);
+  // Closing: no date, no edit; deleting one's own review stays.
+  const closing = held.render({ restrictedUntil: "closing" });
+  assert.match(closing, /계정 해지를 예고해/);
+  assert.match(closing, /<button[^>]*disabled=""[^>]*>수정/);
+  assert.doesNotMatch(closing, /<button[^>]*disabled=""[^>]*>삭제/);
+  assert.match(held.render({ restrictedUntil: "refused" }), /바뀐 이용약관에 동의하지 않아/);
+  // Hidden for a rights request: fixing the text is not offered as the way out.
+  const asked = composer({ mine: { id: 9, body: "글", holdReason: "권리 침해 요청 확인 필요", holdByRequest: true } });
+  assert.match(asked.render({ savedNote: notes[0] }), /고쳐도 운영자가 결정할 때까지 공개되지 않습니다/);
+  assert.doesNotMatch(asked.render(), /바로 공개됩니다/);
+  assert.doesNotMatch(composer({ mine: { id: 9, body: "좋은 경기", holdReason: null } }).render(), /검토 중/);
+});
+
+test("only the operator gets a delete button, never on an own review; a hidden review is the author's", () => {
+  const item = (id, extra) => ({ id, version: 1, authorNickname: `회원${id}`, body: `평가 ${id}`, likes: 0, dislikes: 0, mine: false, myReaction: null, holdReason: null, ...extra });
+  const render = (member, list) => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": {
+        queryOptions: (o) => o,
+        useQuery: (o) => (o.queryKey[1] === "info" ? { data: o.enabled ? { data: { match: match("finished") } } : undefined } : { data: list, isPending: false }),
+        useQueryClient: () => ({}),
+      },
+      "next/navigation": { useRouter: () => ({ push() {} }) },
+      "@/features/auth/session": { useAuth: () => ({ status: "member", member: { id: "m", ...member } }), REVIEW_DRAFT_PREFIX: "x" },
+      "./ReviewComposer": { ReviewComposer: ({ mine }) => React.createElement("i", null, `내 글 ${mine?.id ?? "없음"}`) },
+    }, { URL });
+    const { ReviewSection } = load("@/features/match/ReviewSection");
+    return h.render(ReviewSection, { fixtureId: 1, sort: "popular", onSort() {} }).html;
+  };
+  const list = { summary: { count: 2 }, items: [item(1, { mine: true }), item(2)], held: null };
+  const admin = render({ isAdmin: true }, list);
+  assert.deepEqual([...admin.matchAll(/aria-label="([^"]*평가 삭제)"/g)].map((m) => m[1]), ["회원2 평가 삭제"]);
+  assert.doesNotMatch(render({ isAdmin: false }, list), /평가 삭제/);
+  const held = render({ isAdmin: false }, { summary: { count: 1 }, items: [item(2)], held: item(7, { mine: true, holdReason: "외부 링크 확인 필요" }) });
+  assert.match(held, /내 글 7/);
+  assert.doesNotMatch(held, /평가 7/); // not in the public list
+  assert.doesNotMatch(held, /권리 침해/);
+  const asked = render({ isAdmin: false }, { summary: { count: 1, byRequest: 2 }, items: [item(2)], held: null });
+  assert.match(asked, /권리 침해 요청에 따라 조치한 평가가 2건 있습니다\./);
+});
+
+test("the next member on this tab never gets the hidden review of the one before", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  let auth = { status: "loading" };
+  let changed = () => {};
+  const effects = [];
+  const load = loader({
+    "@tanstack/react-query": { queryOptions: (o) => o, useQueryClient: () => client },
+    "@/lib/api/client": { apiFetch: async () => ({ data: { items: [], held: { id: 7, body: "A의 숨긴 글" } } }) },
+    react: { ...React, useEffect: (effect) => effects.push(effect) },
+    "./session": { readAuth: () => auth, subscribeAuth: (listener) => { changed = listener; return () => {}; }, checkSession: async () => "member" },
+  });
+  const { reviewsQuery } = load("@/features/match/queries");
+  load("@/features/auth/AuthSync").AuthSync();
+  effects.forEach((effect) => effect());
+  // Nothing is asked before it is known who looks.
+  assert.equal(reviewsQuery(1, "popular", null).enabled, false);
+  auth = { status: "member", member: { id: "a" } };
+  changed();
+  const query = (viewer) => client.getQueryCache().find({ queryKey: reviewsQuery(1, "popular", viewer).queryKey });
+  const observer = new QueryObserver(client, reviewsQuery(1, "popular", "a"));
+  const stop = observer.subscribe(() => {});
+  await client.fetchQuery(reviewsQuery(1, "popular", "a"));
+  assert.equal(observer.getCurrentResult().data.held.body, "A의 숨긴 글");
+  auth = { status: "member", member: { id: "b" } };
+  changed();
+  assert.equal(query("a"), undefined);
+  observer.setOptions(reviewsQuery(1, "popular", "b")); // the next render of the section
+  assert.equal(observer.getCurrentResult().data, undefined);
+  stop();
+  client.clear();
 });
 
 test("team crest and name are one link only for team-browse teams", () => {

@@ -34,6 +34,7 @@ from app.schemas.common import DataResponse
 from app.services import accounts
 from app.services import auth_security as sec
 from app.services.accounts import RESEND_WAIT, RefreshRejected, SignupInput, utcnow
+from app.services.mail_quota import MAIL_QUOTA_KEY, mail_quota
 from app.services.mailer import EmailSender, get_email_sender
 from app.services.turnstile import code_action, verify_human
 
@@ -47,10 +48,6 @@ Sender = Annotated[EmailSender, Depends(get_email_sender)]
 # (refused requests never use it), kept below the provider quota so we answer 429 first.
 # The 1-minute resend wait is stored per address.
 code_send_limit = RateLimit("auth-code-send", [Limit(5, 10 * 60), Limit(20, 24 * 60 * 60)])
-mail_quota = RateLimiter(
-    [Limit(settings.email_hourly_limit, 60 * 60), Limit(settings.email_daily_limit, 24 * 60 * 60)]
-)
-MAIL_QUOTA_KEY = "verification-mail"
 MAIL_QUOTA_FULL = "지금은 인증 메일 요청이 많아 보낼 수 없습니다. 잠시 후 다시 시도해 주세요."
 code_email_limiter = RateLimiter([Limit(10, 24 * 60 * 60)])
 code_verify_limit = RateLimit("auth-code-verify", [Limit(30, 10 * 60)])

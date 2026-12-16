@@ -755,7 +755,12 @@ def test_startup_recovery_runs_first_logs_its_result_and_never_blocks(monkeypatc
     started = scheduler.start_scheduler()
 
     assert isinstance(started, _FakeScheduler)
-    assert events == ["recover", "start", f"add:{scheduler.RECOVERY_JOB_ID}"]
+    assert events == [
+        "recover",
+        "start",
+        f"add:{scheduler.RECOVERY_JOB_ID}",
+        f"add:{scheduler.REVIEW_NOTICES_JOB_ID}",
+    ]
     journal = capsys.readouterr().err
     expected = {
         "none": "INFO app.sync.scheduler: Startup run recovery: 0 interrupted run(s) marked failed",

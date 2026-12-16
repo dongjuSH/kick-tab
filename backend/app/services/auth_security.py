@@ -154,6 +154,7 @@ def codes_match(stored: str, email: str, purpose: str, code: str) -> bool:
 class AccessClaims:
     user_id: uuid.UUID
     version: int
+    family: uuid.UUID | None = None
 
 
 class AccessTokenExpired(Exception):
@@ -164,7 +165,13 @@ class AccessTokenInvalid(Exception):
     pass
 
 
-def encode_access_token(user_id: uuid.UUID, version: int, now: datetime | None = None) -> str:
+def encode_access_token(
+    user_id: uuid.UUID,
+    version: int,
+    now: datetime | None = None,
+    family: uuid.UUID | None = None,
+) -> str:
+    """`family`: the login session (refresh-token family), for the operator check."""
     issued = now or datetime.now(UTC)
     payload = {
         "sub": str(user_id),
@@ -173,6 +180,8 @@ def encode_access_token(user_id: uuid.UUID, version: int, now: datetime | None =
         "exp": int((issued + ACCESS_TOKEN_TTL).timestamp()),
         "typ": "access",
     }
+    if family is not None:
+        payload["sid"] = str(family)
     return jwt.encode(payload, _secret(), algorithm=JWT_ALGORITHM)
 
 
@@ -188,6 +197,11 @@ def decode_access_token(token: str) -> AccessClaims:
     if payload.get("typ") != "access":
         raise AccessTokenInvalid
     try:
-        return AccessClaims(user_id=uuid.UUID(payload["sub"]), version=int(payload.get("ver", 0)))
+        sid = payload.get("sid")
+        return AccessClaims(
+            user_id=uuid.UUID(payload["sub"]),
+            version=int(payload.get("ver", 0)),
+            family=uuid.UUID(sid) if sid else None,
+        )
     except (ValueError, TypeError):
         raise AccessTokenInvalid from None

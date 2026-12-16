@@ -6,7 +6,12 @@ Once a day, rows past their retention are deleted for good:
 - refresh_tokens: 30 days after they expired or were revoked (reuse detection only needs
   the family while its tokens could still be presented);
 - feedback: 1 year after it was received;
-- users.review_restricted_until: cleared once the restriction has ended (terms 제9조).
+- users.review_restricted_until and review_manual_until: cleared once ended (terms 제9조);
+- review_moderation_log: 1 year after the action;
+- review_removals that count for nothing (or were overturned) and overturned review_strikes:
+  1 year. Those behind a counted violation stay until the member leaves;
+- review_mail_sends (a random key and a moment, for the daily limit): 2 days;
+- admin_confirmations: 30 days after they ended.
 Live sessions, unexpired codes, newer feedback and running restrictions are never touched.
 
 Each step commits on its own, so the job never holds locks on two kinds of rows at once and
@@ -17,15 +22,23 @@ that reads a row the job is deleting waits for the row lock (`request_code`).
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from sqlalchemy import delete, or_, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.models.feedback import Feedback
+from app.models.moderation import (
+    AdminConfirmation,
+    ReviewMailSend,
+    ReviewModerationLog,
+    ReviewRemoval,
+    ReviewStrike,
+)
 from app.models.user import EmailVerification, RefreshToken, User
 
 VERIFICATION_RETENTION = timedelta(days=30)
 SESSION_RETENTION = timedelta(days=30)
 FEEDBACK_RETENTION = timedelta(days=365)
+MODERATION_RETENTION = timedelta(days=365)
 
 
 @dataclass(frozen=True)
@@ -34,6 +47,7 @@ class Purged:
     refresh_tokens: int
     feedback: int
     restrictions: int
+    moderation: int
 
 
 def purge_expired(session: Session, now: datetime) -> Purged:
@@ -61,4 +75,27 @@ def purge_expired(session: Session, now: datetime) -> Purged:
         )
     )
     feedback = step(delete(Feedback).where(Feedback.created_at < now - FEEDBACK_RETENTION))
-    return Purged(verifications, refresh_tokens, feedback, restrictions)
+    step(
+        update(User)
+        .where(User.review_manual_until.is_not(None), User.review_manual_until <= now)
+        .values(review_manual_until=None)
+    )
+    old = now - MODERATION_RETENTION
+    moderation = step(delete(ReviewModerationLog).where(ReviewModerationLog.at < old))
+    moderation += step(
+        delete(ReviewRemoval).where(
+            ReviewRemoval.removed_at < old,
+            or_(
+                ReviewRemoval.strike_id.is_(None),
+                ReviewRemoval.overturned_at < old,
+                # Left the count with the whole violation (other terms apply to the member).
+                ReviewRemoval.strike_id.in_(
+                    select(ReviewStrike.id).where(ReviewStrike.voided_at < old)
+                ),
+            ),
+        )
+    )
+    moderation += step(delete(ReviewStrike).where(ReviewStrike.voided_at < old))
+    moderation += step(delete(ReviewMailSend).where(ReviewMailSend.at < now - timedelta(days=2)))
+    moderation += step(delete(AdminConfirmation).where(AdminConfirmation.expires_at < cutoff))
+    return Purged(verifications, refresh_tokens, feedback, restrictions, moderation)

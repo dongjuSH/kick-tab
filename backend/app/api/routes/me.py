@@ -19,8 +19,12 @@ from app.schemas.auth import (
     MemberResponse,
     PasswordChangeRequest,
 )
-from app.schemas.match_detail import MyReviewsResponse
-from app.services import accounts, member_favorites
+from app.schemas.match_detail import (
+    MyReviewsResponse,
+    ReviewRemovalsResponse,
+    ReviewRemovalsSeen,
+)
+from app.services import accounts, member_favorites, moderation
 from app.services.accounts import utcnow
 from app.services.reviews import my_reviews
 
@@ -82,3 +86,15 @@ def read_my_reviews(user: Member, db: Db) -> MyReviewsResponse:
     """The member's reviews, newest first: match, body, counts, `createdAt`, and `editedAt`
     only for reviews changed after writing (my page shows '수정 YYYY.MM.DD')."""
     return MyReviewsResponse(data=my_reviews(db, user.id))
+
+
+@router.get("/review-removals")
+def read_review_removals(user: Member, db: Db) -> ReviewRemovalsResponse:
+    """Reviews the operator deleted: the match, the reason and when. Never the text."""
+    return ReviewRemovalsResponse(data=moderation.my_removals(db, user.id, utcnow()))
+
+
+@router.post("/review-removals/seen", status_code=status.HTTP_204_NO_CONTENT)
+def see_review_removals(payload: ReviewRemovalsSeen, user: Member, db: Db) -> None:
+    """The page showed these notices (the appeal period counts from the first time)."""
+    moderation.mark_seen(db, user.id, payload.ids, utcnow())

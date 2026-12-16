@@ -17,7 +17,8 @@ export const queryKeys = {
     records: (id: number) => ["matches", "records", { id }] as const,
     headToHead: (id: number) => ["matches", "head-to-head", { id }] as const,
     video: (id: number) => ["matches", "video", { id }] as const,
-    reviews: (id: number, sort: string) => ["matches", "reviews", { id, sort }] as const,
+    /** `viewer`: the member's id or "guest". The answer holds the viewer's own hidden review. */
+    reviews: (id: number, sort: string, viewer: string) => ["matches", "reviews", { id, sort, viewer }] as const,
   },
   competitions: {
     all: ["competitions"] as const,
@@ -74,5 +75,9 @@ export const queryKeys = {
     all: ["me"] as const,
     favorites: () => ["me", "favorites"] as const,
     reviews: () => ["me", "reviews"] as const,
+    removals: () => ["me", "review-removals"] as const,
+    /** The operator's page: under "me", so another viewer never sees what it loaded. */
+    adminSession: () => ["me", "admin", "session"] as const,
+    adminReviews: () => ["me", "admin", "reviews"] as const,
   },
 } as const;

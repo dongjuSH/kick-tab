@@ -52,6 +52,8 @@ test("only review intents are read and login links stay internal", () => {
   assert.equal(loginHref("/matches/5", "review:5"), "/login?returnTo=%2Fmatches%2F5&intent=review%3A5");
   assert.equal(loginHref("https://evil.example"), "/login?returnTo=%2F");
   assert.equal(isMemberOnlyPath("/mypage"), true);
+  assert.equal(isMemberOnlyPath("/admin"), true);
+  assert.equal(isMemberOnlyPath("/administrators"), false);
   assert.equal(isMemberOnlyPath("/matches/1"), false);
 });
 

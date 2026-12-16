@@ -17,6 +17,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    SmallInteger,
     Text,
     UniqueConstraint,
     Uuid,
@@ -42,10 +43,14 @@ class User(Base):
         CheckConstraint(
             "login_method <> 'email' OR password_hash IS NOT NULL", name="email_has_password"
         ),
+        CheckConstraint(
+            "review_terms IN ('applied', 'old', 'refused')", name="review_terms_allowed"
+        ),
         # Stored lower-cased; one account per address.
         CheckConstraint("email = lower(email)", name="email_lowercase"),
         UniqueConstraint("email", name="uq_users_email"),
         Index("uq_users_nickname_lower", text("lower(nickname)"), unique=True),
+        Index("uq_users_one_admin", "is_admin", unique=True, postgresql_where=text("is_admin")),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -63,6 +68,24 @@ class User(Base):
     review_restricted_until: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    # The part of it set by hand (`restrict`), kept apart from the counted violations: an
+    # overturned violation must not end it. `review_restricted_until` is the later of the two.
+    review_manual_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # Whether the review rules of the terms (제8조·제9조) apply: 'applied'; 'old' = the notice
+    # of the change did not reach the member in time, so neither the checks nor the count
+    # apply; 'refused' = the member said no, so reviews cannot be written or edited.
+    review_terms: Mapped[str] = mapped_column(Text, nullable=False, server_default="applied")
+    # A closing notice is in force: no reviews until the account is closed (no end moment).
+    review_closing: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, server_default=text("false")
+    )
+    # Notice mails of counted violations that this server sent, or may have sent, to the member:
+    # never more than four, also when an accepted appeal takes a step back.
+    review_mail_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
+    # The one operator account (`python -m app.moderation grant-admin`, never by a request).
+    is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class AuthIdentity(Base):
@@ -91,7 +114,7 @@ class EmailVerification(Base):
 
     __tablename__ = "email_verifications"
     __table_args__ = (
-        CheckConstraint("purpose IN ('signup', 'password_reset')", name="purpose_allowed"),
+        CheckConstraint("purpose IN ('signup', 'password_reset', 'admin')", name="purpose_allowed"),
         CheckConstraint("failed_attempts >= 0", name="failed_attempts_positive"),
         UniqueConstraint("email", "purpose", name="uq_email_verifications_email_purpose"),
     )

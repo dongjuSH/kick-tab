@@ -335,7 +335,7 @@ test("C: list pages state their metadata per request; searches and views are not
     // Beyond the API's last page (422, Codex N4).
     "/results?season=2026&page=10001",
     "/?date=2026-12-05", "/?team=40", "/standings?league=2&stage=zzz", "/standings?league=39&type=fouls",
-    "/login", "/signup", "/password-reset", "/mypage", "/news/original?id=1",
+    "/login", "/signup", "/password-reset", "/mypage", "/admin", "/news/original?id=1",
   ]) {
     const result = await page(pathname, { ua });
     assert.equal(result.status, 200, pathname);

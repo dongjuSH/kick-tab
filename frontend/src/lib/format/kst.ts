@@ -108,3 +108,10 @@ export function formatRelativeKst(value: string, now: Date = new Date()): string
 
 /** Shown for values the provider did not supply (guide §4). */
 export const MISSING = "—";
+
+/** "2026.12.01 18:30" in KST: the end of a restriction, the operator's page. */
+export function formatDotMinute(iso: string): string {
+  const kst = new Date(Date.parse(iso) + 9 * 3600_000);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${kst.getUTCFullYear()}.${pad(kst.getUTCMonth() + 1)}.${pad(kst.getUTCDate())} ${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())}`;
+}

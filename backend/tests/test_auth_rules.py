@@ -1,6 +1,7 @@
 """Chat 02 rules that need no database: input rules (P-04), tokens, codes, mail, CSRF."""
 
 import re
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -156,10 +157,13 @@ def test_smtp_sender_uses_settings(monkeypatch):
 
 def test_mail_quota_stays_under_provider_quota():
     from app.api.routes import auth as auth_routes
+    from app.services.mail_quota import admin_mail_quota
 
     windows = {limit.window_seconds: limit.max_requests for limit in auth_routes.mail_quota._limits}
-    assert windows[24 * 60 * 60] == settings.email_daily_limit < 100
-    assert windows[60 * 60] == settings.email_hourly_limit
+    reserve = {limit.window_seconds: limit.max_requests for limit in admin_mail_quota._limits}
+    # A few mails are set aside for the operator's own code (2026-12-15).
+    assert windows[24 * 60 * 60] + reserve[24 * 60 * 60] == settings.email_daily_limit < 100
+    assert windows[60 * 60] + reserve[60 * 60] == settings.email_hourly_limit
     # Requests are limited per client only; the service-wide cap counts sent mails.
     assert auth_routes.code_send_limit.global_limiter is None
 
@@ -571,7 +575,7 @@ def test_smtp_acceptance_survives_close_and_later_commit_failures(monkeypatch, f
 
     quota = RateLimiter([Limit(1, 86400)])
     monkeypatch.setattr(routes, "mail_quota", quota)
-    monkeypatch.setattr(mailer.smtplib, "SMTP", Smtp)
+    monkeypatch.setattr(mailer, "_Smtp", Smtp)
     sender = mailer.SmtpSender("mock.invalid", 587, "mock", "mock", "no-reply@example.invalid")
     app.dependency_overrides[get_db] = Db
     app.dependency_overrides[get_email_sender] = lambda: sender
@@ -595,3 +599,113 @@ def test_smtp_acceptance_survives_close_and_later_commit_failures(monkeypatch, f
         for dependency in (get_db, get_email_sender, routes.code_send_limit):
             app.dependency_overrides.pop(dependency, None)
         routes.code_email_limiter.reset()
+
+
+@pytest.mark.parametrize("drips", ["greeting", "answer", "tls"])
+def test_a_mail_server_that_drips_is_cut_off(drips):
+    """Every byte arrives well inside the timeout of one read; only the whole limit, which
+    starts before the connection, ends it."""
+    import socket
+    import threading
+    import time
+
+    stop = threading.Event()
+    with socket.create_server(("127.0.0.1", 0)) as server:
+
+        def drip():
+            connection, _ = server.accept()
+            byte = b"2"
+            with connection:
+                try:
+                    if drips != "greeting":
+                        connection.sendall(b"220 slow\r\n")
+                        connection.recv(1024)
+                    if drips == "tls":
+                        connection.sendall(b"250-slow\r\n250 STARTTLS\r\n")
+                        connection.recv(1024)
+                        connection.sendall(b"220 go\r\n")
+                        connection.recv(4096)
+                        # A handshake record of which one byte at a time arrives.
+                        connection.sendall(b"\x16\x03\x03\x40\x00")
+                        byte = b"\x00"
+                    while not stop.wait(0.05):
+                        connection.sendall(byte)
+                except OSError:
+                    pass
+
+        worker = threading.Thread(target=drip, daemon=True)
+        worker.start()
+        sender = mailer.SmtpSender(
+            "127.0.0.1", server.getsockname()[1], "mock", "mock", "no-reply@example.invalid",
+            timeout=5, total_timeout=0.5,
+        )  # fmt: skip
+        began = time.monotonic()
+        with pytest.raises(mailer.EmailSendError) as failed:
+            sender.send_raw("a@example.invalid", b"x")
+        assert 0.4 < time.monotonic() - began < 2 and not failed.value.uncertain
+        stop.set()
+        worker.join(timeout=5)
+
+
+def test_connecting_is_part_of_the_whole_limit(monkeypatch):
+    """Two addresses that never answer share one deadline."""
+    import socket
+    import time
+
+    waits = []
+
+    def never(address, timeout):
+        waits.append(timeout)
+        time.sleep(timeout)
+        raise TimeoutError
+
+    found = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (f"192.0.2.{n}", 587)) for n in (1, 2, 3)]
+    monkeypatch.setattr(mailer.socket, "getaddrinfo", lambda *a: found)
+    monkeypatch.setattr(mailer.socket, "create_connection", never)
+    sender = mailer.SmtpSender(
+        "mock.invalid", 587, "mock", "mock", "no-reply@example.invalid",
+        timeout=0.2, total_timeout=0.3,
+    )  # fmt: skip
+    began = time.monotonic()
+    with pytest.raises(mailer.EmailSendError) as failed:
+        sender.send_raw("a@example.invalid", b"x")
+    assert time.monotonic() - began < 0.6 and not failed.value.uncertain
+    assert waits[0] == 0.2 and waits[1] < 0.15 and sum(waits) <= 0.35  # a clock tick
+
+
+@pytest.mark.parametrize("broken", ["dup", "close"])
+def test_a_mail_connection_is_closed_when_its_setup_or_end_fails(monkeypatch, broken):
+    closed = []
+
+    class Socket:
+        def __init__(self, name):
+            self.name = name
+
+        def settimeout(self, _):
+            pass
+
+        def dup(self):
+            if broken == "dup":
+                raise OSError("no handle left")
+            return Socket("second")
+
+        def close(self):
+            closed.append(self.name)
+
+    monkeypatch.setattr(mailer.socket, "getaddrinfo", lambda *a: [(0, 0, 0, "", ("h", 1))])
+    monkeypatch.setattr(mailer.socket, "create_connection", lambda *a: Socket("first"))
+    if broken == "dup":
+        with pytest.raises(OSError):
+            mailer._Smtp("h", 1, 1.0, time.monotonic() + 5)
+        assert closed == ["first"]
+        return
+    monkeypatch.setattr(mailer.smtplib.SMTP, "getreply", lambda self: (220, b"ready"))
+    smtp = mailer._Smtp("h", 1, 1.0, time.monotonic() + 5)
+
+    def fails(self):
+        raise OSError("broken")
+
+    monkeypatch.setattr(mailer.smtplib.SMTP, "close", fails)
+    with pytest.raises(OSError):
+        smtp.close()
+    assert closed == ["second"]

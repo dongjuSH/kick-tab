@@ -3,19 +3,22 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { DataState } from "@/components/ui/DataState";
 import { checkSession, memberRequest, useAuth } from "@/features/auth/session";
-import { ReviewRestrictionNotice, useRestrictionEnd } from "@/features/match/ReviewRestriction";
+import { HELD_BY_REQUEST, HELD_SHORT, heldReasonText } from "@/features/match/heldReview";
+import { ReviewRestrictionNotice, reviewRestriction, useRestrictionEnd } from "@/features/match/ReviewRestriction";
 import { ReviewTextForm } from "@/features/match/ReviewTextForm";
 import { apiFetch } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MyReview } from "@/lib/api/types";
-import { scoreText, teamName } from "@/lib/format/match";
+import { matchTitle } from "@/lib/format/match";
 import { reactionsText, reviewDatesText, reviewEditRefusal } from "./model";
 import { AreaError, MyCard } from "./MyCard";
 import { myReviewsQuery } from "./queries";
+import { ReviewRemovals } from "./ReviewRemovals";
 
 /** Reviews shown at first and added by each '더 보기' (Figma 52:2674, 2026-11-24). */
 const REVIEWS_STEP = 5;
@@ -28,6 +31,8 @@ const REVIEWS_STEP = 5;
  * A restricted member (terms 제9조) sees the match page's notice and no edit, delete stays.
  * Five at first; '더 보기' shows five more each time and leaves once all are shown. The server
  * sends the whole list at once; the shown count stays through edits and deletions.
+ * Above the list: the restriction and the reviews the operator deleted; '검토 중' marks one that
+ * only its author sees (Figma 991:23741).
  */
 export function MyReviews() {
   const query = useQuery(myReviewsQuery);
@@ -40,7 +45,7 @@ export function MyReviews() {
     requestAnimationFrame(() => list.current?.children[first]?.querySelector<HTMLElement>("a")?.focus());
   };
   const auth = useAuth();
-  const restrictedUntil = auth.status === "member" ? (auth.member.reviewRestrictedUntil ?? null) : null;
+  const restrictedUntil = auth.status === "member" ? reviewRestriction(auth.member) : null;
   useRestrictionEnd(restrictedUntil);
 
   let body;
@@ -51,7 +56,6 @@ export function MyReviews() {
   else
     body = (
       <>
-        {restrictedUntil && <ReviewRestrictionNotice until={restrictedUntil} />}
         <ul ref={list} className="flex flex-col">
           {query.data.slice(0, shown).map((review) => (
             <ReviewRow key={review.id} review={review} restricted={Boolean(restrictedUntil)} />
@@ -67,6 +71,8 @@ export function MyReviews() {
 
   return (
     <MyCard title="내 평가" titleId="my-reviews-title">
+      {restrictedUntil && <ReviewRestrictionNotice until={restrictedUntil} />}
+      <ReviewRemovals />
       {body}
     </MyCard>
   );
@@ -90,7 +96,7 @@ function ReviewRow({ review, restricted }: { review: MyReview; restricted: boole
     if (mode === "delete") keepButton.current?.focus();
   }, [mode]);
   const { match } = review;
-  const title = `${teamName(match.home)} ${scoreText(match)} ${teamName(match.away)}`;
+  const title = matchTitle(match);
 
   // The match page's count and list and this list both change.
   const refresh = () =>
@@ -170,6 +176,15 @@ function ReviewRow({ review, restricted }: { review: MyReview; restricted: boole
       <Link href={`/matches/${match.id}`} prefetch={false} className="self-start text-body font-bold text-fg hover:underline">
         {title}
       </Link>
+      {review.holdReason && (
+        <div className="flex flex-col gap-2 text-small text-fg-secondary">
+          <div className="flex items-center gap-2">
+            <Badge tone="warning">검토 중</Badge>
+            <p>{review.holdByRequest ? HELD_BY_REQUEST : HELD_SHORT}</p>
+          </div>
+          <p className="break-words">{heldReasonText(review.holdReason)}</p>
+        </div>
+      )}
       {mode === "edit" ? (
         <ReviewTextForm
           label="평가 수정"

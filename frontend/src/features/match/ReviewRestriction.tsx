@@ -2,22 +2,32 @@
 
 import { useEffect } from "react";
 import { checkSession } from "@/features/auth/session";
+import type { Member } from "@/lib/api/types";
+import { formatDotMinute } from "@/lib/format/kst";
 
-/** "2026.12.01 18:30" in KST, the time the restriction ends. */
-function formatRestriction(iso: string): string {
-  const kst = new Date(Date.parse(iso) + 9 * 3600_000);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${kst.getUTCFullYear()}.${pad(kst.getUTCMonth() + 1)}.${pad(kst.getUTCDate())} ${pad(kst.getUTCHours())}:${pad(kst.getUTCMinutes())}`;
+/** Until when writing is blocked; "closing": a closing notice is in force; "refused": the
+ *  member refused the changed review terms. */
+export type Restriction = string | "closing" | "refused";
+
+/** Terms 제9조: what blocks this member's reviews now, or null. */
+export function reviewRestriction(member: Member): Restriction | null {
+  if (member.reviewClosing) return "closing";
+  return member.reviewTermsRefused ? "refused" : (member.reviewRestrictedUntil ?? null);
 }
 
+const WITHOUT_END: Record<string, string> = {
+  closing: "계정 해지를 예고해 경기 평가를 작성·수정할 수 없습니다.",
+  refused: "바뀐 이용약관에 동의하지 않아 경기 평가를 작성·수정할 수 없습니다.",
+};
+
 /**
- * Review restriction (terms 제9조, `Member.reviewRestrictedUntil`): the notice shown where a
- * review would be written or edited — match page and my page.
+ * Review restriction (terms 제9조): the notice shown where a review would be written or
+ * edited — match page and my page.
  */
-export function ReviewRestrictionNotice({ until }: { until: string }) {
+export function ReviewRestrictionNotice({ until }: { until: Restriction }) {
   return (
     <p role="status" className="rounded-control bg-warning-bg p-3 text-small text-warning">
-      운영 정책에 따라 {formatRestriction(until)}까지 경기 평가를 작성·수정할 수 없습니다.
+      {WITHOUT_END[until] ?? `운영 정책에 따라 ${formatDotMinute(until)}까지 경기 평가를 작성·수정할 수 없습니다.`}{" "}
       문의는 kicktab-auth@gmail.com으로 보내 주세요.
     </p>
   );
@@ -28,9 +38,9 @@ export function ReviewRestrictionNotice({ until }: { until: string }) {
  * form comes back without a reload (Codex N2). Checked each minute (long timeouts are capped
  * by the browser).
  */
-export function useRestrictionEnd(until: string | null) {
+export function useRestrictionEnd(until: Restriction | null) {
   useEffect(() => {
-    if (!until) return;
+    if (!until || until in WITHOUT_END) return;
     const end = Date.parse(until);
     const timer = setInterval(() => {
       if (Date.now() >= end) void checkSession();

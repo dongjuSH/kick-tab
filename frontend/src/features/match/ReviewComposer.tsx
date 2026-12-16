@@ -4,13 +4,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "@/lib/api/query-keys";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { clearReviewIntent, hasReviewIntent, loginHref, rememberReviewIntent } from "@/features/auth/returnTo";
 import { apiFetch } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { ReviewItem } from "@/lib/api/types";
 import { REVIEW_DRAFT_PREFIX, checkSession, memberRequest } from "@/features/auth/session";
-import { ReviewRestrictionNotice, useRestrictionEnd } from "./ReviewRestriction";
+import { HELD_AFTER_EDIT, HELD_AFTER_SAVE, HELD_BY_REQUEST, HELD_NOTE, heldReasonText } from "./heldReview";
+import { ReviewRestrictionNotice, useRestrictionEnd, type Restriction } from "./ReviewRestriction";
 import { ReviewTextForm } from "./ReviewTextForm";
 
 /**
@@ -43,20 +45,30 @@ function writeDraft(memberId: string, fixtureId: number, text: string | null) {
  * (text, n / 300, 등록), or the member's own review with 수정 · 삭제. One per member and
  * match; empty or space-only text cannot be sent. If the session is lost while writing, the
  * text is kept and the login returns here (no automatic submit).
+ *
+ * Save-time checks (user decision 2026-12-15): a refused text stays in the field only — it is
+ * kept in no storage until a save goes through or the writing starts over. A text the operator
+ * has to look at is the own review with '검토 중', seen by nobody else (Figma 991:23226).
  */
 export function ReviewComposer({
   memberId,
   fixtureId,
   mine,
   restrictedUntil,
+  savedNote = null,
+  onSavedNote,
 }: {
   /** The signed-in member (drafts are kept per member). */
   memberId: string;
   /** Terms 제9조: writing and editing are blocked until this moment (null = free). */
-  restrictedUntil: string | null;
+  restrictedUntil: Restriction | null;
   fixtureId: number;
-  /** The member's own review of this match, when the list has it. */
+  /** The member's own review of this match: in the list, or hidden until it is checked. */
   mine: ReviewItem | undefined;
+  /** What the last save said about a hidden review. Held by the parent: a first save gives
+   *  this area a new key. */
+  savedNote?: string | null;
+  onSavedNote?: (note: string | null) => void;
 }) {
   const queryClient = useQueryClient();
   const router = useRouter();
@@ -67,6 +79,8 @@ export function ReviewComposer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const area = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  // A refused text is not kept in this tab's storage (see above).
+  const refused = useRef(false);
   // Restricted (terms 제9조): an own review is shown read-only with 삭제 still available —
   // even when an edit was open or a kept edit draft was restored (Codex N1).
   const current = restrictedUntil && mine ? null : (mode ?? (mine ? null : "write"));
@@ -103,7 +117,7 @@ export function ReviewComposer({
 
   const change = (value: string) => {
     setText(value);
-    writeDraft(memberId, fixtureId, value);
+    if (!refused.current) writeDraft(memberId, fixtureId, value);
   };
 
   // The match's list and the member's own list on the my page (written, edited or deleted
@@ -123,7 +137,12 @@ export function ReviewComposer({
       router.push(loginHref(`/matches/${fixtureId}`, `review:${fixtureId}`));
       return;
     }
-    if (isApiError(caught) && caught.code === "REVIEW_EXISTS") void refresh();
+    if (isApiError(caught) && caught.code === "REVIEW_BLOCKED") {
+      refused.current = true;
+      writeDraft(memberId, fixtureId, null);
+    }
+    // Gone meanwhile (deleted in another tab or by the operator): show what is stored.
+    if (isApiError(caught) && (caught.code === "REVIEW_EXISTS" || caught.status === 404)) void refresh();
     // Restricted after this page loaded: read the member again so the notice replaces the form.
     if (isApiError(caught) && caught.code === "REVIEW_RESTRICTED") void checkSession();
     setError(isApiError(caught) ? caught.message : fallback);
@@ -133,12 +152,15 @@ export function ReviewComposer({
     setPending(true);
     setError(null);
     try {
-      if (current === "edit" && mine) {
-        await memberRequest(() => apiFetch(`/reviews/${mine.id}`, { method: "PATCH", body: { body: text } }));
-      } else {
-        await memberRequest(() => apiFetch(`/fixtures/${fixtureId}/reviews`, { method: "POST", body: { body: text } }));
-      }
+      const editing = current === "edit" && mine;
+      const { data: saved } = await memberRequest(() =>
+        editing
+          ? apiFetch<ReviewItem>(`/reviews/${mine.id}`, { method: "PATCH", body: { body: text } })
+          : apiFetch<ReviewItem>(`/fixtures/${fixtureId}/reviews`, { method: "POST", body: { body: text } }),
+      );
       writeDraft(memberId, fixtureId, null);
+      refused.current = false;
+      onSavedNote?.(saved.holdReason ? (editing && mine.holdReason ? HELD_AFTER_EDIT : HELD_AFTER_SAVE) : null);
       setText("");
       setMode(null);
       await refresh();
@@ -178,8 +200,17 @@ export function ReviewComposer({
   if (current === null && mine) {
     return (
       <div ref={area} className="flex flex-col gap-2 rounded-control bg-subtle p-4">
-        <p className="text-label font-bold text-fg">내 평가</p>
+        <div className="flex items-center gap-2">
+          <p className="text-label font-bold text-fg">내 평가</p>
+          {mine.holdReason && <Badge tone="warning">검토 중</Badge>}
+        </div>
         <p className="text-body break-words whitespace-pre-line text-fg">{mine.body}</p>
+        {mine.holdReason && (
+          <div className="flex flex-col gap-1 text-small text-fg-secondary">
+            <p role="status">{mine.holdByRequest ? HELD_BY_REQUEST : (savedNote ?? HELD_NOTE)}</p>
+            <p className="break-words">{heldReasonText(mine.holdReason)}</p>
+          </div>
+        )}
         {confirmDelete ? (
           <div role="group" aria-label="평가 삭제 확인" className="flex flex-wrap items-center gap-2">
             <p className="flex-1 text-small text-fg-secondary">이 평가를 삭제할까요? 삭제하면 되돌릴 수 없습니다.</p>
@@ -196,6 +227,7 @@ export function ReviewComposer({
               variant="text"
               disabled={Boolean(restrictedUntil)}
               onClick={() => {
+                refused.current = false;
                 setText(mine.body);
                 setMode("edit");
                 setError(null);
@@ -239,6 +271,7 @@ export function ReviewComposer({
         onCancel={
           current === "edit"
             ? () => {
+                refused.current = false;
                 writeDraft(memberId, fixtureId, null);
                 setMode(null);
                 setText("");

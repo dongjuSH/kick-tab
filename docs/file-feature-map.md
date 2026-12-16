@@ -51,6 +51,7 @@ apps/
 | 팀 상세 `/teams/[id]` | `features/team-detail/` | `routes/teams.py` | `services/team_detail.py` | `sync/team_detail.py` |
 | 로그인·회원가입·비밀번호 찾기 | `features/auth/` | `routes/auth.py`, `api/auth.py` | `services/accounts.py`, `auth_security.py`, `mailer.py` | `sync/retention.py`(보관 기간 정리) |
 | 마이페이지 `/mypage` | `features/mypage/` | `routes/me.py`, `routes/reviews.py` | `services/accounts.py`, `member_favorites.py`, `reviews.py` | — |
+| 관리 `/admin`(운영자 전용) | `features/admin/` | `routes/admin.py` | `services/moderation.py`, `review_mail.py`, `admin_access.py` | `sync/review_notices.py`(메일 발송·임시조치 30일 종료·운영 알림) |
 | 의견 보내기(푸터) | `features/feedback/` | `routes/feedback.py` | `services/feedback.py`, `notifications/discord.py` | — |
 | 이미지 출처 `/image-credits`(푸터) | `features/image-credits/` | `routes/image_credits.py`, `routes/images.py` | `services/image_credits.py`, `images.py`, `player_photos.py` | `sync/images.py`, `player_photos.py` |
 | 헤더·푸터·공통 UI | `components/layout/`, `components/ui/`, `components/common/` | — | — | — |
@@ -68,7 +69,7 @@ apps/
 | `app/main.py` | FastAPI 앱 생성, 오류 처리·CORS·`/api/v1` 라우터·`/health`, 스케줄러 시작·종료 |
 | `app/config.py` | 환경 변수 설정(`.env`) — CORS, 스케줄러, API 한도, 현재 시즌, 비밀 값, TOP 5 모델, 뉴스 대회별 갱신 주기(경기 있는 날·없는 날)·하루 호출 상한·월 사용액 기준 |
 | `app/database.py`, `app/check_database.py` | psycopg 직접 연결(검증 TLS), `python -m app.check_database` 연결 확인 |
-| `app/moderation.py` | 운영 명령 `python -m app.moderation` — 평가 작성 제한 설정·해제, 계정 해지 |
+| `app/moderation.py` | 운영 명령 `python -m app.moderation` — 관리자 권한, 평가 숨김·해제·삭제, 권리침해 통지 기록, 이의 인용과 정정 확인, 직접 보낼 안내문, 해지 예고 메일 전달 확인, 직접 보낸 해지 예고, 작성 제한, 회원별 약관 적용, 계정 해지 |
 | `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
 | `app/video_admin.py` | 운영 명령 `python -m app.video_admin` — 영상 채널 등록·공개·수집 켜고 끄기, 잘못 연결된 영상 내리기, 채널별 연결·보류 수 |
 | `app/video_trial.py` | 영상 매칭 비공개 시험 `python -m app.video_trial`(DB 쓰기 없음, 채널별 결과·CSV) |
@@ -176,7 +177,12 @@ apps/
 | `mailer.py` | 인증번호 메일 발송(Resend SMTP, 텍스트 본문 + 사이트 디자인 HTML — 로고는 `public/brand/logo-mail.png`) |
 | `turnstile.py` | 인증번호 요청 전 Cloudflare Turnstile 토큰 확인(Siteverify, 비밀 키가 없으면 로컬은 건너뛰고 운영은 거절) |
 | `member_favorites.py` | 회원 관심 팀 조회·등록(10팀)·해제 |
-| `moderation.py` | 평가 작성 제한 설정·해제 |
+| `moderation.py` | 경기 평가 검수 — 숨김·해제·삭제, 위반 횟수와 제한, 이의, 해지 조건, 마이페이지 삭제 안내 |
+| `review_rules.py` | 저장할 때 쓰는 판정 규칙(통과·차단·검토)과 검토 사유 이름 |
+| `review_policy.py` | 검수 스위치와 시행일 확인 |
+| `review_mail.py` | 조치 안내 메일 4종의 양식과 발송 작업 |
+| `mail_quota.py` | 인증·조치 메일이 함께 쓰는 발송 한도 |
+| `admin_access.py` | 관리 페이지 권한과 로그인 세션별 추가 인증 |
 | `retention.py` | 보관 기간이 지난 인증·세션·의견 기록 정리 |
 | `feedback.py` | 의견 저장, 중복 확인 |
 | `top_matches.py` | TOP 5 공개 결과 선택, 공개 버전 |
@@ -242,6 +248,7 @@ apps/
 | `versions/0022`~`0024` | 이미지 자산, 선수 사진 출처, 선수 검색 이름 |
 | `versions/0025` | 뉴스 `description` 열 삭제(Brave 전환) |
 | `versions/0026` | API-Football 공유 예산(`api_quota_days`, `api_send_pace`) |
+| `versions/0033` | 경기 평가 검수(공개 여부, 위반 횟수·안내 메일, 삭제 기록, 관리자 인증) |
 
 ### `tests/` 백엔드 테스트
 
@@ -263,6 +270,7 @@ apps/
 | `test_server_render_reads_db.py` | 서버 렌더가 부르는 조회(경기·지난 경기·시즌·대회·사이트맵)의 공급사 호출 시도 0회(SEO D) |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
+| `test_review_rules.py`, `test_review_moderation_db.py` | 평가 판정 문장, 검수·횟수·메일·관리자 접근 |
 | `test_images.py`, `test_images_db.py`, `test_player_photos.py` | 이미지 저장·제공·내리기, 출처 목록·검색, 사진 대조·라이선스 판정 |
 
 ## 프런트엔드 `frontend/`
@@ -289,6 +297,7 @@ apps/
 | `teams/[id]/page.tsx` | `/teams/[id]` 팀 상세(팀 정보·경기 탭 서버 렌더링) |
 | `matches/[id]/page.tsx` | `/matches/[id]` 경기 상세 |
 | `mypage/page.tsx` | `/mypage` 마이페이지 |
+| `admin/page.tsx` | `/admin` 관리(검색 제외, 운영자가 아니면 404 화면) |
 | `login`·`signup`·`password-reset/page.tsx` | 로그인·회원가입·비밀번호 찾기 |
 | `news/original/page.tsx` | 뉴스 원문 확인 후 이동 |
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
@@ -363,6 +372,7 @@ apps/
 | `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |
 | | `session.ts`, `AuthSync.tsx`, `returnTo.ts`, `rules.ts` | 로그인 상태·자동 갱신, 로그인 후 돌아갈 곳, 입력 규칙·닉네임 금칙어 |
 | `mypage/` | `MyPage.tsx`, `FavoriteTeams.tsx`, `MyReviews.tsx`, `AccountPanel.tsx` | 마이페이지 조립, 관심 팀·팀별 다음 경기, 내 평가, 계정 관리 |
+| `admin/` | `AdminPage.tsx`, `AdminCodeCard.tsx`, `AdminReviewList.tsx`, `RemoveReviewDialog.tsx`, `model.ts`, `queries.ts` | 관리 페이지 조립, 인증번호 확인, 검수·메일 확인 목록, 삭제 창(경기 상세와 공용) |
 | | `PasswordDialog.tsx`, `WithdrawDialog.tsx`, `MyCard.tsx`, `model.ts`, `queries.ts` | 비밀번호 변경 창, 탈퇴 확인 창, 영역 카드, 화면 규칙, 조회 |
 | `feedback/` | `FeedbackProvider.tsx`, `FeedbackButton.tsx`, `FeedbackDialog.tsx`, `draft.ts` | 의견 보내기 창과 임시 저장 |
 | `legal/` | `documents.ts`, `LegalLink.tsx`, `LegalPage.tsx`, `markdown.ts`, `CookieSettings.tsx` | 약관·개인정보 문서 목록(`published`·원문 파일)과 링크(공개 전 '준비 중'), 문서 페이지(빌드 때 `frontend/content/legal/*.md`를 읽어 표시 — 실행 중인 `next dev`는 읽은 내용을 캐시하므로 원문을 고친 뒤에는 개발 서버를 다시 시작해야 화면에 반영됨), 문서가 쓰는 마크다운 일부(제목·목록·표·굵게·코드·링크) 해석, 푸터 '쿠키 설정' 대화상자(필수 쿠키·방문 통계 켜고 끄기) |
@@ -400,6 +410,7 @@ apps/
 | `match-regressions.test.mjs` | 경기 상세·평가·타임라인 |
 | `results.test.mjs`, `standings.test.mjs`, `teams.test.mjs`, `team-detail.test.mjs` | 지난 경기·리그 순위·팀 탐색·팀 상세 |
 | `auth.test.mjs`, `auth-session.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 마이페이지 |
+| `admin.test.mjs` | 관리 페이지와 삭제 창 |
 | `legal.test.mjs` | 실제 `content/legal` 문서를 문서 페이지 해석기로 읽어 조항·표·중첩 목록 확인 |
 | `analytics.test.mjs` | GA 주소 정제·페이지 조회와 이벤트 주소, GPC·거부·재허용·다른 탭·제목 대기 중 설정 변경, 수집 요청 차단 |
 | `human-check.test.mjs` | 인증번호 요청의 Turnstile 확인 흐름(스크립트 재시도, 화면 이탈 정리, 늦은 응답 무시) |

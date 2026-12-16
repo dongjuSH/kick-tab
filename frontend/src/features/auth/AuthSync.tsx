@@ -8,8 +8,8 @@ import { checkSession, readAuth, subscribeAuth } from "./session";
 /**
  * Checks the session once per page load (AUTH-003) and keeps cached data in line with it:
  * when the signed-in member changes (login, logout, expired session, withdrawal) every
- * member-only query is dropped (COM-005, AUTH-004 rule 4) and review lists are fetched again
- * for their "mine" / reaction marks.
+ * member-only query is dropped (COM-005, AUTH-004 rule 4), and so are the review lists: they
+ * carry "mine", reactions and the viewer's own hidden review, and are kept per viewer.
  */
 export function AuthSync() {
   const queryClient = useQueryClient();
@@ -27,7 +27,7 @@ export function AuthSync() {
       last = next;
       if (next !== "loading" && wasKnown) {
         queryClient.removeQueries({ queryKey: queryKeys.me.all });
-        void queryClient.invalidateQueries({ queryKey: ["matches", "reviews"] });
+        queryClient.removeQueries({ queryKey: ["matches", "reviews"] });
       }
     });
     void checkSession();

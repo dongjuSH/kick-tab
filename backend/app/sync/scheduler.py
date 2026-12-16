@@ -11,7 +11,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import func, select
 
 from app.config import settings
-from app.sync import jobs  # noqa: F401  (registers feature jobs)
+from app.sync import jobs, review_notices  # noqa: F401  (jobs registers feature jobs)
 from app.sync.registry import JOBS
 from app.sync.runner import RecoveryIncomplete, recover_interrupted_runs, run_job
 
@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # expires (runner.HEARTBEAT_EXPIRY).
 RECOVERY_INTERVAL = timedelta(minutes=10)
 RECOVERY_JOB_ID = "sync_runs_recovery"
+REVIEW_NOTICES_JOB_ID = "review_notices"
+REVIEW_NOTICES_INTERVAL = timedelta(minutes=1)
 
 
 class _JournalHandler(logging.StreamHandler):
@@ -178,4 +180,14 @@ def start_scheduler() -> BackgroundScheduler | None:
         coalesce=True,
         replace_existing=True,
     )
+    if settings.scheduler_enabled:  # the one collecting server, so no notice is sent twice
+        scheduler.add_job(
+            review_notices.run,
+            "interval",
+            id=REVIEW_NOTICES_JOB_ID,
+            seconds=REVIEW_NOTICES_INTERVAL.total_seconds(),
+            max_instances=1,
+            coalesce=True,
+            replace_existing=True,
+        )
     return scheduler

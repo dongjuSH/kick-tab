@@ -49,6 +49,14 @@ test("edited date only for edited reviews, dates in KST", () => {
   assert.equal(m.reactionsText(3, 0), "좋아요 3 · 싫어요 0");
 });
 
+test("a deleted review's notice counts the appeal days from the first notice seen, or the later one", () => {
+  assert.equal(
+    m.removalNoticeText("2027-01-19T15:30:00Z"),
+    "2027.01.20에 삭제했습니다. 이 안내를 처음 확인한 날부터 7일 안에(안내 메일을 더 늦게 받았다면 그날부터 7일 안에) " +
+      "kicktab-auth@gmail.com으로 이의를 제기할 수 있습니다.",
+  );
+});
+
 test("password error codes map one to one onto fields", () => {
   assert.deepEqual({ ...m.passwordFieldError("PASSWORD_CURRENT_MISMATCH") }, {
     field: "currentPassword",

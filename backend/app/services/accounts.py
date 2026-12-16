@@ -246,16 +246,17 @@ def start_session(
 ) -> SessionTokens:
     """Issue an access token and a new refresh token (added to the session, not committed)."""
     refresh = sec.new_token()
+    family = family or uuid.uuid4()
     db.add(
         RefreshToken(
             user_id=user.id,
             token_hash=sec.token_hash(refresh),
-            family_id=family or uuid.uuid4(),
+            family_id=family,
             expires_at=now + sec.REFRESH_TOKEN_TTL,
         )
     )
     return SessionTokens(
-        access=sec.encode_access_token(user.id, user.token_version, now), refresh=refresh
+        access=sec.encode_access_token(user.id, user.token_version, now, family), refresh=refresh
     )
 
 

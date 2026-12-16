@@ -84,6 +84,12 @@ class Member(ApiModel):
     created_at: datetime
     # Terms 제9조: reviews cannot be written or edited until then; null = no restriction.
     review_restricted_until: datetime | None = None
+    # The account is being closed after the fourth violation: no reviews until then.
+    review_closing: bool = False
+    # The member refused the changed review terms: no reviews while those are in force.
+    review_terms_refused: bool = False
+    # The operator account: the menu shows '관리' instead of '마이페이지'.
+    is_admin: bool = False
 
 
 class MemberResponse(ApiModel):

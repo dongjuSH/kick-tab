@@ -35,6 +35,11 @@ export function scoreText(match: MatchSummary): string {
   return home === null || away === null ? MISSING : `${home} : ${away}`;
 }
 
+/** "레알 마드리드 3 : 1 PSV": one line naming a match beside a review (my page, operator). */
+export function matchTitle(match: MatchSummary): string {
+  return `${teamName(match.home)} ${scoreText(match)} ${teamName(match.away)}`;
+}
+
 /** "PK 4:2" under the score of a shoot-out (regular/extra-time score stays separate). */
 export function penaltyText(match: MatchSummary): string | null {
   const { penaltyHome, penaltyAway } = match.score;

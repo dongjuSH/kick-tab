@@ -10,16 +10,20 @@ import { Skeleton } from "@/components/ui/Skeleton";
 import { Tabs, tabId, tabPanelId } from "@/components/ui/Tabs";
 import { cx } from "@/components/ui/cx";
 import { loginHref } from "@/features/auth/returnTo";
+import { RemoveReviewDialog, type RemovalTarget } from "@/features/admin/RemoveReviewDialog";
 import { memberRequest, useAuth } from "@/features/auth/session";
 import { apiFetch } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { ReviewItem, ReviewSort } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
+import { matchTitle } from "@/lib/format/match";
+import { byRequestText } from "./heldReview";
 import { ThumbIcon } from "./icons";
-import { reviewsQuery } from "./queries";
+import { matchInfoQuery, reviewsQuery } from "./queries";
 import { ReviewComposer } from "./ReviewComposer";
 import { ReviewGuidance } from "./ReviewGuidance";
 import { ReviewLoginNotice } from "./ReviewLoginNotice";
+import { reviewRestriction } from "./ReviewRestriction";
 
 const SORTS = [
   { value: "popular", label: "인기순" },
@@ -29,18 +33,21 @@ const SORTS = [
 /**
  * Like / dislike (REV-004 rule 4): 44px buttons, one reaction per member and review; pressing
  * the chosen one again clears it, the other one switches. Own reviews cannot be reacted to.
- * Guests get the login dialog (Figma 62:1939) and nothing is saved.
+ * Guests get the login dialog (Figma 62:1939) and nothing is saved. `onRemove`: the operator's
+ * 삭제 at the row's end (991:22711).
  */
 function Reactions({
   review,
   member,
   onGuest,
   onSessionLost,
+  onRemove,
 }: {
   review: ReviewItem;
   member: boolean;
   onGuest: () => void;
   onSessionLost: () => void;
+  onRemove?: () => void;
 }) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
@@ -97,6 +104,11 @@ function Reactions({
       <div className="flex items-center gap-2">
         {button(1, "좋아요", review.likes)}
         {button(-1, "싫어요", review.dislikes)}
+        {onRemove && (
+          <Button variant="text" className="ml-auto" aria-label={`${review.authorNickname ?? ""} 평가 삭제`} onClick={onRemove}>
+            삭제
+          </Button>
+        )}
       </div>
       {error && (
         <p role="alert" className="px-3 text-small text-error">
@@ -122,14 +134,21 @@ export function ReviewSection({
   sort: ReviewSort;
   onSort: (sort: ReviewSort) => void;
 }) {
-  const query = useQuery(reviewsQuery(fixtureId, sort));
   const auth = useAuth();
+  const viewer = auth.status === "member" ? auth.member.id : auth.status === "guest" ? "guest" : null;
+  const query = useQuery(reviewsQuery(fixtureId, sort, viewer));
   const router = useRouter();
   const idBase = useId();
   const summary = query.data?.summary;
   const [loginPrompt, setLoginPrompt] = useState(false);
   const member = auth.status === "member";
-  const mine = query.data?.items.find((item) => item.mine);
+  // Hidden until the operator has looked at it: only its author gets it, outside the list.
+  const mine = query.data?.items.find((item) => item.mine) ?? query.data?.held ?? undefined;
+  const [saved, setSaved] = useState<{ viewer: string | null; note: string | null } | null>(null);
+  const admin = member && auth.member.isAdmin;
+  const info = useQuery({ ...matchInfoQuery(fixtureId), enabled: admin });
+  const [removal, setRemoval] = useState<RemovalTarget | null>(null);
+  const match = info.data?.data.match;
   const loginTarget = loginHref(`/matches/${fixtureId}`, `review:${fixtureId}`);
 
   return (
@@ -156,9 +175,11 @@ export function ReviewSection({
         <ReviewComposer
           key={`${auth.member.id}:${mine?.id ?? "new"}`}
           memberId={auth.member.id}
-          restrictedUntil={auth.member.reviewRestrictedUntil ?? null}
+          restrictedUntil={reviewRestriction(auth.member)}
           fixtureId={fixtureId}
           mine={mine}
+          savedNote={saved?.viewer === viewer ? saved.note : null}
+          onSavedNote={(note) => setSaved({ viewer, note })}
         />
       )}
       <div>
@@ -187,13 +208,24 @@ export function ReviewSection({
                     member={member}
                     onGuest={() => setLoginPrompt(true)}
                     onSessionLost={() => router.push(loginTarget)}
+                    onRemove={
+                      admin && match && !review.mine
+                        ? () => setRemoval({ id: review.id, version: review.version, body: review.body, title: matchTitle(match) })
+                        : undefined
+                    }
                   />
                 </li>
               ))}
             </ol>
           )}
+          {summary && summary.byRequest > 0 && (
+            <p className="pt-4 text-small text-fg-muted">{byRequestText(summary.byRequest)}</p>
+          )}
         </div>
       </div>
+      {admin && (
+        <RemoveReviewDialog target={removal} onClose={() => setRemoval(null)} returnTo={`/matches/${fixtureId}`} />
+      )}
       {/* Never left open behind a login: closed on the way out, and members do not get it. */}
       <Dialog open={loginPrompt && !member} onClose={() => setLoginPrompt(false)} title="로그인이 필요합니다" layout="responsive" width={375}>
         <div className="flex flex-col gap-4">

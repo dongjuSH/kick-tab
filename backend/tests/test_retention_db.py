@@ -96,10 +96,20 @@ def test_only_rows_past_their_retention_are_deleted():
 
 # --- resend vs clean-up race (Codex N3·N7) --------------------------------------------
 # These tests commit across connections, so they run in a throwaway schema that copies the
-# four tables the clean-up touches (empty). Nothing in the shared tables is read or changed,
+# tables the clean-up touches (empty). Nothing in the shared tables is read or changed,
 # and the schema is dropped at the end.
 
-TABLES = ("users", "email_verifications", "refresh_tokens", "feedback")
+TABLES = (
+    "users",
+    "email_verifications",
+    "refresh_tokens",
+    "feedback",
+    "review_moderation_log",
+    "review_removals",
+    "review_strikes",
+    "review_mail_sends",
+    "admin_confirmations",
+)
 
 
 @contextmanager

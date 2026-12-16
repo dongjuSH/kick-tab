@@ -574,7 +574,7 @@ def test_reviews_popular_and_latest_order_with_count(connection):
         assert [i.id for i in latest.items] == [newest_few, ratio_mid, ratio_high,
                                                  ratio_tie_more_likes]
         # Text reviews only: the summary is the valid count, no average (REV-004).
-        assert popular.summary.model_dump() == {"count": 4}
+        assert popular.summary.model_dump() == {"count": 4, "byRequest": 0}
         assert "rating" not in popular.items[0].model_dump()
         assert list_reviews(session, BASE_ID + 51, "popular").summary.count == 0
 

@@ -193,6 +193,31 @@ def notify_top5_delay(
     return _post(url, build_top5_payload(notice), "TOP 5 delay", transport)
 
 
+def notify_moderation(
+    detail: str,
+    at: datetime,
+    *,
+    webhook_url: SecretStr | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> bool:
+    """Operator alert for hidden reviews and notice mails, in the feedback channel. Counts
+    only: no review text, no member."""
+    url = webhook_url if webhook_url is not None else settings.feedback_discord_webhook_url
+    payload = {
+        "username": "KickTab 경기 평가",
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": "관리 페이지 확인 필요",
+                "description": detail,
+                "color": EMBED_COLOR,
+                "timestamp": at.isoformat(),
+            }
+        ],
+    }
+    return _post(url, payload, "Moderation", transport)
+
+
 NEWS_ALERT_COLOR = 0xB45309  # status/warning
 
 

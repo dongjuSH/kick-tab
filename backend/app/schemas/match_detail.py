@@ -216,6 +216,12 @@ class ReviewItem(ApiModel):
     # their reaction (1 like, -1 dislike). Guests: false / null.
     mine: bool = False
     my_reaction: Literal[1, -1] | None = None
+    # Why the viewer's own review is hidden until the operator looks at it; null = public.
+    hold_reason: str | None = None
+    # Hidden for someone's rights request: other words do not make it public.
+    hold_by_request: bool = False
+    # Sent back by the operator, who may only act on the text that is on screen.
+    version: int
 
 
 class ReviewWrite(ApiModel):
@@ -243,20 +249,44 @@ class MyReview(ApiModel):
     dislikes: int
     created_at: datetime
     edited_at: datetime | None
+    hold_reason: str | None
+    hold_by_request: bool
 
 
 class MyReviewsResponse(ApiModel):
     data: list[MyReview]
 
 
+class ReviewRemovalItem(ApiModel):
+    """A review the operator deleted (terms 제8조 제5항): never its text."""
+
+    id: int
+    match: MatchSummary
+    reason: str
+    removed_at: datetime
+    seen: bool
+
+
+class ReviewRemovalsResponse(ApiModel):
+    data: list[ReviewRemovalItem]
+
+
+class ReviewRemovalsSeen(ApiModel):
+    ids: list[int] = Field(min_length=1, max_length=100)
+
+
 class ReviewSummary(ApiModel):
     # Valid reviews of the match (one per member). No average is computed (REV-004).
     count: int
+    # Hidden or deleted after a rights request (terms 제8조 제8항): the number only.
+    by_request: int
 
 
 class ReviewList(ApiModel):
     summary: ReviewSummary
     items: list[ReviewItem]
+    # The signed-in viewer's own review while it is hidden (not in `items` or the count).
+    held: ReviewItem | None
 
 
 class ReviewListResponse(ApiModel):

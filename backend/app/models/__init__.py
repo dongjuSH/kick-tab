@@ -5,6 +5,14 @@ from app.models.feedback import Feedback
 from app.models.fixture import Fixture
 from app.models.image_asset import ImageAsset
 from app.models.match_detail import FixtureDetail, FixtureEvent, HeadToHead, TeamForm
+from app.models.moderation import (
+    AdminConfirmation,
+    ClosingNotice,
+    ReviewMailSend,
+    ReviewModerationLog,
+    ReviewRemoval,
+    ReviewStrike,
+)
 from app.models.name_ko import PlayerName, PlayerNameBatch, TeamNameKo
 from app.models.news import NewsArticle, NewsArticleTeam
 from app.models.player_photo import PlayerNameAlias, PlayerPhoto
@@ -44,6 +52,7 @@ from app.models.user import (
 from app.models.video import VideoCandidate, VideoChannel, YouTubeUnits
 
 __all__ = [
+    "AdminConfirmation",
     "ApiQuotaDay",
     "ApiSendPace",
     "AuthIdentity",
@@ -52,6 +61,7 @@ __all__ = [
     "RefreshToken",
     "TermsAgreement",
     "User",
+    "ClosingNotice",
     "Competition",
     "CompetitionSeason",
     "Feedback",
@@ -71,7 +81,11 @@ __all__ = [
     "PlayerRanking",
     "PlayerSeasonStat",
     "Review",
+    "ReviewMailSend",
+    "ReviewModerationLog",
     "ReviewReaction",
+    "ReviewRemoval",
+    "ReviewStrike",
     "SquadMember",
     "Standing",
     "SyncRun",

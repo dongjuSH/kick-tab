@@ -19,7 +19,7 @@ export interface Verified {
 /** Seconds ticking while a code is live (countdown and the 1-minute resend wait). Starts at
  *  0 (no clock is read while prerendering); callers take the larger of this and the moment
  *  the code was sent. */
-function useSecondClock(active: boolean): number {
+export function useSecondClock(active: boolean): number {
   const [now, setNow] = useState(0);
   useEffect(() => {
     if (!active) return;
@@ -29,7 +29,7 @@ function useSecondClock(active: boolean): number {
   return now;
 }
 
-function mmss(ms: number): string {
+export function mmss(ms: number): string {
   const total = Math.max(0, Math.ceil(ms / 1000));
   return `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
 }

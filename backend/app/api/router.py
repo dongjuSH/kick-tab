@@ -2,6 +2,7 @@ from fastapi import APIRouter, Depends
 
 from app.api.deps import require_csrf
 from app.api.routes import (
+    admin,
     auth,
     feedback,
     image_credits,
@@ -31,6 +32,7 @@ api_router = APIRouter(
 api_router.include_router(auth.router)
 api_router.include_router(me.router)
 api_router.include_router(reviews.router)
+api_router.include_router(admin.router)
 api_router.include_router(feedback.router)
 api_router.include_router(top_matches.router)
 api_router.include_router(schedule.router)

@@ -258,6 +258,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/review-removals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Review Removals
+         * @description Reviews the operator deleted: the match, the reason and when. Never the text.
+         */
+        get: operations["read_review_removals_api_v1_me_review_removals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/review-removals/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * See Review Removals
+         * @description The page showed these notices (the appeal period counts from the first time).
+         */
+        post: operations["see_review_removals_api_v1_me_review_removals_seen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reviews/{review_id}": {
         parameters: {
             query?: never;
@@ -296,6 +336,142 @@ export interface paths {
         post?: never;
         /** Clear Reaction */
         delete: operations["clear_reaction_api_v1_reviews__review_id__reaction_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Session */
+        get: operations["read_session_api_v1_admin_session_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Code
+         * @description Mail a six-digit code to the operator account's own address (ten minutes).
+         */
+        post: operations["send_code_api_v1_admin_session_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/session/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Code */
+        post: operations["verify_code_api_v1_admin_session_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reviews": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Reviews
+         * @description Hidden reviews, the longest waiting first, and the notice mails that need a hand.
+         */
+        get: operations["read_reviews_api_v1_admin_reviews_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reviews/{review_id}/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Release Review */
+        post: operations["release_review_api_v1_admin_reviews__review_id__release_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/reviews/{review_id}/removal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Removal
+         * @description What deleting this review would do now: shown before the operator confirms.
+         */
+        get: operations["preview_removal_api_v1_admin_reviews__review_id__removal_get"];
+        put?: never;
+        /**
+         * Remove Review
+         * @description Delete, count and queue the notice in one transaction (terms 제8조·제9조).
+         */
+        post: operations["remove_review_api_v1_admin_reviews__review_id__removal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/notices/{notice_id}/{action}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Settle Notice
+         * @description Send a failed notice again, or record that an unclear one did go out or that the
+         *     operator sent one by hand.
+         */
+        post: operations["settle_notice_api_v1_admin_notices__notice_id___action__post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1019,6 +1195,33 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AdminCodeVerify */
+        AdminCodeVerify: {
+            /** Code */
+            code: string;
+        };
+        /** AdminReviews */
+        AdminReviews: {
+            /** Total */
+            total: number;
+            /** Reviews */
+            reviews: components["schemas"]["HeldReview"][];
+            /** Notices */
+            notices: components["schemas"]["NoticeProblem"][];
+        };
+        /** AdminReviewsResponse */
+        AdminReviewsResponse: {
+            data: components["schemas"]["AdminReviews"];
+        };
+        /** AdminSession */
+        AdminSession: {
+            /** Confirmeduntil */
+            confirmedUntil: string | null;
+        };
+        /** AdminSessionResponse */
+        AdminSessionResponse: {
+            data: components["schemas"]["AdminSession"];
+        };
         /** Agreements */
         Agreements: {
             /** Termsofservice */
@@ -1369,6 +1572,34 @@ export interface components {
             data: components["schemas"]["HeadToHead"];
             meta: components["schemas"]["UpdatedMeta"];
         };
+        /** HeldReview */
+        HeldReview: {
+            /** Id */
+            id: number;
+            /** Version */
+            version: number;
+            /** Authornickname */
+            authorNickname: string;
+            match: components["schemas"]["MatchSummary"];
+            /** Body */
+            body: string;
+            /** Holdreason */
+            holdReason: string;
+            /**
+             * Heldsince
+             * Format: date-time
+             */
+            heldSince: string;
+            /** Edited */
+            edited: boolean;
+            /** Violations */
+            violations: number;
+            /**
+             * Decideby
+             * Format: date-time
+             */
+            decideBy: string;
+        };
         /** HomeAway */
         HomeAway: {
             /** Home */
@@ -1707,6 +1938,21 @@ export interface components {
             createdAt: string;
             /** Reviewrestricteduntil */
             reviewRestrictedUntil?: string | null;
+            /**
+             * Reviewclosing
+             * @default false
+             */
+            reviewClosing: boolean;
+            /**
+             * Reviewtermsrefused
+             * @default false
+             */
+            reviewTermsRefused: boolean;
+            /**
+             * Isadmin
+             * @default false
+             */
+            isAdmin: boolean;
         };
         /**
          * MemberFavorites
@@ -1748,6 +1994,10 @@ export interface components {
             createdAt: string;
             /** Editedat */
             editedAt: string | null;
+            /** Holdreason */
+            holdReason: string | null;
+            /** Holdbyrequest */
+            holdByRequest: boolean;
         };
         /** MyReviewsResponse */
         MyReviewsResponse: {
@@ -1811,6 +2061,52 @@ export interface components {
             /** Data */
             data: components["schemas"]["NewsItem"][];
             meta: components["schemas"]["NewsMeta"];
+        };
+        /** NoticeAnswer */
+        NoticeAnswer: {
+            /** Facts */
+            facts: number;
+            /**
+             * Confirmedmissing
+             * @default false
+             */
+            confirmedMissing: boolean;
+        };
+        /** NoticeItem */
+        NoticeItem: {
+            /** Match */
+            match: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * NoticeProblem
+         * @description A notice mail that did not go out (failed), may have (unknown), or is the operator's to
+         *     write because the member already got four automatic ones (manual).
+         */
+        NoticeProblem: {
+            /** Id */
+            id: number;
+            /** Authornickname */
+            authorNickname: string;
+            /** Step */
+            step: number;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "failed" | "unknown" | "manual";
+            /** Removals */
+            removals: components["schemas"]["NoticeItem"][];
+            /**
+             * Confirmedat
+             * Format: date-time
+             */
+            confirmedAt: string;
+            /** Lastattemptat */
+            lastAttemptAt: string | null;
+            /** Facts */
+            facts: number;
         };
         /** PasswordChangeRequest */
         PasswordChangeRequest: {
@@ -2001,6 +2297,49 @@ export interface components {
              */
             result: "W" | "D" | "L";
         };
+        /** ReleaseRequest */
+        ReleaseRequest: {
+            /** Version */
+            version: number;
+        };
+        /**
+         * RemovalOutcome
+         * @description What deleting does or did. `step`: 1 warning, 2 seven days, 3 thirty days, 4 closing;
+         *     null = not counted, for the reason in `uncounted`. `joined`: part of a violation deleted
+         *     within the last ten minutes (one step, one mail).
+         */
+        RemovalOutcome: {
+            /** Step */
+            step: number | null;
+            /** Joined */
+            joined: boolean;
+            /** Uncounted */
+            uncounted: ("not_started" | "before_start" | "terms" | "own" | "notice_pending" | "before_notice" | "final") | null;
+            /** Restricteduntil */
+            restrictedUntil: string | null;
+            /** Closing */
+            closing: boolean;
+            /** Byhand */
+            byHand: boolean;
+            /** Authornickname */
+            authorNickname: string;
+            /** Notice */
+            notice?: string | null;
+        };
+        /** RemovalOutcomeResponse */
+        RemovalOutcomeResponse: {
+            data: components["schemas"]["RemovalOutcome"];
+        };
+        /** RemoveRequest */
+        RemoveRequest: {
+            /** Version */
+            version: number;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "abuse" | "obscene" | "spam" | "personal_data" | "illegal" | "off_topic";
+        };
         /** ResultsMeta */
         ResultsMeta: {
             /** Page */
@@ -2059,12 +2398,22 @@ export interface components {
             mine: boolean;
             /** Myreaction */
             myReaction?: (1 | -1) | null;
+            /** Holdreason */
+            holdReason?: string | null;
+            /**
+             * Holdbyrequest
+             * @default false
+             */
+            holdByRequest: boolean;
+            /** Version */
+            version: number;
         };
         /** ReviewList */
         ReviewList: {
             summary: components["schemas"]["ReviewSummary"];
             /** Items */
             items: components["schemas"]["ReviewItem"][];
+            held: components["schemas"]["ReviewItem"] | null;
         };
         /** ReviewListResponse */
         ReviewListResponse: {
@@ -2082,6 +2431,34 @@ export interface components {
              */
             value: 1 | -1;
         };
+        /**
+         * ReviewRemovalItem
+         * @description A review the operator deleted (terms 제8조 제5항): never its text.
+         */
+        ReviewRemovalItem: {
+            /** Id */
+            id: number;
+            match: components["schemas"]["MatchSummary"];
+            /** Reason */
+            reason: string;
+            /**
+             * Removedat
+             * Format: date-time
+             */
+            removedAt: string;
+            /** Seen */
+            seen: boolean;
+        };
+        /** ReviewRemovalsResponse */
+        ReviewRemovalsResponse: {
+            /** Data */
+            data: components["schemas"]["ReviewRemovalItem"][];
+        };
+        /** ReviewRemovalsSeen */
+        ReviewRemovalsSeen: {
+            /** Ids */
+            ids: number[];
+        };
         /** ReviewResponse */
         ReviewResponse: {
             data: components["schemas"]["ReviewItem"];
@@ -2090,6 +2467,8 @@ export interface components {
         ReviewSummary: {
             /** Count */
             count: number;
+            /** Byrequest */
+            byRequest: number;
         };
         /**
          * ReviewWrite
@@ -3276,6 +3655,84 @@ export interface operations {
             };
         };
     };
+    read_review_removals_api_v1_me_review_removals_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewRemovalsResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    see_review_removals_api_v1_me_review_removals_seen_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewRemovalsSeen"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     delete_review_api_v1_reviews__review_id__delete: {
         parameters: {
             query?: never;
@@ -3421,6 +3878,333 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ReviewResponse"];
                 };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_session_api_v1_admin_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    send_code_api_v1_admin_session_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_EmailCodeSent_"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    verify_code_api_v1_admin_session_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminCodeVerify"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSessionResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_reviews_api_v1_admin_reviews_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminReviewsResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    release_review_api_v1_admin_reviews__review_id__release_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    preview_removal_api_v1_admin_reviews__review_id__removal_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovalOutcomeResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_review_api_v1_admin_reviews__review_id__removal_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                review_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemovalOutcomeResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    settle_notice_api_v1_admin_notices__notice_id___action__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                notice_id: number;
+                action: "retry" | "accepted";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoticeAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Client error */
             "4XX": {

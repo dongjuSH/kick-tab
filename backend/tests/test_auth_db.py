@@ -1116,13 +1116,29 @@ def test_operator_removes_a_review_and_closes_an_account(env):
     fixture_id = open_fixture(session)
     client = new_client(app)
     _, address, _ = signup(client, sender)
-    review_id = client.post(f"/api/v1/fixtures/{fixture_id}/reviews", json={"body": "광고 글"},
-                            headers=WEB).json()["data"]["id"]
-    removed = moderation.remove_review(session, review_id)
+    review_id = client.post(
+        f"/api/v1/fixtures/{fixture_id}/reviews", json={"body": "광고 글"}, headers=WEB
+    ).json()["data"]["id"]
+    now = datetime.now(UTC)
+    removed = moderation.remove_review(session, review_id, "spam", now)
     assert removed.author_email == address and session.get(Review, review_id) is None
     with pytest.raises(moderation.ModerationError):
-        moderation.remove_review(session, review_id)
-    moderation.close_account(session, address)
+        moderation.remove_review(session, review_id, "spam", now)
+    # Only seven whole days after the notice arrived (2026-12-15).
+    arrived = now - timedelta(days=8)
+    moderation.record_closing_notice(
+        session,
+        address,
+        "illegal",
+        "reply",
+        "<a1b2c3@mail.example.com>",
+        arrived,
+        now,
+        announces=None,
+    )
+    with pytest.raises(moderation.ModerationError):
+        moderation.close_account(session, address, now - timedelta(days=1))
+    moderation.close_account(session, address, now)
     session.expire_all()
     assert session.scalar(select(User).where(User.email == address)) is None
     assert client.get("/api/v1/auth/me").json()["data"] is None

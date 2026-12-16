@@ -10,7 +10,7 @@ import { isMemberOnlyPath } from "@/features/auth/returnTo";
 /**
  * Header auth area (guest: Figma 133:4077 / 133:4134; member: 62:1475 desktop, 81:3209
  * mobile menu, button kinds 691:8003). Guest: 로그인 secondary + 회원가입 primary. Member:
- * 마이페이지 and 로그아웃 both secondary. While the session is being checked the same space stays empty, so a member never
+ * 마이페이지 (the operator account: 관리, 985:21920) and 로그아웃 both secondary. While the session is being checked the same space stays empty, so a member never
  * sees the guest buttons flash. The header and the mobile menu share this component.
  */
 export function HeaderAuth({
@@ -62,8 +62,13 @@ export function HeaderAuth({
   return (
     <div className={cx("relative", layout === "menu" && "w-full")}>
       <div className={box}>
-        <ButtonLink href="/mypage" variant="secondary" className={item} onClick={onNavigate}>
-          마이페이지
+        <ButtonLink
+          href={auth.member.isAdmin ? "/admin" : "/mypage"}
+          variant="secondary"
+          className={item}
+          onClick={onNavigate}
+        >
+          {auth.member.isAdmin ? "관리" : "마이페이지"}
         </ButtonLink>
         <Button variant="secondary" className={item} disabled={state === "busy"} onClick={signOut}>
           로그아웃

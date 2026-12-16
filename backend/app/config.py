@@ -1,3 +1,4 @@
+from datetime import date
 from pathlib import Path
 
 from pydantic import SecretStr, ValidationInfo, field_validator
@@ -126,12 +127,28 @@ class Settings(BaseSettings):
     # 100/day). Raise both when the plan changes; per-IP and per-address limits stay.
     email_daily_limit: int = 90
     email_hourly_limit: int = 30
+    # Review moderation (user decision 2026-12-15). Both switches stay off until the terms that
+    # describe them take effect, and neither does anything before `review_rules_start` (a KST
+    # date, the day those terms apply; empty = never). Violations are counted from that day.
+    # checks: block/hide at save time. admin: the operator's page, counts and notice mails.
+    review_checks_enabled: bool = False
+    review_admin_enabled: bool = False
+    review_rules_start: date | None = None
+    # Notice mails in any 24 hours, inside the limits above (sign-up codes must keep room).
+    review_mail_daily_limit: int = 20
+    # Stops the notice mails alone (a fault in them); whatever waits goes out afterwards.
+    review_mails_paused: bool = False
     # Cloudflare Turnstile secret for the human check before a code is mailed (10 deploy).
     # Empty = no check in local/test; outside local the request is refused instead (503).
     turnstile_secret_key: SecretStr = SecretStr("")
     # Version recorded in terms_agreements (P-12): the published documents' version
     # (2026-12-03 release). Change it together with the documents' version.
     terms_version: str = "2026-12-03"
+
+    @field_validator("review_rules_start", mode="before")
+    @classmethod
+    def _empty_start_is_none(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator(
         "news_matchday_interval_hours",

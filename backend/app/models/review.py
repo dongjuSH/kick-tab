@@ -18,10 +18,12 @@ from sqlalchemy import (
     ForeignKey,
     Identity,
     Index,
+    Integer,
     SmallInteger,
     Text,
     UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -44,6 +46,14 @@ class Review(Base):
         CheckConstraint(f"char_length(body) <= {REVIEW_BODY_MAX}", name="body_length"),
         CheckConstraint(f"body ~ '[^{REVIEW_BODY_SPACE_CLASS}]'", name="body_not_blank"),
         Index("ix_reviews_fixture_created", "fixture_id", "created_at"),
+        CheckConstraint("visibility IN ('public', 'hidden')", name="visibility_allowed"),
+        CheckConstraint(
+            "visibility = 'public' OR (hold_reason IS NOT NULL AND held_since IS NOT NULL)",
+            name="hidden_has_reason",
+        ),
+        Index(
+            "ix_reviews_held_since", "held_since", postgresql_where=text("visibility = 'hidden'")
+        ),
     )
 
     id: Mapped[int] = mapped_column(BigInteger, Identity(always=True), primary_key=True)
@@ -57,9 +67,24 @@ class Review(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # When the current text was saved (it only moves when the text changes).
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )
+    # 'hidden' = waiting for the operator (terms 제8조, user decision 2026-12-15): only its
+    # author and the operator see it. Every public read filters on `is_public()`.
+    visibility: Mapped[str] = mapped_column(Text, nullable=False, server_default="public")
+    # Goes up with every text change and operator action, so an operator never acts on a text
+    # other than the one on screen.
+    version: Mapped[int] = mapped_column(Integer, nullable=False, server_default="1")
+    hold_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Only beside 'rights': the ordinary reason that keeps the review hidden once the thirty
+    # days of the request are over. NULL = it is shown again then, at that very moment.
+    hold_next: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # First hidden at; an edit that stays hidden keeps it (30 days to decide).
+    held_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The operator alert for this hold went out.
+    hold_alerted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class ReviewReaction(Base):

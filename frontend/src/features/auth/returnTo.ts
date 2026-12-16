@@ -37,7 +37,7 @@ export function loginHref(returnTo: string, intent?: string): string {
 
 /** Member-only pages: logging out there goes to the main page (AUTH-004 rule 2). */
 export function isMemberOnlyPath(pathname: string): boolean {
-  return pathname === "/mypage" || pathname.startsWith("/mypage/");
+  return ["/mypage", "/admin"].some((page) => pathname === page || pathname.startsWith(`${page}/`));
 }
 
 const INTENT_KEY = "kt-review-intent";

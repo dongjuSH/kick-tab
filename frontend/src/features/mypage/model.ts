@@ -54,6 +54,17 @@ export function reviewEditRefusal(status: number, code: string): string | null {
   return status === 409 && code === "CONFLICT" ? REVIEW_CLOSED_TEXT : null;
 }
 
+/**
+ * Under a review the operator deleted (terms 제10조): the appeal days count from the first
+ * notice the member saw, or from the later one when both reached them.
+ */
+export function removalNoticeText(removedAt: string): string {
+  return (
+    `${formatDotDate(removedAt)}에 삭제했습니다. 이 안내를 처음 확인한 날부터 7일 안에` +
+    "(안내 메일을 더 늦게 받았다면 그날부터 7일 안에) kicktab-auth@gmail.com으로 이의를 제기할 수 있습니다."
+  );
+}
+
 export type LoginMethod = "email" | "kakao" | "google";
 
 export function loginMethodLabel(method: LoginMethod): string {
