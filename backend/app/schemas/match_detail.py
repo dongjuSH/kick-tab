@@ -7,12 +7,13 @@ has nothing for this match, unavailable = the lookup failed. Missing values are 
 """
 
 from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 
 from pydantic import Field
 
 from app.schemas.common import ApiModel
-from app.schemas.match import MatchSummary
+from app.schemas.match import CompetitionRef, MatchSummary
 
 BlockStatus = Literal["available", "not_provided", "not_yet", "unavailable"]
 Side = Literal["home", "away"]
@@ -78,9 +79,42 @@ class StatisticsBlock(ApiModel):
     data: list[StatRow] | None
 
 
+# A lineup player's part in the match, decided by the server (`lineup_facts`): not_started =
+# before kickoff, starter = in the starting eleven. Substitutes: played = came on, waiting =
+# live and not on yet, unused = confirmed not used, unknown = the record cannot tell.
+Participation = Literal["not_started", "starter", "played", "waiting", "unused", "unknown"]
+PlayerEventKind = Literal["goal", "own_goal", "assist", "yellow", "red", "sub_in", "sub_out"]
+
+
+class PlayerEvent(ApiModel):
+    kind: PlayerEventKind
+    # Null when the provider gave no minute; stoppage time apart (90 + 2), never added up.
+    elapsed: int | None
+    extra: int | None
+
+
+class PlayerMatchStats(ApiModel):
+    """This match's numbers; null = not confirmed (never shown as 0). Own goals and shootout
+    kicks are not counted as goals."""
+
+    minutes: int | None
+    rating: float | None
+    goals: int | None
+    assists: int | None
+    yellow_cards: int | None
+    red_cards: int | None
+    captain: bool
+
+
+NO_MATCH_STATS = PlayerMatchStats(
+    minutes=None, rating=None, goals=None, assists=None, yellow_cards=None, red_cards=None,
+    captain=False,
+)
+
+
 class LineupPlayer(ApiModel):
-    # Provider player id: joins the player to `PlayerRating` (rating, goals, cards). Null
-    # when the provider gave none; such a player is never matched by name.
+    # Provider player id. Null when the provider gave none (or 0, its "unknown"); such a
+    # player is never matched by name.
     player_id: int | None
     number: int | None
     name: str
@@ -89,6 +123,10 @@ class LineupPlayer(ApiModel):
     # Provider pitch slot "row:column" (row 1 = goalkeeper, column 1 = the team's left);
     # null for substitutes and when not provided. Checked on screen (`lineupGridOk`).
     grid: str | None
+    participation: Participation
+    # In the order they happened.
+    events: list[PlayerEvent]
+    stats: PlayerMatchStats
 
 
 class KitColors(ApiModel):
@@ -103,8 +141,10 @@ class KitColors(ApiModel):
 class TeamLineup(ApiModel):
     side: Side
     formation: str | None
+    # Confirmed Korean name by coach id, else the provider's name.
     coach: str | None
-    # Null when the provider gave no (valid) primary colour: the screen picks a default.
+    # The match's own colour, else the team's latest stored one at the same venue side this
+    # season; null when there is none: the screen picks a default.
     colors: KitColors | None
     start_xi: list[LineupPlayer]
     substitutes: list[LineupPlayer]
@@ -147,6 +187,36 @@ class MatchRecords(ApiModel):
 class MatchRecordsResponse(ApiModel):
     data: MatchRecords
     # updatedAt: last successful provider fetch of the detail blocks (null = never).
+    meta: UpdatedMeta
+
+
+class SeasonRecordLine(ApiModel):
+    # A competition of ours, or the provider's league (name as given, no Korean name).
+    competition: CompetitionRef
+    appearances: int | None
+    goals: int | None
+    assists: int | None
+    # The provider's rating of this competition (null = not rated).
+    rating: Decimal | None
+
+
+class PlayerSeasonData(ApiModel):
+    """A lineup player's season with the team of this match (04 player window)."""
+
+    # available, or why there is no line: the team / the player has no record in a collected
+    # season, or the team's season was not collected yet. A failed read is an error answer.
+    status: Literal["available", "no_team_records", "no_player_records", "not_collected"]
+    season_label: str
+    competitions: list[SeasonRecordLine]
+    # Some competition the team has played has no record yet: only what is given is listed, and
+    # with no_player_records the player has none in the others. With no_team_records nothing is
+    # stored at all although the team has played.
+    partial: bool
+
+
+class PlayerSeasonResponse(ApiModel):
+    data: PlayerSeasonData
+    # updatedAt: the oldest successful collection among the lines given (null without lines).
     meta: UpdatedMeta
 
 

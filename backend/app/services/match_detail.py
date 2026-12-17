@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from html import unescape
 from typing import Any
 
-from sqlalchemy import delete, func, insert, or_, select, update
+from sqlalchemy import delete, func, insert, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.locks import single_flight
@@ -28,6 +28,7 @@ from app.models.match_detail import FixtureDetail, FixtureEvent
 from app.models.reference import Competition, CompetitionSeason
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.schemas.match_detail import (
+    NO_MATCH_STATS,
     BlockStatus,
     EventsBlock,
     KitColors,
@@ -42,8 +43,10 @@ from app.schemas.match_detail import (
     StatRow,
     TeamLineup,
 )
+from app.services.coach_names import coach_names_ko
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
+from app.services.lineup_facts import provider_id, with_match_facts
 from app.services.name_ko import player_names_ko
 from app.services.reference import managed_seasons
 
@@ -541,11 +544,15 @@ def _players(entries: list[dict[str, Any]]) -> list[LineupPlayer]:
             continue
         players.append(
             LineupPlayer(
-                player_id=_int(player.get("id")),
+                player_id=provider_id(player.get("id")),
                 number=player.get("number"),
                 name=name,
                 position=player.get("pos"),
                 grid=_grid(player.get("grid")),
+                # What he did in the match is added by `with_match_facts`.
+                participation="not_started",
+                events=[],
+                stats=NO_MATCH_STATS,
             )
         )
     return players
@@ -567,6 +574,39 @@ def _colors(team: dict[str, Any]) -> KitColors | None:
     return KitColors(
         primary=primary, number=_hex(player.get("number")), border=_hex(player.get("border"))
     )
+
+
+def recent_colors(session: Session, fixture: Fixture, side: Side) -> KitColors | None:
+    """The shirt the team wore last this season at home (or away) among the stored lineups, for
+    a match whose lineup has no colour. Read only: the stored record is not changed."""
+    team_id = fixture.home_team_id if side == "home" else fixture.away_team_id
+    team = session.scalar(
+        text(f"""
+        SELECT b.value -> 'team'
+        FROM fixtures f
+        JOIN fixture_details d ON d.fixture_id = f.id
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END
+        ) b
+        WHERE f.season = :season AND f.{side}_team_id = :team
+          AND b.value -> 'team' ->> 'id' = CAST(:team AS text)
+          AND b.value -> 'team' -> 'colors' -> 'player' ->> 'primary' ~ '^ *#*[0-9a-fA-F]{{6}} *$'
+        ORDER BY f.kickoff_at DESC, f.id DESC LIMIT 1
+        """),
+        {"season": fixture.season, "team": team_id},
+    )
+    return _colors(team) if team else None
+
+
+def _coach_ids(fixture: Fixture, blocks: list[dict[str, Any]]) -> dict[str, int]:
+    """side -> provider coach id, when given."""
+    found: dict[str, int] = {}
+    for block in blocks:
+        side = _side(fixture, (block.get("team") or {}).get("id"))
+        coach_id = provider_id((block.get("coach") or {}).get("id"))
+        if side is not None and coach_id is not None:
+            found[side] = coach_id
+    return found
 
 
 def _lineups(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[TeamLineup]:
@@ -611,7 +651,7 @@ def _ratings(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[PlayerRatin
                 continue
             ratings.append(
                 PlayerRating(
-                    player_id=player.get("id"),
+                    player_id=provider_id(player.get("id")),
                     name=name,
                     photo_url=player_image(player.get("id")),
                     side=side,
@@ -674,6 +714,17 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
     stats = _statistics(fixture, row.statistics or []) if fetched else []
     lineups = _lineups(fixture, row.lineups or []) if fetched else []
     ratings = _ratings(fixture, row.players or []) if fetched else []
+    coaches = _coach_ids(fixture, row.lineups or []) if lineups else {}
+    coach_ko = coach_names_ko(session, coaches.values())
+    lineups = [
+        with_match_facts(
+            fixture, t, row.players or [], rows, final=row.fetched_status == fixture.status
+        ).model_copy(update={
+            "coach": coach_ko.get(coaches.get(t.side, 0)) or t.coach,
+            "colors": t.colors or recent_colors(session, fixture, t.side),
+        })
+        for t in lineups
+    ]
     # Korean names by provider id (⑥): a player without a shown Korean name keeps the
     # provider name; a timeline row without an id (provider gave none) too.
     korean = player_names_ko(session, [

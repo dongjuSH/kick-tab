@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.models.fixture import Fixture
 from app.models.reference import Competition, Team
 from app.providers.api_football import view_client
+from app.schemas.match import CompetitionRef
 from app.schemas.match_detail import (
     HeadToHeadResponse,
     MatchInfo,
@@ -26,9 +27,12 @@ from app.schemas.match_detail import (
     MatchRecordsResponse,
     MatchVideoData,
     MatchVideoResponse,
+    PlayerSeasonData,
+    PlayerSeasonResponse,
     ReviewListResponse,
     ReviewResponse,
     ReviewWrite,
+    SeasonRecordLine,
     UpdatedMeta,
 )
 from app.seed.competitions import season_label
@@ -36,13 +40,15 @@ from app.services.fixtures import to_summary
 from app.services.head_to_head import ensure_form, ensure_meetings, read_head_to_head
 from app.services.match_detail import BEFORE_KICKOFF, ensure_records, read_records
 from app.services.match_videos import video_tab_open
-from app.services.reference import team_detail_lookup
+from app.services.player_season import lineup_team_of, read_player_season
+from app.services.reference import competition_ref, team_detail_lookup
 from app.services.reviews import ReviewSort, create_review, list_reviews, review_open
 from app.services.video_read import published_video
 
 router = APIRouter(prefix="/fixtures", tags=["matches"])
 Db = Annotated[Session, Depends(get_db)]
 FixtureId = Annotated[int, Path(gt=0, description="Match (fixture) id")]
+PlayerId = Annotated[int, Path(gt=0, description="Provider player id")]
 
 NOT_FOUND = "경기를 찾을 수 없습니다. 경기 목록에서 다시 선택해 주세요."
 
@@ -88,6 +94,39 @@ def read_match_records(db: Db, fixture_id: FixtureId) -> MatchRecordsResponse:
     ensure_records(db, fixture, datetime.now(UTC), view_client)
     records, fetched_at = read_records(db, _fixture(db, fixture_id))
     return MatchRecordsResponse(data=records, meta=UpdatedMeta(updated_at=fetched_at))
+
+
+@router.get("/{fixture_id}/players/{player_id}/season")
+def read_lineup_player_season(
+    db: Db, fixture_id: FixtureId, player_id: PlayerId
+) -> PlayerSeasonResponse:
+    """Season records of a player of this match's lineups, with the team of this match and in
+    its season. Stored records only, never the provider; any other player is 404."""
+    fixture = _fixture(db, fixture_id)
+    team_id = lineup_team_of(db, fixture, player_id)
+    if team_id is None:
+        raise ApiError(404, "NOT_FOUND", "이 경기 라인업에 없는 선수입니다.")
+    season = read_player_season(db, team_id, fixture.season, player_id)
+    return PlayerSeasonResponse(
+        data=PlayerSeasonData(
+            status=season.status,
+            season_label=season_label(fixture.season),
+            competitions=[
+                SeasonRecordLine(
+                    competition=competition_ref(line.competition)
+                    if line.competition
+                    else CompetitionRef(id=line.league_id, name_ko=None, short_name=line.name),
+                    appearances=line.appearances,
+                    goals=line.goals,
+                    assists=line.assists,
+                    rating=line.rating,
+                )
+                for line in season.lines
+            ],
+            partial=season.partial,
+        ),
+        meta=UpdatedMeta(updated_at=season.updated_at),
+    )
 
 
 @router.get("/{fixture_id}/video")

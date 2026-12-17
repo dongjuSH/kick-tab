@@ -1107,6 +1107,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fixtures/{fixture_id}/players/{player_id}/season": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Lineup Player Season
+         * @description Season records of a player of this match's lineups, with the team of this match and in
+         *     its season. Stored records only, never the provider; any other player is 404.
+         */
+        get: operations["read_lineup_player_season_api_v1_fixtures__fixture_id__players__player_id__season_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fixtures/{fixture_id}/video": {
         parameters: {
             query?: never;
@@ -1732,6 +1753,14 @@ export interface components {
             position: string | null;
             /** Grid */
             grid: string | null;
+            /**
+             * Participation
+             * @enum {string}
+             */
+            participation: "not_started" | "starter" | "played" | "waiting" | "unused" | "unknown";
+            /** Events */
+            events: components["schemas"]["PlayerEvent"][];
+            stats: components["schemas"]["PlayerMatchStats"];
         };
         /** LineupsBlock */
         LineupsBlock: {
@@ -2185,6 +2214,39 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** PlayerEvent */
+        PlayerEvent: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "goal" | "own_goal" | "assist" | "yellow" | "red" | "sub_in" | "sub_out";
+            /** Elapsed */
+            elapsed: number | null;
+            /** Extra */
+            extra: number | null;
+        };
+        /**
+         * PlayerMatchStats
+         * @description This match's numbers; null = not confirmed (never shown as 0). Own goals and shootout
+         *     kicks are not counted as goals.
+         */
+        PlayerMatchStats: {
+            /** Minutes */
+            minutes: number | null;
+            /** Rating */
+            rating: number | null;
+            /** Goals */
+            goals: number | null;
+            /** Assists */
+            assists: number | null;
+            /** Yellowcards */
+            yellowCards: number | null;
+            /** Redcards */
+            redCards: number | null;
+            /** Captain */
+            captain: boolean;
+        };
         /** PlayerRankItem */
         PlayerRankItem: {
             /** Rank */
@@ -2253,6 +2315,28 @@ export interface components {
             name: string;
             /** Photourl */
             photoUrl: string | null;
+        };
+        /**
+         * PlayerSeasonData
+         * @description A lineup player's season with the team of this match (04 player window).
+         */
+        PlayerSeasonData: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "available" | "no_team_records" | "no_player_records" | "not_collected";
+            /** Seasonlabel */
+            seasonLabel: string;
+            /** Competitions */
+            competitions: components["schemas"]["SeasonRecordLine"][];
+            /** Partial */
+            partial: boolean;
+        };
+        /** PlayerSeasonResponse */
+        PlayerSeasonResponse: {
+            data: components["schemas"]["PlayerSeasonData"];
+            meta: components["schemas"]["UpdatedMeta"];
         };
         /** PlayersBlock */
         PlayersBlock: {
@@ -2505,6 +2589,18 @@ export interface components {
             label: string;
             /** Current */
             current: boolean;
+        };
+        /** SeasonRecordLine */
+        SeasonRecordLine: {
+            competition: components["schemas"]["CompetitionRef"];
+            /** Appearances */
+            appearances: number | null;
+            /** Goals */
+            goals: number | null;
+            /** Assists */
+            assists: number | null;
+            /** Rating */
+            rating: string | null;
         };
         /** SeasonsResponse */
         SeasonsResponse: {
@@ -5446,6 +5542,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MatchRecordsResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_lineup_player_season_api_v1_fixtures__fixture_id__players__player_id__season_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Match (fixture) id */
+                fixture_id: number;
+                /** @description Provider player id */
+                player_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlayerSeasonResponse"];
                 };
             };
             /** @description Client error */

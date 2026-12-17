@@ -36,16 +36,22 @@ export function PrematchLineup({ info }: { info: MatchInfo }) {
           <Button variant="secondary" onClick={() => void query.refetch()}>다시 확인</Button>
         </p>
       ) : null}
-      {block?.status === "available" && block.data?.length ? (
-        <LineupsView lineups={block.data} ratings={[]} names={names} prematch />
-      ) : query.isPending ? (
-        <Skeleton className="h-24 w-full" />
-      ) : (
-        <LineupState
-          status={query.isError ? "unavailable" : block?.status === "unavailable" ? "unavailable" : "not_yet"}
-          onRetry={() => void query.refetch()}
-        />
-      )}
+      <LineupsView
+        lineups={block?.status === "available" ? (block.data ?? []) : []}
+        match={{ id: info.match.id, seasonLabel: info.seasonLabel }}
+        names={names}
+        prematch
+        empty={
+          query.isPending ? (
+            <Skeleton className="h-24 w-full" />
+          ) : (
+            <LineupState
+              status={query.isError ? "unavailable" : block?.status === "unavailable" ? "unavailable" : "not_yet"}
+              onRetry={() => void query.refetch()}
+            />
+          )
+        }
+      />
     </section>
   );
 }

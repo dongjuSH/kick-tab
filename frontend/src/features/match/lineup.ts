@@ -1,4 +1,4 @@
-import type { KitColors, LineupPlayer, PlayerRating, TeamLineup } from "@/lib/api/types";
+import type { KitColors, LineupPlayer, PlayerEvent, TeamLineup } from "@/lib/api/types";
 
 /**
  * Lineup pitch rules (04 7, Figma 836:23341 / 837:18521, implementation note 96:412).
@@ -164,7 +164,7 @@ export function shirtOutline(kit: Kit): string {
   return colourDistance(kit.primary, PITCH) < CLASH ? "#ffffff" : kit.border;
 }
 
-// ---- ratings and icons -------------------------------------------------------------------
+// ---- ratings and player facts -------------------------------------------------------------------
 
 export type RatingTier = "top" | "good" | "fair" | "low";
 
@@ -176,46 +176,62 @@ export function ratingTier(rating: number): RatingTier {
   return "low";
 }
 
-export type LineupIcon = "goal" | "assist" | "yellow" | "red" | "captain" | "subOut" | "subIn";
-
-export interface PlayerFacts {
-  rating: number | null;
-  icons: LineupIcon[];
-  /** Substitutes only: came on (provider minutes above 0). */
-  played: boolean;
+/** A player's substitutions in the order they happened. */
+export function substitutionsOf(player: Pick<LineupPlayer, "events">): PlayerEvent[] {
+  return player.events.filter((event) => event.kind === "sub_in" || event.kind === "sub_out");
 }
 
-/**
- * Icons of one lineup player from the provider player statistics, joined by player id only
- * (a player without an id, or not in the statistics, gets none). Substitutions come from
- * minutes: a substitute with minutes came on; a starter with clearly fewer minutes than the
- * team's longest-playing starters (and no red card) went off.
- */
-export function playerFacts(lineup: TeamLineup, ratings: PlayerRating[]): Map<number, PlayerFacts> {
-  const byId = new Map<number, PlayerRating>();
-  for (const entry of ratings) if (entry.side === lineup.side && entry.playerId !== null) byId.set(entry.playerId, entry);
-  const starterIds = new Set(lineup.startXi.map((p) => p.playerId).filter((id): id is number => id !== null));
-  const starterMinutes = [...starterIds].map((id) => byId.get(id)).filter((p) => p && !p.redCards).map((p) => p!.minutes ?? 0);
-  const full = starterMinutes.length ? Math.max(...starterMinutes) : 0;
-  const facts = new Map<number, PlayerFacts>();
-  for (const player of [...lineup.startXi, ...lineup.substitutes]) {
-    if (player.playerId === null) continue;
-    const stats = byId.get(player.playerId);
-    if (!stats) continue;
-    const icons: LineupIcon[] = [];
-    for (let i = 0; i < Math.min(stats.goals, 3); i++) icons.push("goal");
-    for (let i = 0; i < Math.min(stats.assists, 3); i++) icons.push("assist");
-    if (stats.yellowCards) icons.push("yellow");
-    if (stats.redCards) icons.push("red");
-    if (stats.captain) icons.push("captain");
-    const starter = starterIds.has(player.playerId);
-    const minutes = stats.minutes ?? 0;
-    if (starter && !stats.redCards && full > 0 && minutes > 0 && minutes < full - 1) icons.push("subOut");
-    const played = !starter && minutes > 0;
-    if (played) icons.push("subIn");
-    facts.set(player.playerId, { rating: stats.rating, icons, played });
-  }
-  return facts;
+/** A substitute's row: one who played came on first, so a missing coming-on event is a row
+ * without a time, never left out (Codex N2). */
+export function substituteTimes(player: Pick<LineupPlayer, "events">): PlayerEvent[] {
+  const events = substitutionsOf(player);
+  return events[0]?.kind === "sub_in" ? events : [{ kind: "sub_in", elapsed: null, extra: null }, ...events];
+}
+
+const STATE_LABEL: Record<LineupPlayer["participation"], string | null> = {
+  not_started: null,
+  starter: "선발",
+  played: "교체 출전",
+  waiting: "대기 중",
+  unused: "출전 없음",
+  unknown: "출전 정보 없음",
+};
+
+/** The text of a substitute who has no match record to show; null for one who played. */
+export function absenceText(player: Pick<LineupPlayer, "participation">): string | null {
+  return player.participation === "played" ? null : STATE_LABEL[player.participation];
+}
+
+/** "17번 다비드 선수 기록 열기, 교체 출전, 골 2회, 도움 2회" (Figma 1014:25038). */
+export function recordButtonLabel(player: LineupPlayer): string {
+  const { stats, participation } = player;
+  const counted = (label: string, count: number | null) => (count ? `${label} ${count}회` : null);
+  const subs = substitutionsOf(player).map((event) => (event.kind === "sub_in" ? "교체 투입" : "교체 아웃"));
+  return [
+    `${playerTitle(player)} 선수 기록 열기`,
+    STATE_LABEL[participation],
+    stats.captain ? "주장" : null,
+    counted("골", stats.goals),
+    counted("도움", stats.assists),
+    counted("경고", stats.yellowCards),
+    counted("퇴장", stats.redCards),
+    // A substitute's first coming on is already said by the state.
+    ...(participation === "played" && subs[0] === "교체 투입" ? subs.slice(1) : subs),
+    stats.rating === null ? null : `평점 ${stats.rating.toFixed(1)}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+/** "17번 다비드"; only the name when the provider gave no number. */
+export function playerTitle(player: Pick<LineupPlayer, "name" | "number">): string {
+  return player.number === null ? player.name : `${player.number}번 ${player.name}`;
+}
+
+/** One player of a match for as long as the page is open: live updates keep the window on
+ * the same player. */
+export function playerKey(side: TeamLineup["side"], player: Pick<LineupPlayer, "playerId" | "number" | "name">): string {
+  return `${side}:${player.playerId ?? `${player.number}-${player.name}`}`;
 }
 
 /** Starters with their parsed slot, in provider order (only for a team whose grid is ok). */

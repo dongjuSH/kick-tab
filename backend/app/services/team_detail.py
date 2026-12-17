@@ -31,7 +31,7 @@ import html
 import json
 import re
 import unicodedata
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -587,25 +587,18 @@ def record_competitions(session: Session, season: int) -> frozenset[int]:
     )
 
 
-def parse_team_players(
-    pages: Sequence[Mapping[str, Any]],
-    team_id: int,
-    season: int,
-    competitions: Collection[int],
-) -> ParsedTeamPlayers:
-    """Every page of /players?team=&season= (each page's `response` and `paging`).
+def team_player_entries(pages: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Every player entry of /players?team=&season= (each page's `response` and `paging`).
 
     The set must be complete: pages 1..total with one total, TEAM_PAGE_SIZE entries on every
     page but the last (1..TEAM_PAGE_SIZE there). The provider lists each player once, so a
-    player listed again (pages shifted: someone else is missing) refuses the set. Only this
-    team's lines in `competitions` (`record_competitions` of the season) are kept; other
-    clubs' lines and competitions outside the master (friendlies, youth competitions) are
-    dropped. Missing values stay None."""
+    player listed again (pages shifted: someone else is missing) refuses the set. An empty
+    answer (total 0, one page) is no entry. Shared with the lineup teams' records (04)."""
     if not pages:
         raise IncompleteData("team players: no page")
     total = _int((pages[0].get("paging") or {}).get("total"))
     if total == 0 and len(pages) == 1 and not pages[0].get("response"):
-        return ParsedTeamPlayers([], [])
+        return []
     currents = [_int((p.get("paging") or {}).get("current")) for p in pages]
     if (
         total is None
@@ -621,48 +614,85 @@ def parse_team_players(
         if not low <= size <= TEAM_PAGE_SIZE:
             raise IncompleteData(f"team players: page {current} of {total} has {size} entries")
 
-    lines: dict[tuple[int, int], dict[str, Any]] = {}
-    players: dict[int, dict[str, Any]] = {}
+    entries: list[dict[str, Any]] = []
+    seen: set[int] = set()
     for page in pages:
         for entry in page.get("response") or []:
             player = (entry or {}).get("player") or {}
             if not player.get("id") or not player.get("name"):
                 raise IncompleteData("team players: entry without player")
-            if player["id"] in players:
+            if player["id"] in seen:
                 # The provider lists a player once; a repeat means the pages shifted and
                 # another player was left out (Codex 1차 지적 1): the whole answer is refused.
                 raise IncompleteData(f"team players: player {player['id']} listed twice")
-            players[player["id"]] = {
-                "id": player["id"],
-                "name": player["name"],
-                "photo_url": player.get("photo") or None,
-                "nationality": player.get("nationality") or None,
+            seen.add(player["id"])
+            entries.append(entry)
+    return entries
+
+
+def team_record_lines(
+    entries: Iterable[Mapping[str, Any]],
+    team_id: int,
+    season: int,
+    keeps: Callable[[Mapping[str, Any]], bool],
+) -> dict[tuple[int, int], tuple[dict[str, Any], Mapping[str, Any]]]:
+    """(player, provider league) -> this team's record line and its league block, for the
+    leagues `keeps` accepts. Other clubs' lines are dropped; missing values stay None."""
+    lines: dict[tuple[int, int], tuple[dict[str, Any], Mapping[str, Any]]] = {}
+    for entry in entries:
+        player = entry["player"]
+        for stats in entry.get("statistics") or []:
+            league = stats.get("league") or {}
+            if (stats.get("team") or {}).get("id") != team_id:
+                continue
+            if not keeps(league):
+                continue
+            if league.get("season") not in (season, None):
+                raise IncompleteData(f"team players: season {league.get('season')}")
+            games = stats.get("games") or {}
+            goals = stats.get("goals") or {}
+            line = {
+                "appearances": _int(games.get("appearences")),
+                "goals": _int(goals.get("total")),
+                "assists": _int(goals.get("assists")),
+                "rating": _rating(games.get("rating")),
             }
-            for stats in entry.get("statistics") or []:
-                league = stats.get("league") or {}
-                if (stats.get("team") or {}).get("id") != team_id:
-                    continue
-                if league.get("id") not in competitions:
-                    continue
-                if league.get("season") not in (season, None):
-                    raise IncompleteData(f"team players: season {league.get('season')}")
-                games = stats.get("games") or {}
-                goals = stats.get("goals") or {}
-                line = {
-                    "player_id": player["id"],
-                    "competition_id": league["id"],
-                    "appearances": _int(games.get("appearences")),
-                    "goals": _int(goals.get("total")),
-                    "assists": _int(goals.get("assists")),
-                    "rating": _rating(games.get("rating")),
-                }
-                key = (player["id"], league["id"])
-                if key in lines and lines[key] != line:
-                    raise IncompleteData(
-                        f"team players: player {player['id']} has two lines in {league['id']}"
-                    )
-                lines[key] = line
-    return ParsedTeamPlayers(list(lines.values()), list(players.values()))
+            key = (player["id"], league["id"])
+            if key in lines and lines[key][0] != line:
+                raise IncompleteData(
+                    f"team players: player {player['id']} has two lines in {league['id']}"
+                )
+            lines[key] = (line, league)
+    return lines
+
+
+def parse_team_players(
+    pages: Sequence[Mapping[str, Any]],
+    team_id: int,
+    season: int,
+    competitions: Collection[int],
+) -> ParsedTeamPlayers:
+    """The complete answer of /players?team=&season= (`team_player_entries`). Only this team's
+    lines in `competitions` (`record_competitions` of the season) are kept; other clubs' lines
+    and competitions outside the master (friendlies, youth competitions) are dropped."""
+    entries = team_player_entries(pages)
+    lines = team_record_lines(
+        entries, team_id, season, lambda league: league.get("id") in competitions
+    )
+    players = [
+        {
+            "id": entry["player"]["id"],
+            "name": entry["player"]["name"],
+            "photo_url": entry["player"].get("photo") or None,
+            "nationality": entry["player"].get("nationality") or None,
+        }
+        for entry in entries
+    ]
+    return ParsedTeamPlayers(
+        [{"player_id": player_id, "competition_id": league_id, **line}
+         for (player_id, league_id), (line, _) in lines.items()],
+        players,
+    )
 
 
 def _rating(value: Any) -> Decimal | None:

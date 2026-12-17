@@ -109,6 +109,11 @@ export function formatRelativeKst(value: string, now: Date = new Date()): string
 /** Shown for values the provider did not supply (guide §4). */
 export const MISSING = "—";
 
+/** "2026.12.01" in KST: when a player's season records were last collected. */
+export function formatDotDate(iso: string): string {
+  return formatDotMinute(iso).slice(0, 10);
+}
+
 /** "2026.12.01 18:30" in KST: the end of a restriction, the operator's page. */
 export function formatDotMinute(iso: string): string {
   const kst = new Date(Date.parse(iso) + 9 * 3600_000);

@@ -1,5 +1,8 @@
 import type { HomeAway, SquadPlayer, TeamSeasonRecord } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
+import { ratingText, statText } from "@/lib/format/stats";
+
+export { ratingText, statText };
 
 /**
  * Team detail rules (TEAM-001~006) kept apart from the components so they can be tested.
@@ -117,17 +120,6 @@ export function sortPlayers(players: readonly SquadPlayer[], sort: SortState): S
     if (order === 0) return tiebreak(a, b);
     return sort.dir === "asc" ? order : -order;
   });
-}
-
-export function statText(value: number | null | undefined): string {
-  return value == null ? MISSING : String(value);
-}
-
-/** Provider rating ("7.123") with one decimal; missing is "—". */
-export function ratingText(rating: string | number | null | undefined): string {
-  if (rating == null || rating === "") return MISSING;
-  const number = Number(rating);
-  return Number.isFinite(number) ? number.toFixed(1) : MISSING;
 }
 
 // ---------------------------------------------------------------- season record (TEAM-005)

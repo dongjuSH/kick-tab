@@ -1,23 +1,27 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { cx } from "@/components/ui/cx";
-import type { BlockStatus, LineupPlayer, PlayerRating, TeamLineup } from "@/lib/api/types";
+import type { BlockStatus, LineupPlayer, TeamLineup } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
+import { LineupIcon } from "./LineupIcon";
+import { PlayerRecordDialog, type RecordMatch } from "./PlayerRecordDialog";
 import {
   type Kit,
-  type LineupIcon as Icon,
-  type PlayerFacts,
+  absenceText,
   lineupGridOk,
   pitchPlayers,
-  playerFacts,
+  playerKey,
   ratingTier,
+  recordButtonLabel,
   shirtOutline,
   slotPosition,
+  substituteTimes,
+  substitutionsOf,
   teamKits,
 } from "./lineup";
-import { positionText } from "./model";
+import { minuteText, positionText } from "./model";
 
 type Side = "home" | "away";
 interface Names {
@@ -25,60 +29,7 @@ interface Names {
   away: string;
 }
 
-// ---- small parts (Figma components: Lineup Event Icon, Lineup Shirt, Rating Badge) ----------
-
-/** Lineup event icons, 14px (Figma KickTab/Lineup Event Icon). Decorative: the player's
- * accessible name or the list text says the same. */
-function LineupIcon({ kind }: { kind: Icon }) {
-  const box = { width: 14, height: 14, viewBox: "0 0 14 14", fill: "none", "aria-hidden": true, focusable: false } as const;
-  const circle = "M7 13.3438C10.5036 13.3438 13.3438 10.5036 13.3438 7C13.3438 3.49644 10.5036 0.65625 7 0.65625C3.49644 0.65625 0.65625 3.49644 0.65625 7C0.65625 10.5036 3.49644 13.3438 7 13.3438Z";
-  const card = "M9.1875 1.75H4.8125C4.20844 1.75 3.71875 2.23969 3.71875 2.84375V11.1562C3.71875 11.7603 4.20844 12.25 4.8125 12.25H9.1875C9.79156 12.25 10.2812 11.7603 10.2812 11.1562V2.84375C10.2812 2.23969 9.79156 1.75 9.1875 1.75Z";
-  switch (kind) {
-    case "goal":
-      return (
-        <svg {...box}>
-          <circle cx="7" cy="7" r="6.125" fill="#fff" />
-          <circle cx="7" cy="7" r="5.47" stroke="#0F172A" strokeWidth="1.3125" />
-          <path d="M7 4.55 9.275 6.2125 8.4 8.8375H5.6L4.725 6.2125Z" fill="#0F172A" />
-        </svg>
-      );
-    case "assist":
-      return (
-        <svg {...box}>
-          <path d={circle} fill="#fff" stroke="#0F172A" strokeWidth="1.05" />
-          <path d="M4.725 10.0625 7 3.9375 9.275 10.0625M5.5125 8.05H8.4875" stroke="#0F172A" strokeWidth="1.225" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-      );
-    case "yellow":
-    case "red":
-      return (
-        <svg {...box}>
-          <path d={card} fill={kind === "yellow" ? "#EAB308" : "#DC2626"} />
-        </svg>
-      );
-    case "captain":
-      return (
-        <svg {...box}>
-          <path d={circle} fill="#0F172A" />
-          <path d="M9.1 5.075A2.62 2.62 0 1 0 9.1 8.925" stroke="#fff" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      );
-    case "subOut":
-    case "subIn":
-      return (
-        <svg {...box}>
-          <path d={circle} fill="#fff" />
-          <path
-            d={kind === "subOut" ? "M7 3.0625V10.0625M4.2 7.4375 7 10.2375 9.8 7.4375" : "M7 10.9375V3.9375M4.2 6.5625 7 3.7625 9.8 6.5625"}
-            stroke={kind === "subOut" ? "#DC2626" : "#047857"}
-            strokeWidth="1.575"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      );
-  }
-}
+// ---- small parts (Figma components: Lineup Shirt, Rating Badge) -----------------------------
 
 /** Our own shirt drawing in the team colour (no real kit images, Figma KickTab/Lineup Shirt). */
 function Shirt({ kit, number }: { kit: Kit; number: number | null }) {
@@ -125,26 +76,6 @@ export function RatingBadge({ rating }: { rating: number | null }) {
   );
 }
 
-function ratingLabel(rating: number | null): string {
-  return rating === null ? "평점 없음" : `평점 ${rating.toFixed(1)}`;
-}
-
-const ICON_LABEL: Record<Icon, string> = {
-  goal: "골",
-  assist: "도움",
-  yellow: "경고",
-  red: "퇴장",
-  captain: "주장",
-  subOut: "교체 아웃",
-  subIn: "교체 투입",
-};
-
-function iconsLabel(icons: Icon[]): string {
-  const counts = new Map<Icon, number>();
-  for (const icon of icons) counts.set(icon, (counts.get(icon) ?? 0) + 1);
-  return [...counts].map(([icon, n]) => (n > 1 ? `${ICON_LABEL[icon]} ${n}` : ICON_LABEL[icon])).join(", ");
-}
-
 // ---- pitch ---------------------------------------------------------------------------------
 
 interface PitchEntry {
@@ -153,45 +84,73 @@ interface PitchEntry {
   x: number;
   y: number;
   rowSize: number;
-  facts: PlayerFacts | undefined;
 }
 
+/** Opens the record window of a player; the button gets the focus back when it closes. */
+type OpenRecord = (side: Side, player: LineupPlayer) => void;
+
+function openFrom(event: MouseEvent<HTMLButtonElement>, open: () => void) {
+  // Safari does not focus a clicked button: the dialog returns to whatever is focused now.
+  event.currentTarget.focus();
+  open();
+}
+
+/** An event icon; two or more of a kind are one group with the real count. */
+function CountedIcon({ kind, count }: { kind: "goal" | "assist"; count: number }) {
+  if (count < 2) return <LineupIcon kind={kind} />;
+  return (
+    <span
+      className={cx(
+        "flex h-3.5 shrink-0 items-center gap-px rounded-control pr-1 text-[10px] leading-none font-bold tabular-nums",
+        kind === "goal" ? "bg-white text-[#0f172a]" : "bg-[#eff6ff] text-[#2563eb]",
+      )}
+    >
+      <LineupIcon kind={kind} />
+      {count}
+    </span>
+  );
+}
+
+/** Width of the icon row in px (14px icons, 22px groups, 2px gaps). A mobile slot in a row of
+ * five is 47px wide on a 320px screen: what does not fit there goes beside the shirt. */
+const MOBILE_ROW = 46;
+
 /**
- * One starter on the pitch (Figma KickTab/Lineup Player 836:8465 PC / 836:24588 mobile):
- * icons above the shirt, the rating below it and the name (12px, two lines at most) under
- * the rating. The whole slot is a button: its accessible name has the full name, number and
- * rating, and hovering, focusing or tapping it shows the full name in a popover.
+ * One starter on the pitch (Figma 1013:23737 PC / 1013:23738 mobile): goals, assists and
+ * cards above the shirt, substitutions on its right shoulder, then the rating and the name
+ * with the captain mark. The whole slot opens the player's record window.
  */
 function PitchPlayer({
   entry,
   kit,
   prematch,
-  open,
   onOpen,
-  onClose,
 }: {
   entry: PitchEntry;
   kit: Kit;
-  /** Before kickoff (Figma 838:19035): no rating or event icons exist yet. */
+  /** Before kickoff (Figma 1013:23739): no rating or event icons exist yet. */
   prematch: boolean;
-  open: boolean;
-  onOpen: () => void;
-  onClose: () => void;
+  onOpen: OpenRecord;
 }) {
-  const { player, facts } = entry;
-  const icons = prematch ? [] : (facts?.icons.filter((icon) => icon !== "subIn") ?? []);
-  const rating = facts?.rating ?? null;
-  const label = [
-    player.name,
-    player.number !== null ? `${player.number}번` : null,
-    prematch ? null : ratingLabel(rating),
-    icons.length ? iconsLabel(icons) : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  const { player } = entry;
+  const { stats } = player;
+  const goals = stats.goals ?? 0;
+  const assists = stats.assists ?? 0;
+  const cards: ("yellow" | "red")[] = [];
+  if (stats.yellowCards) cards.push("yellow");
+  if (stats.redCards) cards.push("red");
+  const widths = [goals, assists].filter(Boolean).map((n) => (n > 1 ? 22 : 14)).concat(cards.map(() => 14));
+  const crowded = widths.reduce((sum, width) => sum + width + 2, -2) > MOBILE_ROW;
+  // The last two at most: off on the left, back on at the right for a returning starter.
+  const subs = substitutionsOf(player).slice(-2);
   return (
     <div
-      className="absolute flex -translate-x-1/2 -translate-y-1/2 justify-center"
+      className={cx(
+        // Fixed by the shirt, not by the middle of the slot: a two-line name or a missing
+        // rating must not move one shirt out of its row.
+        "absolute flex -translate-x-1/2 justify-center",
+        prematch ? "-translate-y-6 lg:-translate-y-7" : "-translate-y-[41px] lg:-translate-y-11",
+      )}
       style={{
         left: `${entry.x * 100}%`,
         top: `${entry.y * 100}%`,
@@ -200,67 +159,86 @@ function PitchPlayer({
     >
       <button
         type="button"
-        aria-label={label}
-        aria-expanded={open}
-        onClick={() => (open ? onClose() : onOpen())}
-        onPointerEnter={(event) => event.pointerType === "mouse" && onOpen()}
-        onPointerLeave={(event) => event.pointerType === "mouse" && onClose()}
-        // Keyboard focus opens it; a tap is handled by the click (focus from a tap is not :focus-visible).
-        onFocus={(event) => event.currentTarget.matches(":focus-visible") && onOpen()}
-        onBlur={onClose}
-        className="flex w-full flex-col items-center gap-0.5 rounded-control px-0.5 py-0.5 focus-visible:outline-white"
+        data-player={playerKey(entry.side, player)}
+        aria-label={recordButtonLabel(player)}
+        aria-haspopup="dialog"
+        onClick={(event) => openFrom(event, () => onOpen(entry.side, player))}
+        className="relative flex w-full cursor-pointer flex-col items-center gap-0.5 rounded-[7px] focus-visible:shadow-[0_0_0_5px_#fff] focus-visible:outline-2 focus-visible:outline-offset-0 focus-visible:outline-action"
       >
-        <span aria-hidden className="flex h-3.5 w-full items-center justify-center gap-0.5 overflow-hidden">
-          {icons.map((icon, index) => (
-            <LineupIcon key={`${icon}-${index}`} kind={icon} />
-          ))}
+        {!prematch && (
+          <span aria-hidden className="flex h-3.5 w-full items-center justify-center gap-0.5">
+            {goals > 0 && <CountedIcon kind="goal" count={goals} />}
+            {assists > 0 && <CountedIcon kind="assist" count={assists} />}
+            {cards.length > 0 && (
+              <span className={cx("gap-0.5", crowded ? "hidden lg:flex" : "flex")}>
+                {cards.map((card) => <LineupIcon key={card} kind={card} />)}
+              </span>
+            )}
+          </span>
+        )}
+        <span aria-hidden className="relative flex w-full justify-center">
+          <Shirt kit={kit} number={player.number} />
+          {crowded && cards.length > 0 && (
+            <span className="absolute right-[calc(50%+9px)] bottom-0 flex flex-col lg:hidden">
+              {cards.map((card) => <LineupIcon key={card} kind={card} />)}
+            </span>
+          )}
+          {subs.length > 0 && (
+            <span
+              className={cx(
+                "absolute top-0 flex",
+                subs.length > 1 ? "right-0 lg:right-auto lg:left-[calc(50%+9px)]" : "left-[calc(50%+9px)]",
+              )}
+            >
+              {subs.map((event, index) => (
+                <LineupIcon key={index} kind={event.kind === "sub_in" ? "subIn" : "subOut"} />
+              ))}
+            </span>
+          )}
         </span>
-        <Shirt kit={kit} number={player.number} />
         <span aria-hidden className="flex w-full flex-col items-center gap-0.5">
-          {!prematch && <RatingBadge rating={rating} />}
+          {stats.rating !== null && <RatingBadge rating={stats.rating} />}
           <span className="line-clamp-2 w-full text-center text-small leading-4 font-medium break-words break-keep text-white">
+            {stats.captain && <LineupIcon kind="captain" className="mr-[3px] inline-block align-[-2px]" />}
             {player.name}
           </span>
         </span>
       </button>
-      {open && (
-        <span
-          aria-hidden
-          className={cx(
-            "pointer-events-none absolute top-full z-10 mt-1 w-max max-w-56 rounded-control bg-fg px-2 py-1 text-center text-small break-keep [overflow-wrap:anywhere] text-surface shadow-lg",
-            // Kept inside the pitch: edge players open towards the middle.
-            entry.x < 0.3 ? "left-0" : entry.x > 0.7 ? "right-0" : "left-1/2 -translate-x-1/2",
-          )}
-        >
-          {player.number !== null ? `${player.number} ${player.name}` : player.name}
-        </span>
-      )}
     </div>
   );
 }
 
 /** Pitch slot size per breakpoint: 64px mobile, 112px PC (narrower when a row is crowded).
- * The mobile pitch is 1120px high instead of Figma's 960px: names wrap to two lines at 64px
- * and the rows of a back four + three need ~100px each not to cover each other. */
+ * The mobile pitch is 1120px high: names wrap to two lines at 64px and the rows of a back
+ * four + three need ~100px each not to cover each other. */
 const SLOT_VARS = "[--kt-slot:64px] lg:[--kt-slot:112px]";
 
-/** The pitch drawing: grass stripes, lines, penalty and goal areas (Figma 836:23623). With
- * `half`, only that team's half shows (the full drawing, clipped). */
-function PitchLines({ half }: { half: Side | null }) {
+/** The pitch drawing: grass stripes, lines, penalty and goal areas (Figma 1013:23737). The
+ * areas are 10% and 4% of the whole pitch height: the frame is 12px inside it, so they are
+ * sized from the pitch, not from the frame. With `half`, only that team's half shows (the
+ * full drawing, clipped). */
+function PitchLines({ half, prematch }: { half: Side | null; prematch: boolean }) {
+  const area = "absolute left-1/2 -translate-x-1/2 border-[1.25px] border-[#9cbfa9]";
   return (
     <div aria-hidden className="absolute inset-0 overflow-hidden rounded-control">
       <div className={cx("absolute inset-x-0", half ? "h-[200%]" : "h-full", half === "away" ? "-top-full" : "top-0")}>
-      {Array.from({ length: 5 }, (_, i) => (
-        <div key={i} className="absolute inset-x-0 h-[10%] bg-[#29694a]" style={{ top: `${(2 * i + 1) * 10}%` }} />
-      ))}
-      <div className="absolute inset-3 border-[1.25px] border-[#9cbfa9]">
-        <div className="absolute inset-x-0 top-1/2 h-[1.25px] -translate-y-1/2 bg-[#9cbfa9]" />
-        <div className="absolute top-1/2 left-1/2 size-[72px] -translate-1/2 rounded-full border-[1.25px] border-[#9cbfa9] lg:size-[110px]" />
-        <div className="absolute top-0 left-1/2 h-[13%] w-[60%] -translate-x-1/2 border-[1.25px] border-t-0 border-[#9cbfa9]" />
-        <div className="absolute top-0 left-1/2 h-[5%] w-[28%] -translate-x-1/2 border-[1.25px] border-t-0 border-[#9cbfa9]" />
-        <div className="absolute bottom-0 left-1/2 h-[13%] w-[60%] -translate-x-1/2 border-[1.25px] border-b-0 border-[#9cbfa9]" />
-        <div className="absolute bottom-0 left-1/2 h-[5%] w-[28%] -translate-x-1/2 border-[1.25px] border-b-0 border-[#9cbfa9]" />
-      </div>
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="absolute inset-x-0 h-[10%] bg-[#29694a]" style={{ top: `${(2 * i + 1) * 10}%` }} />
+        ))}
+        <div className="absolute inset-3 border-[1.25px] border-[#9cbfa9]" />
+        <div className="absolute inset-x-3 top-1/2 h-[1.25px] -translate-y-1/2 bg-[#9cbfa9]" />
+        <div
+          className={cx(
+            "absolute top-1/2 left-1/2 -translate-1/2 rounded-full border-[1.25px] border-[#9cbfa9] lg:size-[110px]",
+            prematch ? "size-[42px]" : "size-[72px]",
+          )}
+        />
+        <div className="absolute inset-x-3 inset-y-0">
+          <div className={cx(area, "top-3 h-[10%] w-[60%]")} />
+          <div className={cx(area, "top-3 h-[4%] w-[28%]")} />
+          <div className={cx(area, "bottom-3 h-[10%] w-[60%]")} />
+          <div className={cx(area, "bottom-3 h-[4%] w-[28%]")} />
+        </div>
       </div>
     </div>
   );
@@ -271,28 +249,14 @@ function Pitch({
   kits,
   names,
   prematch,
+  onOpen,
 }: {
   entries: PitchEntry[];
   kits: Record<Side, Kit>;
   names: Names;
   prematch: boolean;
+  onOpen: OpenRecord;
 }) {
-  const [open, setOpen] = useState<number | null>(null);
-  const root = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (open === null) return;
-    const close = (event: Event) => {
-      if (event instanceof KeyboardEvent ? event.key === "Escape" : !root.current?.contains(event.target as Node)) {
-        setOpen(null);
-      }
-    };
-    document.addEventListener("keydown", close);
-    document.addEventListener("pointerdown", close);
-    return () => {
-      document.removeEventListener("keydown", close);
-      document.removeEventListener("pointerdown", close);
-    };
-  }, [open]);
   const sides = [...new Set(entries.map((e) => e.side))];
   // One team only (the other is listed): its half of the pitch, half as high (no Figma frame;
   // an empty half would only push the list down).
@@ -301,7 +265,6 @@ function Pitch({
     half === null ? entry : { ...entry, y: half === "home" ? entry.y * 2 : (entry.y - 0.5) * 2 };
   return (
     <div
-      ref={root}
       role="group"
       aria-label={`선발 위치: ${sides.map((side) => names[side]).join(", ")}`}
       className={cx(
@@ -313,16 +276,14 @@ function Pitch({
         SLOT_VARS,
       )}
     >
-      <PitchLines half={half} />
+      <PitchLines half={half} prematch={prematch} />
       {entries.map((entry, index) => (
         <PitchPlayer
-          key={`${entry.side}-${entry.player.playerId ?? entry.player.name}-${index}`}
+          key={`${playerKey(entry.side, entry.player)}-${index}`}
           entry={place(entry)}
           kit={kits[entry.side]}
           prematch={prematch}
-          open={open === index}
-          onOpen={() => setOpen(index)}
-          onClose={() => setOpen((current) => (current === index ? null : current))}
+          onOpen={onOpen}
         />
       ))}
     </div>
@@ -331,46 +292,91 @@ function Pitch({
 
 // ---- team header, substitutes, roster ------------------------------------------------------
 
-function TeamHeader({ lineup, name, kit }: { lineup: TeamLineup; name: string; kit: Kit }) {
+/** Both teams above the pitch (Figma 1013:23737): home on the left, away on the right, each
+ * half of the width at most so that two long names wrap instead of meeting. */
+function TeamHeaders({ lineups, names }: { lineups: TeamLineup[]; names: Names }) {
   return (
-    <div className="flex items-center gap-2">
-      <span aria-hidden className="size-2.5 shrink-0 rounded-full border lg:size-3" style={{ backgroundColor: kit.primary, borderColor: kit.border }} />
-      <h3 className="min-w-0 text-body font-bold break-keep [overflow-wrap:anywhere] text-fg lg:text-lead">{name}</h3>
-      {lineup.formation && <span className="shrink-0 text-small text-fg-secondary lg:text-body">{lineup.formation}</span>}
-      <span className="ml-auto shrink-0 text-small text-fg-muted">{`감독 ${lineup.coach ?? MISSING}`}</span>
+    <div className="grid grid-cols-2 gap-4 text-caption leading-4 font-medium break-keep [overflow-wrap:anywhere] text-fg-secondary">
+      {lineups.map((lineup) => (
+        <div
+          key={lineup.side}
+          className={cx("flex min-w-0 flex-col gap-0.5", lineup.side === "away" && "col-start-2 text-right")}
+        >
+          <h3>
+            {names[lineup.side]}
+            {/* "4-2-3-1" never breaks at its hyphens. */}
+            {lineup.formation && <> · <span className="whitespace-nowrap">{lineup.formation}</span></>}
+          </h3>
+          <p>{`감독 ${lineup.coach ?? MISSING}`}</p>
+        </div>
+      ))}
     </div>
   );
 }
 
-function SubstituteRow({ player, facts }: { player: LineupPlayer; facts: PlayerFacts | undefined }) {
-  const played = facts?.played ?? false;
-  const position = positionText(player.position);
+const ROW =
+  "flex min-h-11 w-full cursor-pointer items-center rounded-control py-1 text-left hover:bg-surface";
+
+/** Number, name, position, when he came on (and went off), rating or why there is none. */
+function SubstituteRow({ side, player, onOpen }: { side: Side; player: LineupPlayer; onOpen: OpenRecord }) {
+  const absence = absenceText(player);
   return (
-    <li className="flex min-h-10 items-center gap-2 py-1">
-      <span className="w-5 shrink-0 text-right text-label text-fg-muted">{player.number ?? MISSING}</span>
-      {played && <LineupIcon kind="subIn" />}
-      <span className={cx("min-w-0 truncate text-body font-medium", played ? "text-fg" : "text-fg-secondary")}>
-        {player.name}
-      </span>
-      <span className="shrink-0 text-small text-fg-muted">{played ? `${position} · 교체 투입` : position}</span>
-      <span className="ml-auto shrink-0">
-        {played ? <RatingBadge rating={facts?.rating ?? null} /> : <span className="text-small text-fg-muted">출전 없음</span>}
-      </span>
+    <li>
+      <button
+        type="button"
+        data-player={playerKey(side, player)}
+        aria-label={recordButtonLabel(player)}
+        aria-haspopup="dialog"
+        onClick={(event) => openFrom(event, () => onOpen(side, player))}
+        className={cx(ROW, "gap-1.5")}
+      >
+        <span className="w-5 shrink-0 text-right text-label font-medium text-fg-muted">{player.number ?? MISSING}</span>
+        <span className={cx("min-w-0 flex-1 truncate text-body font-medium", absence ? "text-fg-secondary" : "text-fg")}>
+          {player.name}
+        </span>
+        <span className="w-[22px] shrink-0 text-small text-fg-muted">{positionText(player.position)}</span>
+        {absence === null ? (
+          <>
+            <span className="flex w-[54px] shrink-0 flex-col gap-0.5 text-small leading-4 text-fg-secondary tabular-nums">
+              {substituteTimes(player).map((event, index) => (
+                <span key={index} className="flex items-center gap-1 whitespace-nowrap">
+                  <LineupIcon kind={event.kind === "sub_in" ? "subIn" : "subOut"} />
+                  {minuteText(event)}
+                </span>
+              ))}
+            </span>
+            <span className="flex w-8 shrink-0 justify-end">
+              {player.stats.rating === null ? (
+                <span className="pr-2 text-small text-fg-muted">{MISSING}</span>
+              ) : (
+                <RatingBadge rating={player.stats.rating} />
+              )}
+            </span>
+          </>
+        ) : (
+          // "출전 없음" ends where the ratings end; the empty time column gives longer texts room.
+          <span className="w-[92px] shrink-0 text-right text-small text-fg-muted">{absence}</span>
+        )}
+      </button>
     </li>
   );
 }
 
-/** Substitutes of one team (Figma 836:24514): came on first with the sub-in icon and rating. */
-function Substitutes({ lineup, name, facts }: { lineup: TeamLineup; name: string; facts: Map<number, PlayerFacts> }) {
-  const factsOf = (p: LineupPlayer) => (p.playerId === null ? undefined : facts.get(p.playerId));
-  const subs = [...lineup.substitutes].sort((a, b) => Number(factsOf(b)?.played ?? false) - Number(factsOf(a)?.played ?? false));
+/** Substitutes of one team (Figma 1013:23737): the ones who came on first. */
+function Substitutes({ lineup, name, onOpen }: { lineup: TeamLineup; name: string; onOpen: OpenRecord }) {
+  const subs = [...lineup.substitutes].sort((a, b) => Number(absenceText(a) !== null) - Number(absenceText(b) !== null));
   return (
     <section className="flex min-w-0 flex-col rounded-[12px] bg-subtle px-3 pt-3 pb-2 lg:px-4">
-      <h4 className="text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{`교체 명단 · ${name}`}</h4>
+      <h4 className="text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h4>
       {subs.length ? (
         <ul>
           {subs.map((player, index) => (
-            <SubstituteRow key={`${player.playerId ?? player.name}-${index}`} player={player} facts={factsOf(player)} />
+            <SubstituteRow
+              key={`${playerKey(lineup.side, player)}-${index}`}
+              side={lineup.side}
+              player={player}
+              onOpen={onOpen}
+            />
           ))}
         </ul>
       ) : (
@@ -380,46 +386,44 @@ function Substitutes({ lineup, name, facts }: { lineup: TeamLineup; name: string
   );
 }
 
-/** A team without trustworthy slots, as a list (Figma 838:19526). Ratings show "—" when missing. */
+/** Starters of a team without trustworthy slots, as a list (Figma 838:19526). Ratings show
+ * "—" when missing. */
 function Roster({
   lineup,
   name,
-  facts,
   prematch,
+  onOpen,
 }: {
   lineup: TeamLineup;
   name: string;
-  facts: Map<number, PlayerFacts>;
   prematch: boolean;
+  onOpen: OpenRecord;
 }) {
-  const rating = (p: LineupPlayer) => (p.playerId === null ? null : (facts.get(p.playerId)?.rating ?? null));
-  const subs = lineup.substitutes.map((p) => (p.number === null ? p.name : `${p.number}`));
   return (
     <section className="flex min-w-0 flex-col gap-3 rounded-[12px] bg-subtle p-4">
       <div className="flex flex-col gap-1">
-        <h3 className="text-lead font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h3>
+        <h4 className="text-lead font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h4>
         <p className="text-small text-action">{`선발 ${lineup.startXi.length}명 · ${lineup.formation ?? "포메이션 미제공"}`}</p>
       </div>
       <ol className="flex flex-col border-t border-line pt-2">
         {lineup.startXi.map((player, index) => (
-          <li key={`${player.playerId ?? player.name}-${index}`} className="flex items-center gap-2 py-1.5 text-body">
-            <span className="w-6 shrink-0 text-right text-small text-fg-muted">{player.number ?? MISSING}</span>
-            <span className="min-w-0 flex-1 break-keep [overflow-wrap:anywhere] text-fg">{player.name}</span>
-            <span className="shrink-0 text-small text-fg-muted">{positionText(player.position)}</span>
-            {!prematch && <RatingBadge rating={rating(player)} />}
+          <li key={`${playerKey(lineup.side, player)}-${index}`}>
+            <button
+              type="button"
+              data-player={playerKey(lineup.side, player)}
+              aria-label={recordButtonLabel(player)}
+              aria-haspopup="dialog"
+              onClick={(event) => openFrom(event, () => onOpen(lineup.side, player))}
+              className={cx(ROW, "gap-2 text-body")}
+            >
+              <span className="w-6 shrink-0 text-right text-small text-fg-muted">{player.number ?? MISSING}</span>
+              <span className="min-w-0 flex-1 break-keep [overflow-wrap:anywhere] text-fg">{player.name}</span>
+              <span className="shrink-0 text-small text-fg-muted">{positionText(player.position)}</span>
+              {!prematch && <RatingBadge rating={player.stats.rating} />}
+            </button>
           </li>
         ))}
       </ol>
-      <div className="flex flex-col gap-1 border-t border-line pt-3 text-small break-keep [overflow-wrap:anywhere] text-fg-secondary">
-        <p>
-          <span className="text-fg-muted">교체 명단 </span>
-          {subs.length ? subs.join(" · ") : MISSING}
-        </p>
-        <p>
-          <span className="text-fg-muted">감독 정보 </span>
-          {lineup.coach ?? MISSING}
-        </p>
-      </div>
     </section>
   );
 }
@@ -452,28 +456,48 @@ function Note({ children }: { children: ReactNode }) {
 }
 
 /**
- * Lineup tab (04 7): the pitch with both teams (home on top), team rows with the shirt
- * colour, formation and coach, the substitutes and the provider ratings. A team whose slots
- * fail `lineupGridOk` is listed instead, alone; a match without lineups still shows its
- * ratings when it has them (`fallback`).
+ * Lineup tab (04 stage 2, Figma 1013:23736): both teams' formation and coach, the pitch (home
+ * on top), the substitutes, and one record window for whichever player is chosen. A team whose
+ * slots fail `lineupGridOk` is listed instead, alone. What each player did comes decided from
+ * the server (`participation`, `events`, `stats`); nothing is worked out from minutes here.
  */
 export function LineupsView({
   lineups,
-  ratings,
+  match,
   names,
+  empty = null,
   prematch = false,
 }: {
   lineups: TeamLineup[];
-  ratings: PlayerRating[];
+  /** Shown instead while there is no lineup. This view stays mounted for it, so an answer
+   * without the lineup does not take an open record window away (Codex N7). */
+  empty?: ReactNode;
+  match: RecordMatch;
   names: Names;
-  /** The official lineup before kickoff (04 8, Figma 838:19035): starters only, no
-   * ratings, icons or substitutes. */
+  /** The official lineup before kickoff (Figma 1013:23739): starters only, no ratings, icons
+   * or substitutes. */
   prematch?: boolean;
 }) {
   const id = useId();
+  // The chosen player by key: a live update changes the records under an open window, not
+  // the window (its focus and scroll stay). `player` is the last record seen: an answer that
+  // leaves the player out for a moment neither takes the window away nor opens it again.
+  const [record, setRecord] = useState<{ side: Side; player: LineupPlayer; open: boolean } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
+  const onOpen: OpenRecord = (side, player) => setRecord({ side, player, open: true });
+  const chosenKey = record && playerKey(record.side, record.player);
+  const listing = lineups.find((lineup) => lineup.side === record?.side);
+  const latest =
+    listing && [...listing.startXi, ...listing.substitutes].find((p) => playerKey(listing.side, p) === chosenKey);
+  if (record && latest && latest !== record.player) setRecord({ ...record, player: latest });
+  // The player's button is a new one after such an answer, or still missing.
+  const focusAfterRecord = () =>
+    [...(root.current?.querySelectorAll<HTMLElement>("[data-player]") ?? [])].find(
+      (button) => button.dataset.player === chosenKey,
+    ) ?? root.current;
+
   const of = (side: Side) => lineups.find((l) => l.side === side) ?? null;
   const kits = teamKits(of("home")?.colors ?? null, of("away")?.colors ?? null);
-  const facts = new Map(lineups.map((lineup) => [lineup.side, playerFacts(lineup, ratings)]));
   const onPitch = lineups.filter((lineup) => lineupGridOk(lineup));
   const listed = lineups.filter((lineup) => !lineupGridOk(lineup));
   const entries: PitchEntry[] = onPitch.flatMap((lineup) =>
@@ -482,43 +506,34 @@ export function LineupsView({
       player,
       rowSize,
       ...slotPosition(slot, rowCount, rowSize, lineup.side),
-      facts: player.playerId === null ? undefined : facts.get(lineup.side)?.get(player.playerId),
     })),
   );
-  const home = onPitch.find((l) => l.side === "home");
-  const away = onPitch.find((l) => l.side === "away");
-  return (
-    <div className="flex flex-col gap-3" aria-describedby={`${id}-note`}>
-      {home && <TeamHeader lineup={home} name={names.home} kit={kits.home} />}
-      {away && !home && <TeamHeader lineup={away} name={names.away} kit={kits.away} />}
-      {entries.length > 0 && <Pitch entries={entries} kits={kits} names={names} prematch={prematch} />}
-      {away && home && <TeamHeader lineup={away} name={names.away} kit={kits.away} />}
-      {!prematch && onPitch.length > 0 && (
-        <div className="grid gap-3 sm:grid-cols-2 sm:items-start sm:gap-4">
-          {onPitch.map((lineup) => (
-            <Substitutes key={lineup.side} lineup={lineup} name={names[lineup.side]} facts={facts.get(lineup.side)!} />
-          ))}
-        </div>
+  const body = lineups.length === 0 ? empty : (
+    <>
+      <TeamHeaders lineups={lineups} names={names} />
+      {entries.length > 0 && (
+        <Pitch entries={entries} kits={kits} names={names} prematch={prematch} onOpen={onOpen} />
       )}
       {listed.length > 0 && (
         <div className="grid gap-4 sm:grid-cols-2 sm:items-start">
           {listed.map((lineup) => (
-            <Roster
-              key={lineup.side}
-              lineup={lineup}
-              name={names[lineup.side]}
-              facts={facts.get(lineup.side)!}
-              prematch={prematch}
-            />
+            <Roster key={lineup.side} lineup={lineup} name={names[lineup.side]} prematch={prematch} onOpen={onOpen} />
           ))}
         </div>
       )}
+      {!prematch && (
+        <>
+          <h3 className="pt-1 text-lead font-bold text-fg lg:text-subtitle">교체 명단</h3>
+          <div className="grid gap-3 sm:grid-cols-2 sm:items-start sm:gap-4">
+            {lineups.map((lineup) => (
+              <Substitutes key={lineup.side} lineup={lineup} name={names[lineup.side]} onOpen={onOpen} />
+            ))}
+          </div>
+        </>
+      )}
       <div id={`${id}-note`}>
-        {prematch ? (
-          <Note>공식 발표된 선발 명단입니다.</Note>
-        ) : (
-          entries.length > 0 && <Note>선수 이름을 선택하면 전체 이름을 확인할 수 있습니다.</Note>
-        )}
+        {prematch && <Note>공식 발표된 선발 명단입니다.</Note>}
+        <Note>선수를 선택하면 이 경기와 시즌 기록을 볼 수 있습니다.</Note>
         {listed.length > 0 && (
           <Note>
             {prematch
@@ -527,6 +542,26 @@ export function LineupsView({
           </Note>
         )}
       </div>
+    </>
+  );
+  return (
+    <div
+      ref={root}
+      tabIndex={-1}
+      className="flex flex-col gap-3 outline-none"
+      aria-describedby={lineups.length ? `${id}-note` : undefined}
+    >
+      {body}
+      {record && (
+        <PlayerRecordDialog
+          open={record.open}
+          onClose={() => setRecord({ ...record, open: false })}
+          player={record.player}
+          team={names[record.side]}
+          match={match}
+          fallbackFocus={focusAfterRecord}
+        />
+      )}
     </div>
   );
 }

@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import Image from "next/image";
 import { useState } from "react";
+import { CompetitionLines, RatingNote } from "@/components/common/CompetitionLines";
 import { PlayerPhoto } from "@/components/common/TeamCrest";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -19,7 +20,6 @@ import {
   PLAYERS_SHOWN,
   nextSort,
   positionLabel,
-  ratingText,
   seasonText,
   sortPlayers,
   statText,
@@ -195,7 +195,7 @@ export function SquadTable({ teamId }: { teamId: number }) {
           layout="center"
           width={352}
         >
-          <CompetitionLines player={detail.player} season={season} />
+          <PlayerSeason player={detail.player} season={season} />
         </Dialog>
       )}
     </section>
@@ -226,41 +226,16 @@ function Nationality({ name, flagUrl }: { name: string | null; flagUrl: string |
 }
 
 /** Figma 469:6642: one row per supported competition the player has a record in. */
-function CompetitionLines({ player, season }: { player: SquadPlayer; season: string }) {
-  const lines = player.competitions;
+function PlayerSeason({ player, season }: { player: SquadPlayer; season: string }) {
   return (
     <div className="flex flex-col gap-3">
       <p className="text-small text-fg-secondary">{season} · 현재 소속 팀 기록</p>
-      {lines.length === 0 ? (
+      {player.competitions.length === 0 ? (
         <p className="py-4 text-center text-body text-fg-secondary">이번 시즌 지원 대회 기록이 없습니다.</p>
       ) : (
-        <table className="w-full border-collapse text-label">
-          <caption className="sr-only">{player.player.name} 대회별 기록</caption>
-          <thead>
-            <tr className="text-small text-fg-secondary">
-              <th scope="col" className="py-2 text-left font-medium">대회</th>
-              <th scope="col" className="w-12 py-2 text-center font-medium">출전</th>
-              <th scope="col" className="w-12 py-2 text-center font-medium">득점</th>
-              <th scope="col" className="w-12 py-2 text-center font-medium">도움</th>
-              <th scope="col" className="w-12 py-2 text-center font-medium">평점</th>
-            </tr>
-          </thead>
-          <tbody>
-            {lines.map((line) => (
-              <tr key={line.competition.id} className="border-t border-line">
-                <th scope="row" className="py-3 text-left font-normal text-fg">
-                  {competitionName(line.competition)}
-                </th>
-                <td className="py-3 text-center tabular-nums">{statText(line.appearances)}</td>
-                <td className="py-3 text-center tabular-nums">{statText(line.goals)}</td>
-                <td className="py-3 text-center tabular-nums">{statText(line.assists)}</td>
-                <td className="py-3 text-center tabular-nums">{ratingText(line.rating)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <CompetitionLines lines={player.competitions} caption={`${player.player.name} 대회별 기록`} />
       )}
-      <p className="text-caption text-fg-muted">평점은 대회별 제공값입니다.</p>
+      <RatingNote />
     </div>
   );
 }

@@ -53,6 +53,7 @@ from app.schemas.team_detail import (
 from app.schemas.teams import BrowseTeam, TeamsMeta, TeamsResponse
 from app.seed.competitions import LEAGUE_IDS
 from app.services import team_detail as detail
+from app.services.coach_names import coach_names_ko
 from app.services.head_to_head import competition_names, ensure_form, result_for, team_names
 from app.services.images import flag_image, player_image
 from app.services.name_ko import player_names_ko, team_names_ko
@@ -176,7 +177,10 @@ def read_team(db: Db, team_id: TeamId, request: Request) -> TeamOverviewResponse
     else:
         coach = CoachBlock(
             status="available",
-            data=CoachInfo(name=coach_row.name),
+            data=CoachInfo(
+                name=coach_names_ko(db, [coach_row.coach_id]).get(coach_row.coach_id)
+                or coach_row.name
+            ),
         )
 
     venue = (

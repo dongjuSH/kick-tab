@@ -27,6 +27,12 @@ class Settings(BaseSettings):
     # then it runs only in its 12:20 KST slot, never as a start-up catch-up (⑥ 2026-12-12).
     names_daily_enabled: bool = False
 
+    # Season records of lineup teams outside the five leagues (`lineup_team_records`, 04
+    # 2026-12-17): scheduled runs stay off until switched on; a run by hand needs no switch.
+    # The limit is per UTC day, every attempt counted, inside the shared scheduled line.
+    lineup_records_enabled: bool = False
+    lineup_records_daily_limit: int = 1000
+
     # API-Football protection (Pro plan: 7,500/day, 300/min).
     api_football_base_url: str = "https://v3.football.api-sports.io"
     # Shared by every process through api_quota_days / api_send_pace (10 SEO A, 2026-12-04):

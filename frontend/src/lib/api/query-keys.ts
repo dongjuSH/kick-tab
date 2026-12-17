@@ -15,6 +15,7 @@ export const queryKeys = {
   matches: {
     info: (id: number) => ["matches", "info", { id }] as const,
     records: (id: number) => ["matches", "records", { id }] as const,
+    playerSeason: (id: number, player: number) => ["matches", "player-season", { id, player }] as const,
     headToHead: (id: number) => ["matches", "head-to-head", { id }] as const,
     video: (id: number) => ["matches", "video", { id }] as const,
     /** `viewer`: the member's id or "guest". The answer holds the viewer's own hidden review. */

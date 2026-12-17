@@ -654,6 +654,23 @@ class Wikimedia:
                                   (entity.get("labels") or {}).values() if label.get("value")}
         return found
 
+    def sparql(self, query: str) -> Any:
+        return self._json(
+            "POST", SPARQL_URL, data={"query": query},
+            headers={"Accept": "application/sparql-results+json"},
+        )
+
+    def search_items(self, query: str) -> set[str]:
+        """Wikidata items found by a search (at most 50)."""
+        data = self._json("GET", WIKIDATA_API, params={
+            "action": "query", "format": "json", "formatversion": "2", "maxlag": "5",
+            "list": "search", "srnamespace": "0", "srlimit": "50", "srsearch": query,
+        })
+        if "query" not in data:
+            code = (data.get("error") or {}).get("code")
+            raise WikimediaError(f"www.wikidata.org: {code or 'no answer'}")
+        return {hit["title"] for hit in data["query"]["search"]}
+
     def item_names(self, qids: Iterable[str]) -> dict[str, ItemNames]:
         """Korean and English labels and aliases and the Korean Wikipedia article (one query)."""
         data = self._json(

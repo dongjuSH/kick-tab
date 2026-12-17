@@ -7,6 +7,7 @@ import type {
   MatchRecords,
   MatchSummary,
   MatchVideoData,
+  PlayerSeasonData,
   ReviewList,
   ReviewSort,
   UpdatedMeta,
@@ -49,6 +50,17 @@ export function matchRecordsQuery(match: Pick<MatchSummary, "id">) {
     queryFn: ({ signal }): Promise<MatchData<MatchRecords>> =>
       apiFetch<MatchRecords, UpdatedMeta>(`/fixtures/${id}/detail`, { signal }),
     refetchOnWindowFocus: false,
+  });
+}
+
+/** Season records of one lineup player with the team of this match: asked only when the
+ * player's record window is opened; the server reads stored records only. */
+export function playerSeasonQuery(id: number, player: number) {
+  return queryOptions({
+    queryKey: queryKeys.matches.playerSeason(id, player),
+    queryFn: ({ signal }): Promise<MatchData<PlayerSeasonData>> =>
+      apiFetch<PlayerSeasonData, UpdatedMeta>(`/fixtures/${id}/players/${player}/season`, { signal }),
+    staleTime: 10 * 60_000,
   });
 }
 

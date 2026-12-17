@@ -4,6 +4,7 @@ from app.sync import (  # noqa: F401
     api_quota,
     fixtures,
     images,
+    lineup_records,
     name_ko,
     news,
     player_photos,

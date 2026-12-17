@@ -264,17 +264,27 @@ function Statistics({ rows, names }: { rows: StatRow[]; names: Names }) {
  * Lineup tab (04 7): the pitch and lists when the lineup is there; otherwise its state
  * (Figma 838:19030) and, when the provider still gave ratings, the ratings by team.
  */
-function LineupsPanel({ records, names, onRetry }: { records: Records; names: Names; onRetry: () => void }) {
+function LineupsPanel({
+  info,
+  records,
+  names,
+  onRetry,
+}: {
+  info: MatchInfo;
+  records: Records;
+  names: Names;
+  onRetry: () => void;
+}) {
+  const lineups = records.lineups.status === "available" ? (records.lineups.data ?? []) : [];
+  const match = { id: info.match.id, seasonLabel: info.seasonLabel };
   const ratings = records.players.status === "available" ? (records.players.data ?? []) : [];
-  if (records.lineups.status === "available" && records.lineups.data?.length) {
-    return <LineupsView lineups={records.lineups.data} ratings={ratings} names={names} />;
-  }
-  return (
+  const empty = (
     <div className="flex flex-col gap-4">
       <LineupState status={records.lineups.status} onRetry={onRetry} />
       {ratings.length > 0 && <Ratings players={ratings} names={names} />}
     </div>
   );
+  return <LineupsView lineups={lineups} match={match} names={names} empty={empty} />;
 }
 
 function RatingCard({ name, players }: { name: string; players: PlayerRating[] }) {
@@ -338,7 +348,7 @@ function Panel({
   onRetry: () => void;
 }) {
   if (tab === "video") return <MatchVideoPanel fixtureId={info.match.id} />;
-  if (tab === "lineups") return <LineupsPanel records={records} names={names} onRetry={onRetry} />;
+  if (tab === "lineups") return <LineupsPanel info={info} records={records} names={names} onRetry={onRetry} />;
   const block = records[BLOCK_OF[tab]];
   if (block.status !== "available" || !block.data) {
     return <BlockMessage tab={tab} status={block.status} onRetry={onRetry} />;

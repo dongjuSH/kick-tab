@@ -44,7 +44,7 @@ apps/
 | --- | --- | --- | --- | --- |
 | 메인 경기 일정 `/` | `features/schedule/`, `features/favorites/`, `features/news/`, `features/standings/MainStandings.tsx` | `routes/schedule.py`, `routes/standings.py` | `services/fixtures.py`, `news.py`, `standings.py` | `sync/fixtures.py`, `news.py`, `standings.py` |
 | TOP 5 띠 | `features/top5/` | `routes/top_matches.py` | `services/top_matches.py`, `top5_selection.py` | `sync/top5.py` |
-| 경기 상세 `/matches/[id]` | `features/match/`(영상 탭 `MatchVideoPanel.tsx`) | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `head_to_head.py`, `reviews.py`, `match_videos.py`(영상 매칭 규칙), `video_read.py`(공개 영상 선택) | `sync/fixtures.py`(진행 중·종료 기록, 경기 전 공식 라인업 `prematch_lineups`), `sync/videos.py`(YouTube 공식 영상, 매시 43분) |
+| 경기 상세 `/matches/[id]` | `features/match/`(영상 탭 `MatchVideoPanel.tsx`) | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `lineup_facts.py`(교체·출전 판정), `player_season.py`(선수 시즌 기록), `head_to_head.py`, `reviews.py`, `match_videos.py`(영상 매칭 규칙), `video_read.py`(공개 영상 선택) | `sync/fixtures.py`(진행 중·종료 기록, 경기 전 공식 라인업 `prematch_lineups`), `sync/videos.py`(YouTube 공식 영상, 매시 43분), `sync/lineup_records.py`(5대 리그 밖 팀의 선수 기록) |
 | 지난 경기 `/results` | `features/results/` | `routes/results.py` | `services/results.py` | `sync/fixtures.py`(시즌 전체) |
 | 리그 순위 `/standings` | `features/standings/` | `routes/standings.py` | `services/standings.py`, `knockouts.py` | `sync/standings.py` |
 | 팀 탐색 `/teams` | `features/teams/` | `routes/teams.py` | `services/team_browse.py`, `team_search.py` | `sync/reference.py` |
@@ -70,6 +70,7 @@ apps/
 | `app/config.py` | 환경 변수 설정(`.env`) — CORS, 스케줄러, API 한도, 현재 시즌, 비밀 값, TOP 5 모델, 뉴스 대회별 갱신 주기(경기 있는 날·없는 날)·하루 호출 상한·월 사용액 기준 |
 | `app/database.py`, `app/check_database.py` | psycopg 직접 연결(검증 TLS), `python -m app.check_database` 연결 확인 |
 | `app/moderation.py` | 운영 명령 `python -m app.moderation` — 관리자 권한, 평가 숨김·해제·삭제, 권리침해 통지 기록, 이의 인용과 정정 확인, 직접 보낼 안내문, 해지 예고 메일 전달 확인, 직접 보낸 해지 예고, 작성 제한, 회원별 약관 적용, 계정 해지 |
+| `app/coach_names.py` | 운영 명령 `python -m app.coach_names` — 감독 한글명 후보 목록(Wikidata, 저장 없음), 사용자가 확정한 목록 반영 |
 | `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
 | `app/video_admin.py` | 운영 명령 `python -m app.video_admin` — 영상 채널 등록·공개·수집 켜고 끄기, 잘못 연결된 영상 내리기, 채널별 연결·보류 수 |
 | `app/video_trial.py` | 영상 매칭 비공개 시험 `python -m app.video_trial`(DB 쓰기 없음, 채널별 결과·CSV) |
@@ -139,6 +140,7 @@ apps/
 | `image_asset.py` | 화면용 이미지 자산(엠블럼·국기·선수 사진, 해시·내림 상태) |
 | `player_photo.py` | 선수 사진 대조·출처(Wikidata·Commons·라이선스), 선수 검색 이름(한글·영문·별칭) |
 | `__init__.py` | 모든 모델 import(마이그레이션 인식용) |
+| `lineup_records.py` | 라인업에 나온 5대 리그 밖 팀의 선수 기록·수집 상태·하루 사용량, 감독 한글명 |
 
 ### `app/schemas/` API 형식
 
@@ -190,6 +192,7 @@ apps/
 | `images.py` | 이미지 자산 저장(Supabase Storage 비공개 버킷, 교체·내림 경합에도 원자적)·디스크 캐시·내리기, 이미지 내려받기(형식 먼저 확인, 2MB 넘으면 즉시 중단 `fetch_image`), 응답용 주소 목록(`crest_image`·`flag_image`·`player_image`) |
 | `player_photos.py` | Wikidata 대조, Commons 라이선스 판정, 썸네일·이름(한글·영문·위키백과 넘겨주기) 조회 클라이언트 |
 | `image_credits.py` | 화면에 나오는 사진 목록, 선수 이름 검색(팀 검색과 같은 순서) |
+| `lineup_facts.py`, `player_season.py`, `lineup_records.py`, `coach_names.py` | 라인업 선수별 이벤트·출전 상태 판정, 기록 창의 시즌 기록 조회, 5대 리그 밖 팀 기록의 수집 대상·저장·하루 한도, 감독 한글명 조회·저장 |
 
 ### `app/sync/` 정기 수집
 
@@ -208,6 +211,7 @@ apps/
 | `retention.py` | 보관 기간 정리 작업 |
 | `images.py` | 엠블럼·국기 복사(매일, 공급사 대체 그림 내리기), 이미지 내리기·되돌리기(수동) |
 | `player_photos.py` | 선수 사진 대조·저장과 검색 이름 조회(매일, 생년월일 40개 묶음마다 저장까지 마침, `audit=1` 보이는 사진 재점검, `before=` 멈춘 재점검 이어서 실행) |
+| `lineup_records.py` | 5대 리그 밖 팀의 선수 시즌 기록(`lineup_team_records`, 11:37·17:37 KST, 스위치 기본 꺼짐, 팀 지정 수동 실행) |
 
 ### `app/providers/`, `app/notifications/` 외부 연동
 
@@ -261,6 +265,7 @@ apps/
 | `test_api_quota_db.py` | 공유 예산 동시성·전송 간격(DB, 임시 스키마에서만 — `KICKTAB_DB_TESTS=1`) |
 | `test_schedule_rules.py`, `test_schedule_sources.py`, `test_schedule_db.py` | 경기 일정·뉴스 |
 | `test_match_detail.py`, `test_review_window.py`, `test_review_regressions.py` | 경기 상세, 평가 가능 판정, TOP 5·상세 회귀 |
+| `test_lineup_facts.py`, `test_lineup_records_db.py`, `test_coach_names.py` | 교체·출전 판정, 시즌 기록 읽기·수집 한도와 저장본 유지·유니폼 색·감독 이름(격리 DB), 감독 이름 후보·확정 목록 |
 | `test_results_db.py` | 지난 경기 |
 | `test_standings.py`, `test_standings_db.py` | 리그 순위·선수 순위 |
 | `test_teams_rules.py`, `test_teams_db.py` | 팀 탐색 |
@@ -334,6 +339,7 @@ apps/
 | `NewsCard.tsx` | 뉴스 카드(배지·제목·출처·시각, 설명 없음) |
 | `Logo.tsx` | 헤더 로고(인라인 SVG, brand 토큰으로 라이트·다크 색) |
 | `Analytics.tsx` | 경로가 바뀔 때마다 제목을 기다려(최대 3초) GA 페이지 조회를 한 번 보냄(루트 레이아웃의 Suspense 안) |
+| `SoccerBall.tsx`, `CompetitionLines.tsx` | 축구공(헤더·라인업·타임라인 공용), 대회별 선수 기록 표(팀 상세·선수 기록 창 공용) |
 
 ### `src/components/layout/` 헤더·푸터
 
@@ -358,7 +364,7 @@ apps/
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
 | | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 3탭(타임라인·팀 통계·라인업 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
-| | `LineupPitch.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
+| | `LineupPitch.tsx`, `LineupIcon.tsx`, `PlayerRecordDialog.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 아이콘, 선수 기록 창(이 경기·시즌), 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
 | | `model.ts`, `queries.ts` | 표기 규칙(타임라인 문장 `eventText`와 종류·사람 나누기 `eventParts` — 이름 줄바꿈 ④), 조회 |
 | `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `url.ts`, `queries.ts` | 지난 경기 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |
@@ -388,7 +394,7 @@ apps/
 | `page-check.ts` | Proxy가 확인할 주소 규칙(형식이 틀린 id는 바로 404) |
 | `api/query-keys.ts` | 조회 캐시 키 규칙 |
 | `api/schema.d.ts`, `api/types.ts` | 백엔드에서 생성한 타입, 자주 쓰는 타입 이름 |
-| `format/kst.ts`, `format/match.ts` | 한국 시간 표기, 경기 표기(팀명·대회명·스코어·상태) |
+| `format/kst.ts`, `format/match.ts`, `format/stats.ts` | 한국 시간 표기, 경기 표기(팀명·대회명·스코어·상태), 선수 기록 수치·평점 표기 |
 | `hooks/useMediaQuery.ts`, `useHydrated.ts`, `useNow.ts`, `useScrollRow.ts` | PC/모바일 판정, 하이드레이션 완료, 현재 시각, 가로 스크롤 줄 |
 | `site.ts` | 푸터 운영자 정보 설정값 |
 | `theme-script.ts`, `theme.ts` | 첫 화면 전 화면 모드 적용 스크립트(저장 키 `kt-theme`, 없으면 기기 설정), 현재 모드 읽기·전환 |
@@ -398,7 +404,7 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
-| `brand/logo-header.svg`, `brand/symbol.svg` | 헤더 로고, 로고 심벌 |
+| `brand/logo-header.svg`, `brand/logo-mail.png` | 헤더 로고, 메일 로고(308×72, 투명 배경) |
 | `placeholder.svg` | 엠블럼·사진이 없을 때의 대체 이미지 |
 
 ### `tests/` 프런트 테스트

@@ -89,7 +89,9 @@ NEWS_JOBS = ("news", "news_expire")
 # checks are tied to minutes before each kickoff, 04 8).
 NO_CATCH_UP = ("prematch_lineups",
                # paid (Gemini): only in its own slot, never right after a deploy (⑥)
-               "player_names_daily")
+               "player_names_daily",
+               # its own slots keep clear of the 14:00-16:30 KST jobs (04)
+               "lineup_team_records")
 
 
 def _catch_up_eligible(job_id: str, trigger: object) -> bool:

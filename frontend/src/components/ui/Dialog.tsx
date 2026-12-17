@@ -33,6 +33,9 @@ interface DialogProps {
   handle?: boolean;
   /** Below 1024px 16px at the sides (24px top and bottom), 24px all round above; no handle (09 password sheet, Figma 643:755 · 639:7683). */
   sheetInset?: boolean;
+  /** Tight record window (04 player record, Figma 1014:24883 / 1014:24946): 16px below 1024px
+   * (20px at the bottom), 20px above, 14px gaps and an 18px title. */
+  tight?: boolean;
   /**
    * Header X button (default). false when the content's own buttons close it (03
    * competition picker, Figma 2026-11-09: cancel · apply at the bottom); Escape and the
@@ -50,6 +53,8 @@ interface DialogProps {
   scrollArea?: boolean;
   /** Where focus starts on open: the dialog itself (default) or its close button. */
   initialFocus?: "dialog" | "close";
+  /** Focus on closing when the element that opened it has left the page. */
+  fallbackFocus?: () => HTMLElement | null;
   id?: string;
   className?: string;
 }
@@ -73,10 +78,12 @@ export function Dialog({
   compact = false,
   handle = false,
   sheetInset = false,
+  tight = false,
   closeButton = true,
   closeDisabled = false,
   scrollArea = false,
   initialFocus = "dialog",
+  fallbackFocus,
   id,
   className,
 }: DialogProps) {
@@ -84,6 +91,7 @@ export function Dialog({
   const titleId = useId();
   const returnFocus = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
+  const fallbackFocusRef = useRef(fallbackFocus);
   // Content is mounted from the first open render until a closing dialog has finished its exit
   // transition (TOP 5 sheet slides down with the same list and scroll position); dialogs
   // without an exit transition drop it right away.
@@ -92,7 +100,8 @@ export function Dialog({
 
   useEffect(() => {
     onCloseRef.current = onClose;
-  }, [onClose]);
+    fallbackFocusRef.current = fallbackFocus;
+  }, [onClose, fallbackFocus]);
 
   useEffect(() => {
     const dialog = ref.current;
@@ -120,7 +129,8 @@ export function Dialog({
       if (dialog.open) return;
       if (!document.querySelector("dialog:modal")) {
         document.documentElement.style.overflow = "";
-        returnFocus.current?.focus?.();
+        const opener = returnFocus.current;
+        (opener && !opener.isConnected ? fallbackFocusRef.current?.() : opener)?.focus?.();
       }
       returnFocus.current = null;
     };
@@ -178,7 +188,7 @@ export function Dialog({
         <div
           className={cx(
             "flex flex-col",
-            compact ? "min-h-0 gap-3 overflow-y-auto p-4" : handle ? "gap-3 p-4 lg:gap-4 lg:p-6" : sheetInset ? "gap-4 px-4 py-6 lg:p-6" : "gap-4 p-6",
+            compact ? "min-h-0 gap-3 overflow-y-auto p-4" : handle ? "gap-3 p-4 lg:gap-4 lg:p-6" : sheetInset ? "gap-4 px-4 py-6 lg:p-6" : tight ? "gap-3.5 px-4 pt-4 pb-5 lg:p-5" : "gap-4 p-6",
             scrollArea && "min-h-0 flex-1",
           )}
         >
@@ -192,7 +202,7 @@ export function Dialog({
             />
           )}
           <div className="flex items-center gap-2">
-            <h2 id={titleId} className={cx("min-w-0 flex-1 font-bold", compact ? "text-lead" : "text-title")}>
+            <h2 id={titleId} className={cx("min-w-0 flex-1 font-bold", compact ? "text-lead" : tight ? "text-subtitle" : "text-title")}>
               {title}
             </h2>
             {closeButton && (

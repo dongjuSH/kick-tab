@@ -992,41 +992,160 @@ test("kit colours: provider first, default home shirt otherwise, away changes on
   assert.equal(shirtOutline(DEFAULT_AWAY), DEFAULT_AWAY.border);
 });
 
-test("lineup icons come from the player statistics by player id, never by name", () => {
-  const { playerFacts, ratingTier } = loader()("@/features/match/lineup");
-  const lineup = {
-    side: "home", formation: null, coach: null, colors: null,
-    startXi: [
-      { playerId: 1, number: 9, name: "Scorer", position: "F", grid: "1:1" },
-      { playerId: 2, number: 8, name: "Off", position: "M", grid: null },
-      { playerId: null, number: 7, name: "No id", position: "M", grid: null },
-      { playerId: 4, number: 4, name: "Sent off", position: "D", grid: null },
-    ],
-    substitutes: [
-      { playerId: 5, number: 17, name: "On", position: "F", grid: null },
-      { playerId: 6, number: 30, name: "Bench", position: "G", grid: null },
-    ],
-  };
-  const stat = (playerId, minutes, extra = {}) => ({
-    playerId, name: "x", photoUrl: null, side: "home", rating: 7.2, minutes,
-    goals: 0, assists: 0, yellowCards: 0, redCards: 0, captain: false, ...extra,
+const NO_STATS = { minutes: null, rating: null, goals: null, assists: null, yellowCards: null, redCards: null, captain: false };
+const ev = (kind, elapsed = null, extra = null) => ({ kind, elapsed, extra });
+const player = (playerId, number, name, extra = {}) => ({
+  playerId, number, name, position: "M", grid: null, participation: "starter", events: [], ...extra,
+  stats: { ...NO_STATS, ...extra.stats },
+});
+const side = (which, { starters = {}, bench = [], grids = GRID_433, formation = "4-3-3" } = {}) => ({
+  side: which, formation, coach: `${which} coach`, colors: null, substitutes: bench,
+  startXi: grids.map((grid, i) => ({ ...player(i + 1 + (which === "away" ? 100 : 0), i + 1, `${which}${i + 1}`, starters[i + 1]), position: null, grid })),
+});
+const lineupView = (props, h = hooks(), season = () => ({ data: undefined, isError: false, isFetching: true })) => {
+  const asked = [];
+  const { LineupsView } = loader({ ...leaves, react: h.react,
+    "@tanstack/react-query": { useQuery: (options) => { asked.push(options.queryKey); return season(); }, queryOptions: (o) => o },
+    "./queries": { playerSeasonQuery: (id, p) => ({ queryKey: [id, p] }) },
+  })("@/features/match/LineupPitch");
+  const html = h.render(LineupsView, { match: { id: 1, seasonLabel: "2026-27" }, names: { home: "팀 50", away: "팀 42" }, ...props }).html;
+  return { html, asked };
+};
+const record = (p, season) => {
+  const load = loader({ ...leaves,
+    "@tanstack/react-query": { useQuery: () => season, queryOptions: (o) => o },
+    "@/components/ui/Dialog": { Dialog: ({ title, children }) => React.createElement("div", null, title, children) },
+    "./queries": { playerSeasonQuery: () => ({}) },
   });
-  const facts = playerFacts(lineup, [
-    stat(1, 90, { goals: 2, assists: 1, yellowCards: 1, captain: true }),
-    stat(2, 68),
-    stat(4, 40, { redCards: 1 }),
-    stat(5, 22),
-    { ...stat(7, 90), name: "No id" }, // a stats row for another id is not matched by name
-    stat(6, 0, { rating: null }),
+  const { PlayerRecordDialog } = load("@/features/match/PlayerRecordDialog");
+  return renderToStaticMarkup(React.createElement(PlayerRecordDialog, {
+    open: true, onClose() {}, player: p, team: "팀 50", match: { id: 1, seasonLabel: "2026-27" },
+  }));
+};
+const text = (html) => html.replace(/<svg.*?<\/svg>/gs, "").replace(/<[^>]+>/g, "|").replace(/\|+/g, "|");
+const LOADING = { data: undefined, isError: false, isFetching: true };
+
+test("lineup pitch: real counts, substitutions on the shoulder in order, no badge without a rating", () => {
+  const { html } = lineupView({ lineups: [
+    side("home", { starters: {
+      2: { events: [ev("goal", 1), ev("sub_out", 60)], stats: { goals: 4, assists: 2, yellowCards: 1, captain: true, rating: 8.1, minutes: 60 } },
+      3: { events: [ev("sub_out", 25), ev("sub_in", 81)] },
+    } }),
+    side("away"),
+  ] });
+  assert.match(html, /aria-label="2번 home2 선수 기록 열기, 선발, 주장, 골 4회, 도움 2회, 경고 1회, 교체 아웃, 평점 8\.1"/);
+  assert.match(html, /aria-label="3번 home3 선수 기록 열기, 선발, 교체 아웃, 교체 투입"/);
+  const slot = (name) => html.slice(html.indexOf(`aria-label="${name}`)).split("</button>")[0];
+  assert.match(slot("2번 home2"), /<\/svg>4<\/span>/); // not cut at three
+  const back = slot("3번 home3");
+  assert.ok(back.indexOf("#DC2626") > 0 && back.indexOf("#DC2626") < back.indexOf("#047857")); // off, then on
+  assert.doesNotMatch(text(back), /—/); // no badge without a rating
+  assert.ok(text(html).startsWith("|팀 50 · |4-3-3|감독 home coach|팀 42 · |4-3-3|감독 away coach|")); // both teams above the pitch
+});
+
+test("substitutes: the ones who played first, every time listed, the reason otherwise", () => {
+  const bench = [
+    player(20, 31, "Unused", { participation: "unused" }),
+    player(21, 17, "Back off", { participation: "played", events: [ev("sub_in", 63), ev("sub_out", 90, 2)], stats: { rating: 6.4, minutes: 29 } }),
+    player(22, 22, "No time", { participation: "played", events: [ev("goal", 70), ev("sub_out", 88)] }),
+    player(23, 15, "Unknown", { participation: "unknown" }),
+    player(null, 18, "Waiting", { participation: "waiting" }),
+  ];
+  const { html } = lineupView({ lineups: [side("home", { bench }), side("away", { grids: GRID_433.map(() => null), bench: [bench[0]] })] });
+  const rows = [...html.matchAll(/<li>(.*?)<\/li>/gs)].map((m) => text(m[1]));
+  const home = rows.slice(-6, -1);
+  assert.deepEqual(home, [
+    "|17|Back off|MF|63′|90+2′|6.4|", "|22|No time|MF|—|88′|—|", "|31|Unused|MF|출전 없음|",
+    "|15|Unknown|MF|출전 정보 없음|", "|18|Waiting|MF|대기 중|",
   ]);
-  assert.deepEqual([...facts.get(1).icons], ["goal", "goal", "assist", "yellow", "captain"]);
-  assert.deepEqual([...facts.get(2).icons], ["subOut"]);
-  assert.deepEqual([...facts.get(4).icons], ["red"]); // sent off, not substituted
-  assert.deepEqual([...facts.get(5).icons], ["subIn"]);
-  assert.equal(facts.get(5).played, true);
-  assert.equal(facts.get(6).played, false);
-  assert.equal(facts.size, 5); // the starter without an id gets nothing
+  // The listed team's players open the window too, its substitutes included.
+  assert.equal((html.match(/선수 기록 열기/g) ?? []).length, 22 + 6);
+  const { ratingTier } = loader()("@/features/match/lineup");
   assert.deepEqual([8.1, 7, 6.9, 5.9].map(ratingTier), ["top", "good", "fair", "low"]);
+});
+
+test("record window: confirmed numbers only, events by kind, substitutions in order", () => {
+  const full = text(record(player(5, 4, "선수", {
+    events: [ev("goal", 12), ev("assist", 21), ev("goal", 38), ev("sub_out", 25), ev("sub_in", 81), ev("yellow"), ev("own_goal", 45, 1)],
+    stats: { minutes: 34, goals: 2, assists: 1, yellowCards: 1, redCards: 0, rating: null },
+  }), LOADING));
+  assert.match(full, /4번 선수\|경기 기준 · 팀 50 · 2026–27\|이 경기 기록\|출전\|34\|분\|득점\|2\|도움\|1\|평점\|—\|경고\|1\|회\|/);
+  assert.match(full, /득점\|12′ · 38′\|자책골\|45\+1′\|도움\|21′\|교체 아웃\|25′\|교체 투입\|81′\|경고\|시각 미제공\|/);
+  // No statistics: what an event confirms, "—" for the rest, never 0.
+  const events = text(record(player(5, 4, "선수", { events: [ev("goal", 24)], stats: { goals: 1 } }), LOADING));
+  assert.match(events, /확인된 항목만 수치로 표시합니다\.\|출전\|—\|득점\|1\|도움\|—\|평점\|—\|경고\|—\|/);
+  for (const [participation, message] of [
+    ["not_started", "경기 시작 전입니다. 이 경기 기록은 아직 없습니다."], ["waiting", "아직 출전하지 않았습니다."],
+    ["unused", "이 경기에 출전하지 않았습니다."], ["unknown", "이 선수의 출전 여부를 확인할 수 없습니다."],
+  ]) {
+    const html = text(record(player(5, 4, "선수", { participation }), LOADING));
+    assert.ok(html.includes(message) && !html.includes("|득점|"), participation);
+  }
+});
+
+test("record window: an answer without the player keeps the window, and never opens a closed one", () => {
+  const h = hooks();
+  const RecordWindow = () => null;
+  const load = loader({ ...leaves, react: h.react, "./PlayerRecordDialog": { PlayerRecordDialog: RecordWindow } });
+  const { LineupsView } = load("@/features/match/LineupPitch");
+  const bench = (extra) => [player(21, 17, "Sub", { participation: "waiting", ...extra })];
+  const show = (subs) => {
+    let tree;
+    const props = {
+      empty: React.createElement("p", null, "NO_LINEUP"),
+      lineups: subs ? [side("home", { bench: subs }), side("away")] : [], match: { id: 1, seasonLabel: "2026-27" }, names: { home: "팀 50", away: "팀 42" },
+    };
+    // Twice, as React does after a state update while rendering.
+    for (let pass = 0; pass < 2; pass += 1) h.renderTree(LineupsView, props, (made) => { tree = made; });
+    const nodes = [tree].flat(Infinity);
+    for (const node of nodes) nodes.push(...[node?.props?.children].flat(Infinity).filter((child) => child?.props));
+    return { onOpen: nodes.find((node) => node.props.onOpen)?.props.onOpen, empty: nodes.some((node) => node.props.children === "NO_LINEUP"), window: nodes.find((node) => node.type === RecordWindow)?.props };
+  };
+  show(bench()).onOpen("home", bench()[0]);
+  assert.deepEqual([show(bench()).window.open, show(bench()).window.player.participation], [true, "waiting"]);
+  show(bench({ participation: "played", events: [ev("sub_in", 70)] }));
+  // Left out for a moment: the last record seen stays in the open window.
+  const gone = show([]).window;
+  assert.deepEqual([gone.open, gone.player.participation], [true, "played"]);
+  // The whole lineup left out: its state shows behind the same window.
+  const nothing = show(null);
+  assert.deepEqual([nothing.empty, nothing.window.open, nothing.window.player.participation], [true, true, "played"]);
+  assert.deepEqual([show([]).empty, show([]).window.open], [false, true]);
+  gone.onClose();
+  assert.equal(show([]).window.open, false);
+  assert.equal(show(bench()).window.open, false); // back again: still closed
+});
+
+test("record window season: every state is told apart and the match record always stays", () => {
+  const line = { competition: { id: 2, nameKo: "UEFA 챔피언스리그", shortName: "UCL" }, appearances: 4, goals: null, assists: 2, rating: "7.41" };
+  const answer = (data, updatedAt = null) => ({ data: { data: { competitions: [], partial: false, ...data }, meta: { updatedAt } }, isError: false, isFetching: false });
+  const p = player(5, 4, "선수", { stats: { minutes: 90, rating: 7 } });
+  const shown = (season, who = p) => {
+    const html = text(record(who, season));
+    assert.match(html, /이 경기 기록/);
+    assert.match(html, /2026–27 · 팀 50 기록/); // always under the title
+    return html;
+  };
+  const ok = shown(answer({ status: "available", competitions: [line] }, "2026-12-15T20:00:00Z"));
+  assert.match(ok, /마지막 갱신 2026\.12\.16/); // KST day
+  assert.match(ok, /UEFA 챔피언스리그\|4\|—\|2\|7\.4\|평점은 대회별 제공값입니다\./);
+  assert.doesNotMatch(ok, /제공된 대회 기록만/);
+  assert.match(shown(answer({ status: "available", competitions: [line], partial: true })), /제공된 대회 기록만 표시합니다\./);
+  assert.match(shown(answer({ status: "no_team_records" })), /이 팀의 해당 시즌 기록이 없습니다\./);
+  assert.match(shown(answer({ status: "no_player_records" })), /해당 시즌 이 선수의 기록이 없습니다\./);
+  // A played competition without any record yet is not "no record".
+  const some = shown(answer({ status: "no_player_records", partial: true }));
+  assert.match(some, /확인된 대회에는 이 선수의 기록이 없습니다\. 일부 대회의 기록은 아직 없습니다\./);
+  assert.doesNotMatch(some, /해당 시즌 이 선수의 기록이 없습니다/);
+  const none = shown(answer({ status: "no_team_records", partial: true }));
+  assert.match(none, /이 팀이 경기를 치른 대회의 시즌 기록이 아직 없습니다\./);
+  assert.doesNotMatch(none, /이 팀의 해당 시즌 기록이 없습니다/);
+  assert.match(shown(answer({ status: "not_collected" })), /아직 수집하지 않았습니다\./);
+  assert.match(shown(LOADING), /시즌 기록을 불러오는 중입니다\./);
+  assert.match(shown({ data: undefined, isError: true, isFetching: false, refetch() {} }), /불러오지 못했습니다\.\|다시 시도/);
+  assert.doesNotMatch(shown(answer({ status: "not_collected" })), /마지막 갱신/);
+  // No player id: nothing is asked.
+  assert.match(shown({ get data() { assert.fail("asked without an id"); } }, { ...p, playerId: null }), /제공되지 않습니다\./);
 });
 
 test("old ?tab=ratings opens the lineup tab; no or unknown tab leaves the choice to the records", () => {
@@ -1095,14 +1214,11 @@ test("pre-kickoff lineup reads follow the server checks (T-40/-30/-20/-10/0, one
 });
 
 test("before kickoff the lineup shows starters only: no ratings, icons or substitutes (Figma 838:19035)", () => {
-  const h = hooks();
-  const { LineupsView } = loader({ ...leaves, react: h.react })("@/features/match/LineupPitch");
-  const lineup = (side) => ({
-    side, formation: "4-3-3", coach: "Coach", colors: null, substitutes: [{ playerId: 99, number: 12, name: "Bench", position: "G", grid: null }],
-    startXi: GRID_433.map((grid, i) => ({ playerId: i + 1, number: i + 1, name: `${side}${i + 1}`, position: null, grid })),
-  });
-  const html = h.render(LineupsView, { lineups: [lineup("home"), lineup("away")], ratings: [], names: { home: "팀 50", away: "팀 42" }, prematch: true }).html;
-  assert.equal((html.match(/aria-label="home\d+, \d+번"/g) ?? []).length, 11);
+  const bench = [player(99, 12, "Bench", { participation: "not_started" })];
+  const starters = Object.fromEntries(GRID_433.map((_, i) => [i + 1, { participation: "not_started" }]));
+  const { html, asked } = lineupView({ lineups: [side("home", { bench, starters }), side("away", { bench, starters })], prematch: true });
+  assert.deepEqual(asked, []); // the season is asked only when a window is open
+  assert.equal((html.match(/aria-label="\d+번 home\d+ 선수 기록 열기"/g) ?? []).length, 11);
   assert.doesNotMatch(html, /평점|교체 명단|Bench/);
   assert.match(html, /공식 발표된 선발 명단입니다\./);
   assert.match(html, /h-\[880px\] lg:h-\[1100px\]/);

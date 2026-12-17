@@ -4,6 +4,12 @@ from app.models.api_quota import ApiQuotaDay, ApiSendPace
 from app.models.feedback import Feedback
 from app.models.fixture import Fixture
 from app.models.image_asset import ImageAsset
+from app.models.lineup_records import (
+    CoachNameKo,
+    LineupRecordDay,
+    LineupTeamStat,
+    LineupTeamSync,
+)
 from app.models.match_detail import FixtureDetail, FixtureEvent, HeadToHead, TeamForm
 from app.models.moderation import (
     AdminConfirmation,
@@ -62,6 +68,7 @@ __all__ = [
     "TermsAgreement",
     "User",
     "ClosingNotice",
+    "CoachNameKo",
     "Competition",
     "CompetitionSeason",
     "Feedback",
@@ -71,6 +78,9 @@ __all__ = [
     "HeadToHead",
     "ImageAsset",
     "LeagueSync",
+    "LineupRecordDay",
+    "LineupTeamStat",
+    "LineupTeamSync",
     "NewsArticle",
     "NewsArticleTeam",
     "Player",
