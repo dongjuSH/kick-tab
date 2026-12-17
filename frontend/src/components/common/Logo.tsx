@@ -1,9 +1,11 @@
+import { SoccerBall } from "./SoccerBall";
+
 /**
  * Approved header logo (symbol + outlined wordmark; source file public/brand/logo-header.svg).
  * Figma 49:58 shows it in a 46px slot on desktop and 49:571 in a 40px slot on mobile; the width
  * keeps its ratio. Drawn inline: keycap, rim and arrows use the brand tokens, which stay the
  * same in both modes (2026-12-14, as in Figma); only the wordmark follows the text colour. The
- * ball keeps its white face.
+ * ball is the shared one and keeps its colours (Figma 304:3822, 2026-12-17).
  */
 const SIZES = { header: 46, "header-mobile": 40 } as const;
 const RATIO = 154.16666666666666 / 36;
@@ -24,11 +26,7 @@ export function Logo({ size }: { size: keyof typeof SIZES }) {
       >
         <svg x="0" y="2.5" width="51.666666666666664" height="31" viewBox="0 0 80 48">
         <rect x="0.75" y="2.75" width="78.5" height="42.5" rx="7.5" strokeWidth="1.5" className="fill-brand-key stroke-brand-rim" />
-        <g transform="translate(21 24) scale(.84) translate(-22 -24)">
-        <circle cx="22" cy="24" r="11.5" fill="#FFFFFF" strokeWidth="1.8" className="stroke-brand-arrow" />
-        <path d="M22 18.8 26.95 22.4 25.06 28.2H18.94L17.05 22.4Z" className="fill-brand-arrow" />
-        <path d="M22 12.5V18.8M32.94 20.45 26.95 22.4M28.76 33.3 25.06 28.2M15.24 33.3 18.94 28.2M11.06 20.45 17.05 22.4" strokeWidth="1.4" strokeLinecap="round" className="stroke-brand-arrow" />
-        </g>
+        <SoccerBall x={9.854} y={12.854} size={22.292} />
         <g transform="translate(54.17 24) scale(1.06) translate(-58 -24)">
         <path d="M46.5 13.5V22.5M54 18H69M70 25.5V34.5M47.5 30H62.5" strokeWidth="1.8" strokeLinecap="round" className="stroke-brand-arrow" />
         <path d="m49.5 18 5-3.25v6.5ZM67 30l-5-3.25v6.5Z" className="fill-brand-arrow" />

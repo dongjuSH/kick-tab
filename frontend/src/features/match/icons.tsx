@@ -1,4 +1,5 @@
 import type { SVGProps } from "react";
+import { SoccerBall } from "@/components/common/SoccerBall";
 import type { EventKind } from "./model";
 
 /**
@@ -26,16 +27,6 @@ function Svg({ size = 16, children, ...props }: Props) {
 }
 
 const STROKE = { stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
-
-function Ball(props: Props) {
-  return (
-    <Svg {...props}>
-      <circle cx="8" cy="8" r="6.25" {...STROKE} />
-      <path d="M8 5.2 10.6 7.1 9.6 10.1H6.4L5.4 7.1Z" fill="currentColor" />
-      <path d="M8 5.2V1.9M10.6 7.1l3.1-1M9.6 10.1l1.9 2.7M6.4 10.1l-1.9 2.7M5.4 7.1l-3.1-1" {...STROKE} strokeWidth={1.2} />
-    </Svg>
-  );
-}
 
 function Swap(props: Props) {
   return (
@@ -96,7 +87,7 @@ const RED = "#DC2626";
 export function EventIcon({ kind }: { kind: EventKind }) {
   switch (kind) {
     case "goal":
-      return <Ball className="text-fg" />;
+      return <SoccerBall size={16} />;
     case "missed":
       return <Missed className="text-fg-muted" />;
     case "subst":
