@@ -1123,18 +1123,22 @@ def _coach_world(session):
         session.execute(text(f"DELETE FROM {table}"))  # rolled back
     seed = COMPETITIONS[0]
     session.add(Competition(id=COACH_CUP, group_key=seed.group_key, type=seed.type,
-                            name_en="Coach Cup", short_name="Coach Cup", sort_order=999))
+                            name_en="Coach Cup", short_name="Coach Cup", sort_order=999,
+                            active=True))
+    session.add(Competition(id=COACH_CUP + 50, group_key=seed.group_key, type=seed.type,
+                            name_en="Hidden Cup", short_name="Hidden Cup", sort_order=998,
+                            active=False))
     session.add_all(Team(id=i, name_en=f"Team {i}") for i in (HOME, AWAY, THIRD))
     session.flush()
 
 
 def _coach_match(session, fixture_id, kickoff, home_coach, away_coach, *, home=HOME,
-                 away=AWAY):
+                 away=AWAY, cup=COACH_CUP, starters=True):
     from app.models.fixture import Fixture
     from app.models.match_detail import FixtureDetail
 
     session.add(Fixture(
-        id=fixture_id, competition_id=COACH_CUP, season=2026, kickoff_at=kickoff,
+        id=fixture_id, competition_id=cup, season=2026, kickoff_at=kickoff,
         kickoff_date_kst=kickoff.date(), status="finished", finish_type="normal",
         status_short_raw="FT", home_team_id=home, away_team_id=away, goals_home=1,
         goals_away=0, synced_at=kickoff))
@@ -1142,9 +1146,9 @@ def _coach_match(session, fixture_id, kickoff, home_coach, away_coach, *, home=H
     session.add(FixtureDetail(
         fixture_id=fixture_id, players=[], fetched_at=kickoff, fetched_status="finished",
         lineups=[{"team": {"id": home, "name": f"FC {home}"}, "coach": home_coach,
-                  "startXI": [{"player": {"id": 1, "name": "P1", "pos": "M"}}]},
+                  "startXI": [{"player": {"id": 1, "name": "P1", "pos": "M"}}] * starters},
                  {"team": {"id": away, "name": f"FC {away}"}, "coach": away_coach,
-                  "startXI": [{"player": {"id": 2, "name": "P2", "pos": "M"}}]}]))
+                  "startXI": [{"player": {"id": 2, "name": "P2", "pos": "M"}}] * starters}]))
     session.flush()
 
 
@@ -1294,6 +1298,34 @@ def test_an_initial_or_a_part_of_a_name_that_fits_two_coaches_is_not_linked(sess
     assert coach_id_by_name(session, "Alex Peter Smith") is None  # middle names clash
     assert coach_id_by_name(session, "Alex Smith") == 990023
     assert coach_id_by_name(session, "A. Smith") is None  # an initial alone, no team
+
+    # Two coaches of the team fit nearby: the lookup over all stored names, which knows only
+    # the one with a Korean name, is not asked either (third review).
+    _coach_match(session, COACH_MATCH + 5, NOW + timedelta(days=100),
+                 {"id": None, "name": "Alex Smith"}, {})
+    _coach_match(session, COACH_MATCH + 6, NOW + timedelta(days=98),
+                 {"id": 990023, "name": "Alex Smith"}, {})
+    _coach_match(session, COACH_MATCH + 7, NOW + timedelta(days=103),
+                 {"id": 990024, "name": "Alex Smith"}, {})
+    assert _shown(session, COACH_MATCH + 5) == ["Alex Smith", None]
+    session.execute(text("DELETE FROM fixture_details WHERE fixture_id = :f"),
+                    {"f": COACH_MATCH + 7})
+    session.flush()
+    assert _shown(session, COACH_MATCH + 5) == ["알렉스 존 스미스", None]
+
+
+def test_only_coaches_a_screen_shows_are_asked(session):
+    """Codex N4 (third review): no lineup without a starting XI, nor a match of an inactive
+    competition."""
+    _coach_world(session)
+    _coach_match(session, COACH_MATCH, NOW, {"id": 990031, "name": "Bench Only"},
+                 {"id": None, "name": "Bench Byname"}, starters=False)
+    _coach_match(session, COACH_MATCH + 1, NOW, {"id": 990032, "name": "Hidden Coach"},
+                 {"id": None, "name": "Hidden Byname"}, cup=COACH_CUP + 50)
+    assert job.coach_targets(session) == []
+    _coach_match(session, COACH_MATCH + 2, NOW, {"id": 990033, "name": "Shown Coach"},
+                 {"id": None, "name": "Shown Byname"})
+    assert [t["name"] for t in job.coach_targets(session)] == ["Shown Coach", "Shown Byname"]
 
 
 def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monkeypatch):

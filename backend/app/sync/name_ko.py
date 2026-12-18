@@ -28,6 +28,7 @@ from app.config import settings
 from app.models.fixture import Fixture
 from app.models.match_detail import FixtureDetail
 from app.models.name_ko import PlayerName, PlayerNameBatch
+from app.models.reference import Competition
 from app.providers.api_football import ApiFootballError
 from app.providers.gemini_batch import (
     ANSWERED_STATES,
@@ -44,7 +45,7 @@ from app.services.coach_names import (
 from app.services.match_detail import (
     coach_korean,
     fill_event_ids,
-    lineup_coaches,
+    shown_lineup_coaches,
     stored_coach_words,
 )
 from app.services.name_ko import (
@@ -920,8 +921,9 @@ DAILY_MAX_COACHES = 100
 
 
 def coach_targets(session) -> list[dict]:
-    """Coaches shown without a Korean name, for the monthly round (2026-12-18). Every stored
-    lineup is judged exactly as the match screen judges it (`lineup_coaches` + `coach_korean`:
+    """Coaches shown without a Korean name, for the monthly round (2026-12-18). Every lineup
+    the match screen shows (active competition, fetched detail, a starting XI) is judged
+    exactly as the screen judges it (`shown_lineup_coaches` + `coach_korean`:
     the same id rules, decoded names, nearby lineups and names kept by name — Codex N4): a
     coach left without a Korean name is asked by id when one is known, else by name with a
     negative id local to the request (saved by name). Team pages add their current coach by
@@ -934,14 +936,17 @@ def coach_targets(session) -> list[dict]:
         if team and team not in found["teams"]:
             found["teams"].append(team)
 
+    # The match page opens fixtures of active competitions and reads a fetched detail only.
     fixtures = session.execute(
         select(Fixture, FixtureDetail.lineups)
         .join(FixtureDetail, FixtureDetail.fixture_id == Fixture.id)
-        .where(text("jsonb_typeof(fixture_details.lineups) = 'array'"))
+        .join(Competition, (Competition.id == Fixture.competition_id) & Competition.active)
+        .where(FixtureDetail.fetched_at.is_not(None),
+               text("jsonb_typeof(fixture_details.lineups) = 'array'"))
         .order_by(Fixture.kickoff_at.desc(), Fixture.id)
     ).all()
     for fixture, blocks in fixtures:
-        coaches = lineup_coaches(session, fixture, blocks or [], stored)
+        coaches = shown_lineup_coaches(session, fixture, blocks or [], stored)
         korean = coach_korean(session, coaches)
         for side, c in coaches.items():
             if korean[side] is not None or not c.name:

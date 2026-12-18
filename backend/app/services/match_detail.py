@@ -612,14 +612,15 @@ def recent_colors(session: Session, fixture: Fixture, side: Side) -> KitColors |
 NEARBY_COACH_DAYS = 14
 
 
-def nearby_coach(
+def nearby_coaches(
     session: Session, fixture: Fixture, team_id: int, name: str
-) -> tuple[int, str] | None:
-    """(id, name) of the coach of the same person (`same_coach_name`: never by surname alone)
-    in the same team's nearest other stored lineup, for a lineup that names the coach without
-    an id. Read only."""
+) -> set[int]:
+    """Ids of the coaches in the same team's other stored lineups within NEARBY_COACH_DAYS
+    whose name can be the same person (`same_coach_name`: never by surname alone), for a
+    lineup that names the coach without an id. One id: that coach; more: nobody can be told
+    apart ('J. Smith': John and James, Codex N3). Read only."""
     if fixture.kickoff_at is None or not name:
-        return None
+        return set()
     rows = session.execute(
         text("""
         SELECT (b.value -> 'coach' ->> 'id')::int, b.value -> 'coach' ->> 'name'
@@ -640,10 +641,7 @@ def nearby_coach(
         {"fixture": fixture.id, "team": team_id, "kickoff": fixture.kickoff_at,
          "days": NEARBY_COACH_DAYS},
     ).all()
-    same = [(cid, cname) for cid, cname in rows if same_coach_name(name, _name(cname))]
-    if len({cid for cid, _ in same}) != 1:
-        return None  # nobody, or two coaches fit ('J. Smith': John and James, Codex N3)
-    return same[0]
+    return {cid for cid, cname in rows if same_coach_name(name, _name(cname))}
 
 
 def stored_coach_words(session: Session) -> list[tuple[int, list[str]]]:
@@ -685,8 +683,13 @@ def idless_coach_id(
     id (and always for a lineup without the coach's name — the provider gave no coach)."""
     if not name:
         return None
-    if (near := nearby_coach(session, fixture, team_id, name)) is not None:
-        return near[0]
+    near = nearby_coaches(session, fixture, team_id, name)
+    if len(near) == 1:
+        return near.pop()
+    if near:
+        # Several coaches of the team fit: the lookup over all stored names would only pick
+        # the one that happens to have a Korean name (Codex N3, third review).
+        return None
     return coach_id_by_name(session, name, stored)
 
 
@@ -719,6 +722,19 @@ def lineup_coaches(
             session, fixture, team_id, name, stored)
         found[side] = LineupCoach(coach_id, found_id, name, _name(block["team"].get("name")))
     return found
+
+
+def shown_lineup_coaches(
+    session: Session, fixture: Fixture, blocks: list[dict[str, Any]],
+    stored: list[tuple[int, list[str]]] | None = None,
+) -> dict[str, LineupCoach]:
+    """`lineup_coaches` of the sides the match screen shows: a lineup with a starting XI
+    (`_lineups`; the caller keeps to fetched details of active competitions, as the match
+    page does). The AI targets use it so they never ask for a coach no screen shows (Codex
+    N4, third review)."""
+    sides = {t.side for t in _lineups(fixture, blocks)}
+    return {side: c for side, c in lineup_coaches(session, fixture, blocks, stored).items()
+            if side in sides}
 
 
 def coach_korean(session: Session, coaches: dict[str, LineupCoach]) -> dict[str, str | None]:
