@@ -230,8 +230,8 @@ def confirmed_rows(rows: Iterable[Mapping[str, str]]) -> list[ConfirmedCoach]:
     for row in rows:
         if (row.get("확정") or "").strip().casefold() != "y":
             continue
-        coach_id, name_ko = int(row["coach_id"]), (row.get("한글명") or "").strip()
-        if coach_id <= 0 or hangul_name(name_ko) != name_ko:
+        coach_id, name_ko = int(row["coach_id"]), hangul_name(row.get("한글명")) or ""
+        if coach_id <= 0 or not name_ko:
             raise ValueError(f"{coach_id}: 한글명이 비었거나 한글·띄어쓰기만의 이름이 아닙니다")
         if coach_id in found:
             raise ValueError(f"{coach_id}: 확정이 두 줄입니다")

@@ -640,7 +640,10 @@ def nearby_coach(
         {"fixture": fixture.id, "team": team_id, "kickoff": fixture.kickoff_at,
          "days": NEARBY_COACH_DAYS},
     ).all()
-    return next(((cid, cname) for cid, cname in rows if same_coach_name(name, cname)), None)
+    same = [(cid, cname) for cid, cname in rows if same_coach_name(name, _name(cname))]
+    if len({cid for cid, _ in same}) != 1:
+        return None  # nobody, or two coaches fit ('J. Smith': John and James, Codex N3)
+    return same[0]
 
 
 def stored_coach_words(session: Session) -> list[tuple[int, list[str]]]:
@@ -655,18 +658,20 @@ def coach_id_by_name(
     session: Session, name: str, stored: list[tuple[int, list[str]]] | None = None
 ) -> int | None:
     """The coach id of a stored Korean name for a lineup that gives only the coach's name (some
-    teams' lineups never carry the id): the provider name with the same first and last word,
-    accents ignored ('René Wagner' = 'Rene Wagner', 'Jens Berthel Askou' = 'Jens Askou'), when
-    only one coach has it."""
+    teams' lineups never carry the id): the provider name with the same first and last word
+    and no clashing middle name, accents ignored ('René Wagner' = 'Rene Wagner', 'Jens Berthel
+    Askou' = 'Jens Askou'), when only one coach has it. An initial is never enough here: no
+    team or date backs it (Codex N3)."""
     words = name_words(name)
-    if len(words) < 2:
+    if len(words) < 2 or len(words[0]) < 2:
         return None
     if stored is None:
         stored = stored_coach_words(session)
     ids = {
         coach_id
         for coach_id, w in stored
-        if len(w) >= 2 and (w[0], w[-1]) == (words[0], words[-1])
+        if len(w) >= 2 and len(w[0]) >= 2 and same_coach_name(" ".join(words), " ".join(w),
+                                                               initials=False)
     }
     return ids.pop() if len(ids) == 1 else None
 
@@ -693,10 +698,12 @@ class LineupCoach:
     given_id: int | None
     found_id: int | None
     name: str | None
+    team: str | None = None  # the lineup's team name, for the AI prompt
 
 
-def _coaches(
-    session: Session, fixture: Fixture, blocks: list[dict[str, Any]]
+def lineup_coaches(
+    session: Session, fixture: Fixture, blocks: list[dict[str, Any]],
+    stored: list[tuple[int, list[str]]] | None = None,
 ) -> dict[str, LineupCoach]:
     """side -> the lineup's coach. A lineup with neither id nor name has none (shown '-',
     Codex N2 2026-12-18: the provider gave no coach, nothing is borrowed)."""
@@ -709,21 +716,28 @@ def _coaches(
         if side is None or team_id is None or (coach_id is None and not name):
             continue
         found_id = None if coach_id is not None else idless_coach_id(
-            session, fixture, team_id, name)
-        found[side] = LineupCoach(coach_id, found_id, name)
+            session, fixture, team_id, name, stored)
+        found[side] = LineupCoach(coach_id, found_id, name, _name(block["team"].get("name")))
     return found
 
 
-def coach_display(session: Session, coaches: dict[str, LineupCoach]) -> dict[str, str | None]:
-    """side -> the name to show: the best Korean name of the coach (by id, and for a name
-    given without an id also by name; `shown_coach_name`), else the provider name."""
+def coach_korean(session: Session, coaches: dict[str, LineupCoach]) -> dict[str, str | None]:
+    """side -> the best Korean name of the coach (by id, and for a name given without an id
+    also by name; `shown_coach_name`), None when none is stored. The screens and the AI
+    targets (`app.sync.name_ko.coach_targets`) both judge by this (Codex N4)."""
     by_id = coach_rows(session, [c.given_id or c.found_id for c in coaches.values()])
-    shown: dict[str, str | None] = {}
+    korean: dict[str, str | None] = {}
     for side, c in coaches.items():
         cid = c.given_id or c.found_id
         by_name = coach_name_by_name(session, c.name) if c.given_id is None else None
-        shown[side] = shown_coach_name(by_id.get(cid) if cid else None, by_name) or c.name
-    return shown
+        korean[side] = shown_coach_name(by_id.get(cid) if cid else None, by_name)
+    return korean
+
+
+def coach_display(session: Session, coaches: dict[str, LineupCoach]) -> dict[str, str | None]:
+    """side -> the name to show: the Korean name, else the provider name."""
+    korean = coach_korean(session, coaches)
+    return {side: korean[side] or c.name for side, c in coaches.items()}
 
 
 def _lineups(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[TeamLineup]:
@@ -831,7 +845,7 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
     stats = _statistics(fixture, row.statistics or []) if fetched else []
     lineups = _lineups(fixture, row.lineups or []) if fetched else []
     ratings = _ratings(fixture, row.players or []) if fetched else []
-    coaches = coach_display(session, _coaches(session, fixture, row.lineups or [])
+    coaches = coach_display(session, lineup_coaches(session, fixture, row.lineups or [])
                             ) if lineups else {}
     lineups = [
         with_match_facts(

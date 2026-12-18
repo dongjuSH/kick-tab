@@ -4,7 +4,7 @@ Run: KICKTAB_DB_TESTS=1 uv run python -m pytest tests/test_name_ko_db.py
 """
 
 import os
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 
 import httpx
 import pytest
@@ -1107,28 +1107,77 @@ def _coach_schema(session):
         CoachNameByName.__table__.create(session.connection())
 
 
-def _coach_match(session, fixture_id, kickoff, home_coach, away_coach):
+# Test competition and teams of the coach tests, made in the rolled-back transaction: the
+# tests read no real fixtures, teams or coaches (Codex N7).
+COACH_CUP, HOME, AWAY, THIRD = 990_900, 990_901, 990_902, 990_903
+
+
+def _coach_world(session):
+    from app.models.name_ko import PlayerNameBatch
+    from app.models.reference import Competition, Team
+    from app.seed.competitions import COMPETITIONS
+
+    PlayerNameBatch.__table__.create(session.connection(), checkfirst=True)
+    _coach_schema(session)
+    for table in ("fixture_details", "team_coaches", "coach_names_by_name", "coach_names_ko"):
+        session.execute(text(f"DELETE FROM {table}"))  # rolled back
+    seed = COMPETITIONS[0]
+    session.add(Competition(id=COACH_CUP, group_key=seed.group_key, type=seed.type,
+                            name_en="Coach Cup", short_name="Coach Cup", sort_order=999))
+    session.add_all(Team(id=i, name_en=f"Team {i}") for i in (HOME, AWAY, THIRD))
+    session.flush()
+
+
+def _coach_match(session, fixture_id, kickoff, home_coach, away_coach, *, home=HOME,
+                 away=AWAY):
     from app.models.fixture import Fixture
     from app.models.match_detail import FixtureDetail
 
-    home, away = session.execute(text(
-        "SELECT home_team_id, away_team_id FROM fixtures ORDER BY id LIMIT 1")).one()
     session.add(Fixture(
-        id=fixture_id, competition_id=39, season=2026, kickoff_at=kickoff,
+        id=fixture_id, competition_id=COACH_CUP, season=2026, kickoff_at=kickoff,
         kickoff_date_kst=kickoff.date(), status="finished", finish_type="normal",
         status_short_raw="FT", home_team_id=home, away_team_id=away, goals_home=1,
         goals_away=0, synced_at=kickoff))
     session.flush()
     session.add(FixtureDetail(
         fixture_id=fixture_id, players=[], fetched_at=kickoff, fetched_status="finished",
-        lineups=[{"team": {"id": home, "name": "Home FC"}, "coach": home_coach},
-                 {"team": {"id": away, "name": "Away FC"}, "coach": away_coach}]))
+        lineups=[{"team": {"id": home, "name": f"FC {home}"}, "coach": home_coach,
+                  "startXI": [{"player": {"id": 1, "name": "P1", "pos": "M"}}]},
+                 {"team": {"id": away, "name": f"FC {away}"}, "coach": away_coach,
+                  "startXI": [{"player": {"id": 2, "name": "P2", "pos": "M"}}]}]))
     session.flush()
+
+
+def _shown(session, fixture_id):
+    from app.models.fixture import Fixture
+    from app.services.match_detail import coach_display, lineup_coaches
+
+    fixture = session.get(Fixture, fixture_id)
+    blocks = session.execute(text("SELECT lineups FROM fixture_details WHERE fixture_id = :f"),
+                             {"f": fixture_id}).scalar_one()
+    shown = coach_display(session, lineup_coaches(session, fixture, blocks))
+    return [shown.get("home"), shown.get("away")]
+
+
+def _coach_answer(names):
+    import json as _json
+
+    def answer(ids):
+        return _json.dumps([{"id": i, "ko": names[i], "confidence": "high",
+                             "known_usage": False, "note": ""} for i in ids])
+
+    return answer
+
+
+def _quiet_daily(monkeypatch):
+    monkeypatch.setattr(job, "daily_targets", lambda s, n: [])
+    monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
+    monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
+    assert job.DAILY_MONTHLY_USD == 2.0  # the fixed cap, on an empty ledger
 
 
 def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, monkeypatch):
     from app.models.lineup_records import CoachNameByName, CoachNameKo
-    from app.models.name_ko import PlayerNameBatch
     from app.services.coach_names import (
         ConfirmedCoach,
         coach_name_by_name,
@@ -1138,16 +1187,10 @@ def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, mo
     )
     from app.services.name_ko import AiName
 
-    PlayerNameBatch.__table__.create(session.connection(), checkfirst=True)
-    _coach_schema(session)
-    # Only this test's coaches are shown (rolled back; the shared DB holds the real ones).
-    session.execute(text("DELETE FROM fixture_details"))
-    session.execute(text("DELETE FROM team_coaches"))
-    session.execute(text("DELETE FROM coach_names_by_name"))
-    session.execute(text("DELETE FROM coach_names_ko WHERE coach_id IN (990011, 990012)"))
+    _coach_world(session)
     _coach_match(session, COACH_MATCH, NOW,
                  {"id": 990011, "name": "Arne Newman"}, {"id": None, "name": "Vítor Matoss"})
-    _coach_match(session, COACH_MATCH + 1, NOW,
+    _coach_match(session, COACH_MATCH + 1, NOW - timedelta(days=30),
                  {"id": 990012, "name": "Kept Coach"}, {"id": 0, "name": "Known Byname"})
     save_confirmed(session, ConfirmedCoach(990012, "Kept Coach", "켑트 코치", "operator"), NOW)
     save_operator_by_name(session, "Known Byname", "노운 바이네임", NOW)
@@ -1156,56 +1199,10 @@ def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, mo
     targets = job.coach_targets(session)
     assert [(t["id"] > 0, t["name"]) for t in targets] == [
         (True, "Arne Newman"), (False, "Vítor Matoss")]
-    assert targets[0]["teams"] == ["Home FC"]
+    assert targets[0]["teams"] == [f"FC {HOME}"]
 
-    # Codex N4: each lineup is judged before names are merged — 'J. Smith' resolved by a
-    # nearby lineup in the latest match stays open in an older one of another team; a name
-    # in another script keeps its key.
-    from datetime import timedelta
-
-    other_home, other_away = session.execute(text(
-        "SELECT home_team_id, away_team_id FROM fixtures WHERE home_team_id NOT IN"
-        " (SELECT home_team_id FROM fixtures ORDER BY id LIMIT 1) ORDER BY id LIMIT 1")).one()
-    _coach_match(session, COACH_MATCH + 2, NOW + timedelta(days=60),
-                 {"id": None, "name": "J. Smithe"}, {"id": None, "name": "Иван Иванов"})
-    _coach_match(session, COACH_MATCH + 3, NOW + timedelta(days=62),
-                 {"id": 990013, "name": "John Smithe"}, {})
-    save_confirmed(session, ConfirmedCoach(990013, "John Smithe", "존 스미스", "operator"), NOW)
-    from app.models.fixture import Fixture
-    from app.models.match_detail import FixtureDetail
-
-    old = NOW - timedelta(days=200)
-    session.add(Fixture(
-        id=COACH_MATCH + 4, competition_id=39, season=2026, kickoff_at=old,
-        kickoff_date_kst=old.date(), status="finished", finish_type="normal",
-        status_short_raw="FT", home_team_id=other_home, away_team_id=other_away,
-        goals_home=1, goals_away=0, synced_at=old))
-    session.flush()
-    session.add(FixtureDetail(
-        fixture_id=COACH_MATCH + 4, players=[], fetched_at=old, fetched_status="finished",
-        lineups=[{"team": {"id": other_home, "name": "Old FC"},
-                  "coach": {"id": None, "name": "J. Smithe"}}]))
-    session.flush()
-    names = {t["name"]: t["teams"] for t in job.coach_targets(session) if t["id"] < 0}
-    assert names == {"Vítor Matoss": ["Away FC"], "Иван Иванов": ["Away FC"],
-                     "J. Smithe": ["Old FC"]}
-    session.execute(text("DELETE FROM fixture_details WHERE fixture_id >= :f"),
-                    {"f": COACH_MATCH + 2})
-    session.flush()
-
-    monkeypatch.setattr(job, "daily_targets", lambda s, n: [])
-    monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
-    monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
-    assert job.DAILY_MONTHLY_USD == 2.0  # the fixed cap, on an empty ledger
-
-    def answer(ids):
-        import json as _json
-
-        return _json.dumps([{"id": i, "ko": "아르네 뉴먼" if i > 0 else "비토르 마토스",
-                             "confidence": "high", "known_usage": False, "note": ""}
-                            for i in ids])
-
-    batches = FakeBatches(answer)
+    _quiet_daily(monkeypatch)
+    batches = FakeBatches(_coach_answer({990011: "아르네 뉴먼", -1: "비토르 마토스"}))
     ctx = JobContext(session=session, params={})
     job.sync_player_names_daily(ctx, batches, object(), _free_lock())
     request = batches.created[0][2][0]
@@ -1219,15 +1216,84 @@ def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, mo
     assert (by_id.name_ko, by_id.source) == ("아르네 뉴먼", "ai")
     assert coach_name_by_name(session, "vitor  MATOSS") == ("비토르 마토스", "ai")
     assert session.get(CoachNameByName, "vitor matoss").source == "ai"
-    assert session.get(CoachNameKo, 990012).name_ko == "켑트 코치"  # never asked
+    assert _shown(session, COACH_MATCH) == ["아르네 뉴먼", "비토르 마토스"]
+    assert _shown(session, COACH_MATCH + 1) == ["켑트 코치", "노운 바이네임"]
     assert len(batches.created) == 1  # nothing left to ask
+    assert job.coach_targets(session) == []
 
     # An AI name never replaces a row; the operator's name by name replaces the AI one.
     item = AiName(id=990011, ko="다른 이름", confidence="high", known_usage=False, note="")
     assert not save_ai_coach(session, 990011, "Arne Newman", item, job.DAILY_ROUND, NOW)
     assert not save_ai_coach(session, None, "Vitor Matoss", item, job.DAILY_ROUND, NOW)
-    save_operator_by_name(session, "Vítor Matoss", "비토르 마토스", NOW)
+    save_operator_by_name(session, "Vítor Matoss", "비토르 마투스", NOW)
     assert session.get(CoachNameByName, "vitor matoss").source == "operator"
+
+
+def test_the_screen_and_the_targets_read_a_lineup_coach_the_same_way(session, monkeypatch):
+    """Codex N4 (2026-12-18): decoded names, string ids and one-word names are judged alike by
+    the match screen and the AI targets; a stored name is shown and not asked again."""
+    _coach_world(session)
+    _coach_match(session, COACH_MATCH, NOW,
+                 {"id": None, "name": "Jos&eacute; Santos"}, {"id": "12", "name": "Dunga"})
+    assert _shown(session, COACH_MATCH) == ["José Santos", "Dunga"]
+    targets = job.coach_targets(session)
+    assert sorted(t["name"] for t in targets) == ["Dunga", "José Santos"]
+    assert all(t["id"] < 0 for t in targets)  # a string id is no id, on both sides
+
+    _quiet_daily(monkeypatch)
+    names = {t["id"]: ("호세 산투스" if t["name"] == "José Santos" else "둥가") for t in targets}
+    batches = FakeBatches(_coach_answer(names))
+    job.sync_player_names_daily(JobContext(session=session, params={}), batches, object(),
+                                _free_lock())
+    job.sync_player_names_daily(JobContext(session=session, params={}), batches, object(),
+                                _free_lock())
+    assert _shown(session, COACH_MATCH) == ["호세 산투스", "둥가"]
+    assert job.coach_targets(session) == []
+
+    # Each lineup is judged before names are merged: 'J. Smithe' resolved by a nearby lineup
+    # in the latest match stays open in an older one of another team; a name in another
+    # script keeps its key.
+    from app.services.coach_names import ConfirmedCoach, save_confirmed
+
+    _coach_match(session, COACH_MATCH + 2, NOW + timedelta(days=60),
+                 {"id": None, "name": "J. Smithe"}, {"id": None, "name": "Иван Иванов"})
+    _coach_match(session, COACH_MATCH + 3, NOW + timedelta(days=62),
+                 {"id": 990013, "name": "John Smithe"}, {})
+    save_confirmed(session, ConfirmedCoach(990013, "John Smithe", "존 스미스", "operator"), NOW)
+    _coach_match(session, COACH_MATCH + 4, NOW - timedelta(days=200),
+                 {"id": None, "name": "J. Smithe"}, {}, home=THIRD)
+    session.flush()
+    assert _shown(session, COACH_MATCH + 2) == ["존 스미스", "Иван Иванов"]
+    assert {t["name"]: t["teams"] for t in job.coach_targets(session)} == {
+        "Иван Иванов": [f"FC {AWAY}"], "J. Smithe": [f"FC {THIRD}"]}
+
+
+def test_an_initial_or_a_part_of_a_name_that_fits_two_coaches_is_not_linked(session):
+    """Codex N3 (2026-12-18)."""
+    from app.services.coach_names import ConfirmedCoach, save_confirmed
+    from app.services.match_detail import coach_id_by_name
+
+    _coach_world(session)
+    _coach_match(session, COACH_MATCH, NOW, {"id": None, "name": "J. Smith"}, {})
+    _coach_match(session, COACH_MATCH + 1, NOW - timedelta(days=3),
+                 {"id": 990021, "name": "James Smith"}, {})
+    _coach_match(session, COACH_MATCH + 2, NOW + timedelta(days=5),
+                 {"id": 990022, "name": "John Smith"}, {})
+    save_confirmed(session, ConfirmedCoach(990021, "James Smith", "제임스 스미스", "operator"),
+                   NOW)
+    session.flush()
+    assert _shown(session, COACH_MATCH) == ["J. Smith", None]  # two coaches fit
+    session.execute(text("DELETE FROM fixture_details WHERE fixture_id = :f"),
+                    {"f": COACH_MATCH + 2})
+    session.flush()
+    assert _shown(session, COACH_MATCH) == ["제임스 스미스", None]  # one coach of the team
+
+    save_confirmed(session, ConfirmedCoach(990023, "Alex John Smith", "알렉스 존 스미스",
+                                           "operator"), NOW)
+    session.flush()
+    assert coach_id_by_name(session, "Alex Peter Smith") is None  # middle names clash
+    assert coach_id_by_name(session, "Alex Smith") == 990023
+    assert coach_id_by_name(session, "A. Smith") is None  # an initial alone, no team
 
 
 def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monkeypatch):

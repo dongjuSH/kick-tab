@@ -11,6 +11,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from datetime import datetime
+from html import unescape
 from typing import Any
 
 from sqlalchemy import or_, select, text
@@ -78,10 +79,12 @@ def name_words(name: str) -> list[str]:
     return re.findall(r"[^\W\d_]+", plain)
 
 
-def same_coach_name(a: str | None, b: str | None) -> bool:
-    """Whether two provider spellings name the same person: the same words, or the same first
-    and last word, or an initial standing for the other's first word ('J. Smith' = 'John
-    Smith'). A surname alone never does ('Alex Smith' is not 'John Smith', Codex N3)."""
+def same_coach_name(a: str | None, b: str | None, *, initials: bool = True) -> bool:
+    """Whether two provider spellings can name the same person: the same words; or the same
+    first and last word without clashing middle names ('Jens Berthel Askou' = 'Jens Askou',
+    'Alex Peter Smith' is not 'Alex John Smith'); or, with `initials`, an initial standing for
+    the other's first word ('J. Smith' = 'John Smith'). A surname alone never does (Codex N3).
+    Callers still refuse a spelling that fits more than one coach."""
     x, y = name_words(a or ""), name_words(b or "")
     if not x or not y:
         return False
@@ -89,8 +92,12 @@ def same_coach_name(a: str | None, b: str | None) -> bool:
         return True
     if len(x) < 2 or len(y) < 2 or x[-1] != y[-1]:
         return False
+    if len(x) > 2 and len(y) > 2 and x[1:-1] != y[1:-1]:
+        return False
     if x[0] == y[0]:
         return True
+    if not initials:
+        return False
     return (len(x[0]) == 1 and y[0].startswith(x[0])) or (len(y[0]) == 1 and x[0].startswith(y[0]))
 
 
@@ -140,7 +147,9 @@ def stored_coaches(session: Session) -> list[Coach]:
         FROM fixture_details d JOIN fixtures f ON f.id = d.fixture_id
         CROSS JOIN LATERAL jsonb_array_elements(
             CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) b
-        WHERE (b.value -> 'coach' ->> 'id')::int > 0 AND b.value -> 'coach' ->> 'name' <> ''
+        WHERE jsonb_typeof(b.value -> 'coach' -> 'id') = 'number'
+          AND b.value -> 'coach' ->> 'id' ~ '^[1-9][0-9]{0,8}$'
+          AND b.value -> 'coach' ->> 'name' <> ''
         UNION ALL
         SELECT c.coach_id, c.name, t.name_en, c.synced_at
         FROM team_coaches c JOIN teams t ON t.id = c.team_id
@@ -157,7 +166,7 @@ def stored_coaches(session: Session) -> list[Coach]:
     for coach_id, name, team, _ in rows:
         if coach_id in done:
             continue
-        coach = found.setdefault(coach_id, Coach(coach_id, name))
+        coach = found.setdefault(coach_id, Coach(coach_id, unescape(name).strip()))
         if team and team not in coach.teams:
             coach.teams.append(team)
     return list(found.values())

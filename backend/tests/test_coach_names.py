@@ -75,17 +75,20 @@ def row(**values):
 
 def test_only_marked_rows_are_confirmed_and_the_users_spelling_is_the_operators():
     marked = confirmed_rows(
-        [row(), row(확정="", coach_id="8"), row(coach_id="9", 한글명="존 스미쓰")]
+        [row(), row(확정="", coach_id="8"), row(coach_id="9", 한글명="존 스미쓰"),
+         row(coach_id="10", 한글명=" 펩\u3000 과르디올라 ")]
     )
     assert [(c.coach_id, c.source, c.name_ko) for c in marked] == [
         (7, "wikidata", "존 스미스"),
         (9, "operator", "존 스미쓰"),
+        (10, "operator", "펩 과르디올라"),  # spaces tidied as for AI and `name` (Codex N1)
     ]
 
 
 @pytest.mark.parametrize(
     "rows",
-    [[row(), row(위키데이터="Q1")], [row(한글명="")], [row(한글명="John")], [row(coach_id="0")]],
+    [[row(), row(위키데이터="Q1")], [row(한글명="")], [row(한글명="John")], [row(coach_id="0")],
+     [row(한글명="김 Smith")], [row(한글명="김-감독")]],
 )
 def test_a_file_with_a_wrong_row_is_refused(rows):
     with pytest.raises(ValueError):

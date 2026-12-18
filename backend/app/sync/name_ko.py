@@ -26,6 +26,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
 from app.models.fixture import Fixture
+from app.models.match_detail import FixtureDetail
 from app.models.name_ko import PlayerName, PlayerNameBatch
 from app.providers.api_football import ApiFootballError
 from app.providers.gemini_batch import (
@@ -36,13 +37,16 @@ from app.providers.gemini_batch import (
 )
 from app.services.coach_names import (
     checked_coach_answers,
-    coach_name_by_name,
     coach_prompt,
     name_key,
     save_ai_coach,
-    stored_coaches,
 )
-from app.services.match_detail import fill_event_ids, idless_coach_id, stored_coach_words
+from app.services.match_detail import (
+    coach_korean,
+    fill_event_ids,
+    lineup_coaches,
+    stored_coach_words,
+)
 from app.services.name_ko import (
     _HANGUL,
     AI_MODEL,
@@ -916,41 +920,47 @@ DAILY_MAX_COACHES = 100
 
 
 def coach_targets(session) -> list[dict]:
-    """Coaches shown without a Korean name, for the monthly round (2026-12-18): by provider id
-    (lineups and team pages, `stored_coaches`), and coaches lineups name without an id that
-    no nearby lineup, stored name or name kept by name covers — asked with a negative id local
-    to the request and saved by name. Each lineup is judged first, then the names left are
-    deduplicated (Codex N4: a name resolved in one match may stay open in another)."""
-    targets = [{"id": c.coach_id, "name": c.name, "teams": c.teams}
-               for c in stored_coaches(session)]
-    rows = session.execute(text("""
-        SELECT f.id, (b.value -> 'team' ->> 'id')::int, b.value -> 'coach' ->> 'name',
-               b.value -> 'team' ->> 'name'
-        FROM fixture_details d JOIN fixtures f ON f.id = d.fixture_id
-        CROSS JOIN LATERAL jsonb_array_elements(
-            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) b
-        WHERE coalesce(b.value -> 'coach' ->> 'id', '') !~ '^[1-9][0-9]{0,8}$'
-          AND coalesce(b.value -> 'coach' ->> 'name', '') <> ''
-          AND b.value -> 'team' ->> 'id' ~ '^[1-9][0-9]{0,8}$'
-        ORDER BY f.kickoff_at DESC, f.id
-    """)).all()
+    """Coaches shown without a Korean name, for the monthly round (2026-12-18). Every stored
+    lineup is judged exactly as the match screen judges it (`lineup_coaches` + `coach_korean`:
+    the same id rules, decoded names, nearby lineups and names kept by name — Codex N4): a
+    coach left without a Korean name is asked by id when one is known, else by name with a
+    negative id local to the request (saved by name). Team pages add their current coach by
+    id. Latest first; each coach once."""
     stored = stored_coach_words(session)
-    open_names: dict[str, dict] = {}
-    for fixture_id, team_id, name, team in rows:
-        key = name_key(name)
-        if not key:
-            continue
-        if coach_name_by_name(session, name) is not None:
-            continue
-        fixture = session.get(Fixture, fixture_id)
-        if fixture is None or idless_coach_id(session, fixture, team_id, name, stored) is not None:
-            continue
-        found = open_names.setdefault(key, {"name": name, "teams": []})
+    by_id: dict[int, dict] = {}
+    by_name: dict[str, dict] = {}
+
+    def add(found: dict, name: str, team: str | None) -> None:
         if team and team not in found["teams"]:
             found["teams"].append(team)
-    targets += [{"id": -n, "name": c["name"], "teams": c["teams"]}
-                for n, c in enumerate(open_names.values(), start=1)]
-    return targets
+
+    fixtures = session.execute(
+        select(Fixture, FixtureDetail.lineups)
+        .join(FixtureDetail, FixtureDetail.fixture_id == Fixture.id)
+        .where(text("jsonb_typeof(fixture_details.lineups) = 'array'"))
+        .order_by(Fixture.kickoff_at.desc(), Fixture.id)
+    ).all()
+    for fixture, blocks in fixtures:
+        coaches = lineup_coaches(session, fixture, blocks or [], stored)
+        korean = coach_korean(session, coaches)
+        for side, c in coaches.items():
+            if korean[side] is not None or not c.name:
+                continue  # Korean already, or an id without a name: nothing to read out
+            cid = c.given_id or c.found_id
+            if cid:
+                add(by_id.setdefault(cid, {"name": c.name, "teams": []}), c.name, c.team)
+            elif key := name_key(c.name):
+                add(by_name.setdefault(key, {"name": c.name, "teams": []}), c.name, c.team)
+    for coach_id, name, team in session.execute(text("""
+        SELECT c.coach_id, c.name, t.name_en
+        FROM team_coaches c JOIN teams t ON t.id = c.team_id
+        WHERE c.coach_id > 0 AND c.name <> ''
+          AND NOT EXISTS (SELECT 1 FROM coach_names_ko k WHERE k.coach_id = c.coach_id)
+        ORDER BY c.synced_at DESC
+    """)):
+        add(by_id.setdefault(coach_id, {"name": name, "teams": []}), name, team)
+    return ([{"id": cid, **c} for cid, c in by_id.items()]
+            + [{"id": -n, **c} for n, c in enumerate(by_name.values(), start=1)])
 
 
 def daily_targets(session, now: datetime) -> list[dict]:
