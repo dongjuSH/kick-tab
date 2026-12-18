@@ -69,6 +69,10 @@ LIVE_REFRESH = timedelta(seconds=90)
 # Statuses whose record is final once fetched in that status.
 FINAL_STATUSES = ("finished", "abandoned")
 BEFORE_KICKOFF = ("scheduled", "postponed")
+# Match states whose page shows lineups (frontend `areasOf`: the record tabs of live and
+# finished matches — an abandoned one shows only its timeline — and the official lineup card
+# of a scheduled one, `HeadToHeadSection`). Postponed and cancelled matches show none.
+LINEUP_SCREEN_STATUSES = ("scheduled", "live", "finished")
 
 # Display order: the Figma rows first (점유율·전체 슈팅·유효 슈팅·코너킥·파울·오프사이드·패스),
 # then the other provider types; unknown types keep the provider order after these.

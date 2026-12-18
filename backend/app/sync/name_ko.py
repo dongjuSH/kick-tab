@@ -43,6 +43,7 @@ from app.services.coach_names import (
     save_ai_coach,
 )
 from app.services.match_detail import (
+    LINEUP_SCREEN_STATUSES,
     coach_korean,
     fill_event_ids,
     shown_lineup_coaches,
@@ -922,7 +923,8 @@ DAILY_MAX_COACHES = 100
 
 def coach_targets(session) -> list[dict]:
     """Coaches shown without a Korean name, for the monthly round (2026-12-18). Every lineup
-    the match screen shows (active competition, fetched detail, a starting XI) is judged
+    the match screen shows (active competition, a state with lineups, fetched detail, a
+    starting XI) is judged
     exactly as the screen judges it (`shown_lineup_coaches` + `coach_korean`:
     the same id rules, decoded names, nearby lineups and names kept by name — Codex N4): a
     coach left without a Korean name is asked by id when one is known, else by name with a
@@ -936,12 +938,14 @@ def coach_targets(session) -> list[dict]:
         if team and team not in found["teams"]:
             found["teams"].append(team)
 
-    # The match page opens fixtures of active competitions and reads a fetched detail only.
+    # The match page opens fixtures of active competitions, reads a fetched detail only and
+    # shows lineups in some match states only (Codex recommendation, 2026-12-18).
     fixtures = session.execute(
         select(Fixture, FixtureDetail.lineups)
         .join(FixtureDetail, FixtureDetail.fixture_id == Fixture.id)
         .join(Competition, (Competition.id == Fixture.competition_id) & Competition.active)
         .where(FixtureDetail.fetched_at.is_not(None),
+               Fixture.status.in_(LINEUP_SCREEN_STATUSES),
                text("jsonb_typeof(fixture_details.lineups) = 'array'"))
         .order_by(Fixture.kickoff_at.desc(), Fixture.id)
     ).all()

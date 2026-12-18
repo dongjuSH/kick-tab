@@ -1133,13 +1133,14 @@ def _coach_world(session):
 
 
 def _coach_match(session, fixture_id, kickoff, home_coach, away_coach, *, home=HOME,
-                 away=AWAY, cup=COACH_CUP, starters=True):
+                 away=AWAY, cup=COACH_CUP, starters=True, status="finished"):
     from app.models.fixture import Fixture
     from app.models.match_detail import FixtureDetail
 
     session.add(Fixture(
         id=fixture_id, competition_id=cup, season=2026, kickoff_at=kickoff,
-        kickoff_date_kst=kickoff.date(), status="finished", finish_type="normal",
+        kickoff_date_kst=kickoff.date(), status=status,
+        finish_type="normal" if status == "finished" else None,
         status_short_raw="FT", home_team_id=home, away_team_id=away, goals_home=1,
         goals_away=0, synced_at=kickoff))
     session.flush()
@@ -1316,12 +1317,15 @@ def test_an_initial_or_a_part_of_a_name_that_fits_two_coaches_is_not_linked(sess
 
 def test_only_coaches_a_screen_shows_are_asked(session):
     """Codex N4 (third review): no lineup without a starting XI, nor a match of an inactive
-    competition."""
+    competition; nor (its recommendation) one of a match whose page shows no lineups."""
     _coach_world(session)
     _coach_match(session, COACH_MATCH, NOW, {"id": 990031, "name": "Bench Only"},
                  {"id": None, "name": "Bench Byname"}, starters=False)
     _coach_match(session, COACH_MATCH + 1, NOW, {"id": 990032, "name": "Hidden Coach"},
                  {"id": None, "name": "Hidden Byname"}, cup=COACH_CUP + 50)
+    for n, status in enumerate(("abandoned", "postponed", "cancelled")):
+        _coach_match(session, COACH_MATCH + 10 + n, NOW, {"id": 990040 + n, "name": "Off Coach"},
+                     {"id": None, "name": f"Off Byname {n}"}, status=status)
     assert job.coach_targets(session) == []
     _coach_match(session, COACH_MATCH + 2, NOW, {"id": 990033, "name": "Shown Coach"},
                  {"id": None, "name": "Shown Byname"})
