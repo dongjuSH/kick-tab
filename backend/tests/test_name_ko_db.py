@@ -35,7 +35,9 @@ def session():
     with get_engine().connect() as connection:
         transaction = connection.begin()
         try:
-            yield Session(bind=connection, join_transaction_mode="create_savepoint")
+            made = Session(bind=connection, join_transaction_mode="create_savepoint")
+            _set_real_jobs_aside(made)
+            yield made
         finally:
             transaction.rollback()
 
@@ -540,6 +542,13 @@ def _daily_players(session, monkeypatch, read_at):
     ]))
     monkeypatch.setattr("app.services.name_ko.shown_players",
                         lambda s: {NEW + i: (3, None) for i in range(6)})
+    monkeypatch.setattr(job, "coach_targets", lambda s: [])  # coaches: their own test
+
+
+def _set_real_jobs_aside(session):
+    """A real daily job still waiting to be collected (shared DB) is not the test's: rolled
+    back."""
+    session.execute(text("DELETE FROM player_name_batches WHERE state = 'submitted'"))
 
 
 def _free_lock():
@@ -556,6 +565,7 @@ def test_the_monthly_round_rules_cannot_be_changed_by_parameters(session, monkey
     from app.models.name_ko import PlayerNameBatch
 
     _daily_players(session, monkeypatch, datetime.now(UTC))
+    before = session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count()  # real
     batches = FakeBatches(_answer)
     for extra in ({"max_usd": 50}, {"since": "2020-01-01"}, {"teams": 1}, {"limit": 1}):
         with pytest.raises(ValueError, match="takes no"):
@@ -563,7 +573,7 @@ def test_the_monthly_round_rules_cannot_be_changed_by_parameters(session, monkey
     with pytest.raises(ValueError, match="not submission parameters"):
         _run(session, batches, round=ONE_OFF, players=APPROVED, max_usd=5, since="2020-01-01")
     assert not batches.created
-    assert session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count() == 0
+    assert session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count() == before
 
 
 def test_the_month_counts_jobs_sent_settled_or_still_open_in_it(session):
@@ -1077,3 +1087,137 @@ def test_keepers_of_a_shown_saves_ranking_are_shown(session):
     shown = shown_players(session)
     assert shown[NEW] == (1, "T. Keeper")
     assert NEW + 1 not in shown
+
+
+# ------------------------------------------- coaches in the monthly round (2026-12-18)
+
+COACH_MATCH = 990_200
+
+
+def _coach_schema(session):
+    """0035 inside the rolled-back transaction while the shared DB is still on 0034."""
+    from app.models.lineup_records import CoachNameByName
+
+    if session.scalar(text("SELECT to_regclass('coach_names_by_name')")) is None:
+        session.execute(text("ALTER TABLE coach_names_ko"
+                             " DROP CONSTRAINT ck_coach_names_ko_source_allowed"))
+        session.execute(text("ALTER TABLE coach_names_ko ADD CONSTRAINT"
+                             " ck_coach_names_ko_source_allowed"
+                             " CHECK (source IN ('operator', 'wikidata', 'ai'))"))
+        CoachNameByName.__table__.create(session.connection())
+
+
+def _coach_match(session, fixture_id, kickoff, home_coach, away_coach):
+    from app.models.fixture import Fixture
+    from app.models.match_detail import FixtureDetail
+
+    home, away = session.execute(text(
+        "SELECT home_team_id, away_team_id FROM fixtures ORDER BY id LIMIT 1")).one()
+    session.add(Fixture(
+        id=fixture_id, competition_id=39, season=2026, kickoff_at=kickoff,
+        kickoff_date_kst=kickoff.date(), status="finished", finish_type="normal",
+        status_short_raw="FT", home_team_id=home, away_team_id=away, goals_home=1,
+        goals_away=0, synced_at=kickoff))
+    session.flush()
+    session.add(FixtureDetail(
+        fixture_id=fixture_id, players=[], fetched_at=kickoff, fetched_status="finished",
+        lineups=[{"team": {"id": home, "name": "Home FC"}, "coach": home_coach},
+                 {"team": {"id": away, "name": "Away FC"}, "coach": away_coach}]))
+    session.flush()
+
+
+def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, monkeypatch):
+    from app.models.lineup_records import CoachNameByName, CoachNameKo
+    from app.models.name_ko import PlayerNameBatch
+    from app.services.coach_names import (
+        ConfirmedCoach,
+        coach_name_by_name,
+        save_ai_coach,
+        save_confirmed,
+        save_operator_by_name,
+    )
+    from app.services.name_ko import AiName
+
+    PlayerNameBatch.__table__.create(session.connection(), checkfirst=True)
+    _coach_schema(session)
+    # Only this test's coaches are shown (rolled back; the shared DB holds the real ones).
+    session.execute(text("DELETE FROM fixture_details"))
+    session.execute(text("DELETE FROM team_coaches"))
+    session.execute(text("DELETE FROM coach_names_by_name"))
+    session.execute(text("DELETE FROM coach_names_ko WHERE coach_id IN (990011, 990012)"))
+    _coach_match(session, COACH_MATCH, NOW,
+                 {"id": 990011, "name": "Arne Newman"}, {"id": None, "name": "Vítor Matoss"})
+    _coach_match(session, COACH_MATCH + 1, NOW,
+                 {"id": 990012, "name": "Kept Coach"}, {"id": 0, "name": "Known Byname"})
+    save_confirmed(session, ConfirmedCoach(990012, "Kept Coach", "켑트 코치", "operator"), NOW)
+    save_operator_by_name(session, "Known Byname", "노운 바이네임", NOW)
+    session.flush()
+
+    targets = job.coach_targets(session)
+    assert [(t["id"] > 0, t["name"]) for t in targets] == [
+        (True, "Arne Newman"), (False, "Vítor Matoss")]
+    assert targets[0]["teams"] == ["Home FC"]
+
+    monkeypatch.setattr(job, "daily_targets", lambda s, n: [])
+    monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
+    monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
+    real = job.round_spent(session, job.DAILY_ROUND, job.month_start(datetime.now(UTC)))
+    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", real + 1.0)
+
+    def answer(ids):
+        import json as _json
+
+        return _json.dumps([{"id": i, "ko": "아르네 뉴먼" if i > 0 else "비토르 마토스",
+                             "confidence": "high", "known_usage": False, "note": ""}
+                            for i in ids])
+
+    batches = FakeBatches(answer)
+    ctx = JobContext(session=session, params={})
+    job.sync_player_names_daily(ctx, batches, object(), _free_lock())
+    request = batches.created[0][2][0]
+    assert request.metadata["kind"] == "coach" and "감독 목록" in request.contents
+    assert ctx.recorded["steps"]["ai"]["coaches"] == 2
+
+    ctx = JobContext(session=session, params={})
+    job.sync_player_names_daily(ctx, batches, object(), _free_lock())  # collected
+    assert ctx.recorded["steps"]["collect"]["coaches_inserted"] == 2
+    by_id = session.get(CoachNameKo, 990011)
+    assert (by_id.name_ko, by_id.source) == ("아르네 뉴먼", "ai")
+    assert coach_name_by_name(session, "vitor  MATOSS") == "비토르 마토스"
+    assert session.get(CoachNameByName, "vitor matoss").source == "ai"
+    assert session.get(CoachNameKo, 990012).name_ko == "켑트 코치"  # never asked
+    assert len(batches.created) == 1  # nothing left to ask
+
+    # An AI name never replaces a row; the operator's name by name replaces the AI one.
+    item = AiName(id=990011, ko="다른 이름", confidence="high", known_usage=False, note="")
+    assert not save_ai_coach(session, 990011, "Arne Newman", item, job.DAILY_ROUND, NOW)
+    assert not save_ai_coach(session, None, "Vitor Matoss", item, job.DAILY_ROUND, NOW)
+    save_operator_by_name(session, "Vítor Matoss", "비토르 마토스", NOW)
+    assert session.get(CoachNameByName, "vitor matoss").source == "operator"
+
+
+def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monkeypatch):
+    from app.services.coach_names import checked_coach_answers
+    from app.services.name_ko import AiAnswer, AiName
+
+    def item(i, ko):
+        return AiName(id=i, ko=ko, confidence="low", known_usage=False, note="")
+
+    answer = AiAnswer(players=[item(1, " 펩  과르디올라 "), item(2, "Pep"), item(3, None),
+                               item(4, "가"), item(4, "나"), item(9, "남의 답")])
+    usable = checked_coach_answers([1, 2, 3, 4], answer)
+    assert {k: v.ko for k, v in usable.items()} == {1: "펩 과르디올라"}
+
+    _daily_players(session, monkeypatch, datetime.now(UTC))
+    many = [{"id": 980_000 + i, "name": f"Coach {i}", "teams": []} for i in range(3)]
+    monkeypatch.setattr(job, "coach_targets", lambda s: many)
+    monkeypatch.setattr(job, "DAILY_MAX_COACHES", 2)
+    monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
+    monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
+    real = job.round_spent(session, job.DAILY_ROUND, job.month_start(datetime.now(UTC)))
+    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", real + 1.0)
+    batches = FakeBatches(_answer)
+    ctx = JobContext(session=session, params={})
+    job.sync_player_names_daily(ctx, batches, object(), _free_lock())
+    assert "coaches_skipped" in ctx.recorded["steps"]["ai"]
+    assert [r.metadata["kind"] for r in batches.created[0][2]] == ["player"]  # players still go

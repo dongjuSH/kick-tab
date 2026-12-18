@@ -57,6 +57,7 @@ def test_the_daily_run_makes_no_paid_requests_when_all_shown_players_have_name_r
     from app.sync.registry import JobContext
 
     monkeypatch.setattr(service, "shown_players", lambda session: {7: (1, "P. Example")})
+    monkeypatch.setattr(job, "coach_targets", lambda session: [])  # all coaches named
     session = MagicMock(spec=Session)
     empty = MagicMock(spec=ScalarResult)
     empty.all.return_value = []

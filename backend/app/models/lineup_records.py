@@ -76,7 +76,7 @@ class LineupRecordDay(Base):
 class CoachNameKo(Base):
     __tablename__ = "coach_names_ko"
     __table_args__ = (
-        CheckConstraint("source IN ('operator', 'wikidata')", name="source_allowed"),
+        CheckConstraint("source IN ('operator', 'wikidata', 'ai')", name="source_allowed"),
         CheckConstraint(
             "source <> 'wikidata' OR wikidata_qid IS NOT NULL", name="wikidata_has_item"
         ),
@@ -86,10 +86,31 @@ class CoachNameKo(Base):
     # The provider's name when it was confirmed.
     name_en: Mapped[str] = mapped_column(Text, nullable=False)
     name_ko: Mapped[str] = mapped_column(Text, nullable=False)
-    # operator: the user's own spelling; wikidata: the label of the item the user confirmed.
+    # operator: the user's own spelling; wikidata: the label of the item the user confirmed;
+    # ai: the daily Gemini run for a coach without a row (0035; never replaces a row).
     source: Mapped[str] = mapped_column(Text, nullable=False)
     wikidata_qid: Mapped[str | None] = mapped_column(Text)
     # What the confirmation rests on (e.g. the team the item names).
+    evidence: Mapped[str | None] = mapped_column(Text)
+    confirmed_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+
+class CoachNameByName(Base):
+    """Korean names of coaches the provider gives without an id (0035), keyed by
+    `coach_names.name_key` of the provider name. operator > ai, as in `coach_names_ko`."""
+
+    __tablename__ = "coach_names_by_name"
+    __table_args__ = (
+        CheckConstraint("source IN ('operator', 'ai')", name="source_allowed"),
+        CheckConstraint("name_key <> ''", name="key_not_empty"),
+    )
+
+    name_key: Mapped[str] = mapped_column(Text, primary_key=True)
+    name_en: Mapped[str] = mapped_column(Text, nullable=False)
+    name_ko: Mapped[str] = mapped_column(Text, nullable=False)
+    source: Mapped[str] = mapped_column(Text, nullable=False)
     evidence: Mapped[str | None] = mapped_column(Text)
     confirmed_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()

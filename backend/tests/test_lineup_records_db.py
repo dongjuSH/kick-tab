@@ -35,11 +35,17 @@ from app.providers.api_football import ApiFootballClient
 from app.providers.api_quota import MemoryQuota
 from app.seed.competitions import COMPETITIONS, LEAGUE_IDS
 from app.services import lineup_records as records
-from app.services.coach_names import ConfirmedCoach, coach_names_ko, save_confirmed
+from app.services.coach_names import (
+    ConfirmedCoach,
+    coach_names_ko,
+    save_confirmed,
+    save_operator_by_name,
+)
 from app.services.name_ko import shown_players
 from app.services.standings import IncompleteData
 from app.sync import lineup_records as job
 from app.sync.registry import JobContext, JobPartialFailure
+from tests.test_name_ko_db import _coach_schema as coach_schema
 
 pytestmark = pytest.mark.skipif(
     os.environ.get("KICKTAB_DB_TESTS") != "1",
@@ -120,7 +126,9 @@ def _seed(session):
     # Rolled back: this week's TOP 5 rows point at real fixtures of the season.
     session.execute(text("DELETE FROM weekly_top_matches"))
     session.execute(delete(Fixture).where(Fixture.season == SEASON))
+    coach_schema(session)  # 0035 until it is applied to the shared DB (rolled back)
     session.execute(delete(CoachNameKo))  # rolled back; the shared DB holds real names
+    session.execute(text("DELETE FROM coach_names_by_name"))
     for order, seed in enumerate(COMPETITIONS):
         if seed.id in (*LEAGUE_IDS, CUP) and session.get(Competition, seed.id) is None:
             session.add(
@@ -710,8 +718,16 @@ def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(
     stored = session.get(FixtureDetail, MATCH).lineups[0]["coach"]
     assert stored == {"id": 0, "name": None}  # the stored record is not changed
 
+    # A name no id is known for: the Korean name kept by name (operator > AI), else the name.
+    add_match(session, MATCH + 4, OTHER, SMALL, kickoff=KICKOFF + 90 * day,
+              blocks=[lineup(OTHER, 701, coach={"id": None, "name": "Vítor Matos"}),
+                      lineup(SMALL, 601, coach={"id": 0, "name": "Nobody Named"})])
+    save_operator_by_name(session, "Vitor Matos", "비토르 마투스", KICKOFF)
+    session.flush()
+    assert coaches(MATCH + 4) == ["비토르 마투스", "Nobody Named"]
 
-def test_an_operators_name_committed_meanwhile_is_kept(session):
+
+def test_an_operators_name_committed_meanwhile_is_kept():
     """The write decides: a Wikidata run that began before the operator's name was committed."""
     schema = f"kicktab_test_{uuid4().hex[:12]}"
     admin = create_engine(get_engine().url, poolclass=NullPool)

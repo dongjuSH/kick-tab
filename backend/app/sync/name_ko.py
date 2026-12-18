@@ -25,6 +25,7 @@ from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.config import settings
+from app.models.fixture import Fixture
 from app.models.name_ko import PlayerName, PlayerNameBatch
 from app.providers.api_football import ApiFootballError
 from app.providers.gemini_batch import (
@@ -33,7 +34,15 @@ from app.providers.gemini_batch import (
     GeminiBatches,
     state_of,
 )
-from app.services.match_detail import fill_event_ids
+from app.services.coach_names import (
+    checked_coach_answers,
+    coach_name_by_name,
+    coach_prompt,
+    name_key,
+    save_ai_coach,
+    stored_coaches,
+)
+from app.services.match_detail import fill_event_ids, idless_coach_id
 from app.services.name_ko import (
     _HANGUL,
     AI_MODEL,
@@ -279,6 +288,8 @@ BATCH_PREFIX = "kicktab-names"
 
 
 def _prompt(chunk: list[dict], kind: str) -> str:
+    if kind == "coach":
+        return coach_prompt(chunk)
     return team_prompt(chunk) if kind == "team" else ai_prompt(chunk)
 
 
@@ -291,7 +302,7 @@ def _ai_request(chunk: list[dict], tier: int, key: str,
         config=types.GenerateContentConfig(
             response_mime_type="application/json",
             response_json_schema=(TeamAnswer if kind == "team"
-                                  else AiAnswer).model_json_schema(),
+                                  else AiAnswer).model_json_schema(),  # coaches: AiAnswer
             temperature=0.2,
             max_output_tokens=MAX_OUTPUT_TOKENS,
             thinking_config=types.ThinkingConfig(
@@ -590,8 +601,19 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
         targets = [p for p in ai_targets(session) if p["id"] in approved]
     if not monthly:
         ctx.recorded["approved"] = len(approved)
-    chunks = [targets[i : i + AI_BATCH] for i in range(0, len(targets), AI_BATCH)]
-    bounds = [request_bounds(c, kind) for c in chunks]
+    parts = [(kind, targets[i : i + AI_BATCH]) for i in range(0, len(targets), AI_BATCH)]
+    if monthly:
+        coaches = coach_targets(session)
+        ctx.recorded["coaches"] = len(coaches)
+        if len(coaches) > DAILY_MAX_COACHES:
+            ctx.recorded["coaches_skipped"] = (
+                f"{len(coaches)} coaches exceed DAILY_MAX_COACHES ({DAILY_MAX_COACHES})")
+            coaches = []
+        parts += [("coach", coaches[i : i + AI_BATCH])
+                  for i in range(0, len(coaches), AI_BATCH)]
+    chunks = [c for _, c in parts]
+    kinds = [k for k, _ in parts]
+    bounds = [request_bounds(c, k) for k, c in parts]
     expected = sum(b[0] for b in bounds)
     reserved = _usd_up(sum(_usd_up(b[1]) for b in bounds))
     spent = round_spent(session, tier, since)
@@ -611,18 +633,19 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
     keys = [f"{display_name}:{i}" for i in range(len(chunks))]
     row = PlayerNameBatch(
         display_name=display_name, round=tier, state="submitting",
-        requests=[{"key": k, "kind": kind, "ids": [p["id"] for p in c],
+        requests=[{"key": k, "kind": kd, "ids": [p["id"] for p in c],
                    "reserved_usd": _usd_up(b[1]),
-                   # team names live outside `players` (transfer clubs): kept for saving
-                   **({"names": {str(p["id"]): p["name"] for p in c}} if kind == "team"
-                      else {})}
-                  for k, c, b in zip(keys, chunks, bounds, strict=True)],
+                   # team and coach names live outside `players`: kept for saving
+                   **({"names": {str(p["id"]): p["name"] for p in c}}
+                      if kd in ("team", "coach") else {})}
+                  for k, kd, c, b in zip(keys, kinds, chunks, bounds, strict=True)],
         players=len(targets), expected_usd=round(expected, 4), reserved_usd=reserved,
     )
     session.add(row)
     session.commit()  # the intent is kept before anything is sent
     ctx.recorded["display_name"] = display_name
-    requests = [_ai_request(c, tier, k, kind) for c, k in zip(chunks, keys, strict=True)]
+    requests = [_ai_request(c, tier, k, kd)
+                for c, k, kd in zip(chunks, keys, kinds, strict=True)]
     ctx.guard()
     ctx.other_api_requests += len(requests)
     job = client.create(AI_MODEL, requests, display_name)
@@ -716,6 +739,18 @@ def settle_batch(session, row: PlayerNameBatch, job, state: str) -> dict:
         except (ValueError, ValidationError):
             out["refused"] += 1
             out["missing"] += len(ids)
+            continue
+        if req.get("kind") == "coach":
+            usable = checked_coach_answers(ids, answer)
+            out["missing"] += len(ids) - len(usable)
+            names = {int(k): v for k, v in req["names"].items()}
+            for coach_id, answer_item in usable.items():
+                if coach_id not in names:
+                    out["missing"] += 1
+                    continue
+                if save_ai_coach(session, coach_id if coach_id > 0 else None, names[coach_id],
+                                 answer_item, row.round, now):
+                    out["coaches_inserted"] = out.get("coaches_inserted", 0) + 1
             continue
         usable = (checked_team_answers if team else checked_answers)(ids, answer)
         out["missing"] += len(ids) - len(usable)
@@ -873,6 +908,43 @@ DAILY_MATCH_DATES = 400
 DAILY_MONTHLY_USD = 2.0
 # More new players than this in one day means old players leaked in: nothing is sent.
 DAILY_MAX_PLAYERS = 300
+
+
+# New coaches a day above this look like a backlog, not the daily flow (2026-12-18: 3 to 68 a
+# week first seen in the last two months): the coaches are left out, the players still go.
+DAILY_MAX_COACHES = 100
+
+
+def coach_targets(session) -> list[dict]:
+    """Coaches shown without a Korean name, for the monthly round (2026-12-18): by provider id
+    (lineups and team pages, `stored_coaches`), and coaches the provider gives without an id
+    that no nearby lineup, stored name or name kept by name covers — asked with a negative id
+    local to the request and saved by name."""
+    targets = [{"id": c.coach_id, "name": c.name, "teams": c.teams}
+               for c in stored_coaches(session)]
+    rows = session.execute(text("""
+        SELECT f.id, (b.value -> 'team' ->> 'id')::int, b.value -> 'coach' ->> 'name',
+               b.value -> 'team' ->> 'name'
+        FROM fixture_details d JOIN fixtures f ON f.id = d.fixture_id
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) b
+        WHERE coalesce(b.value -> 'coach' ->> 'id', '') !~ '^[1-9][0-9]{0,8}$'
+          AND coalesce(b.value -> 'coach' ->> 'name', '') <> ''
+          AND b.value -> 'team' ->> 'id' ~ '^[1-9][0-9]{0,8}$'
+        ORDER BY f.kickoff_at DESC, f.id
+    """)).all()
+    seen: set[str] = set()
+    for fixture_id, team_id, name, team in rows:
+        key = name_key(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        fixture = session.get(Fixture, fixture_id)
+        if (fixture is None or idless_coach_id(session, fixture, team_id, name) is not None
+                or coach_name_by_name(session, name) is not None):
+            continue
+        targets.append({"id": -(len(seen)), "name": name, "teams": [team] if team else []})
+    return targets
 
 
 def daily_targets(session, now: datetime) -> list[dict]:

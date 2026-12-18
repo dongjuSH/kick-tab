@@ -5,6 +5,7 @@ from app.models.feedback import Feedback
 from app.models.fixture import Fixture
 from app.models.image_asset import ImageAsset
 from app.models.lineup_records import (
+    CoachNameByName,
     CoachNameKo,
     LineupRecordDay,
     LineupTeamStat,
@@ -68,6 +69,7 @@ __all__ = [
     "TermsAgreement",
     "User",
     "ClosingNotice",
+    "CoachNameByName",
     "CoachNameKo",
     "Competition",
     "CompetitionSeason",

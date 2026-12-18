@@ -1,17 +1,32 @@
-"""Korean coach names by provider coach id (04 lineup stage 2, 2026-12-17), shared by the match
-detail and the team page. Only names the user confirmed are stored and shown; a coach without
-one keeps the provider's name. Order of trust: operator > confirmed Wikidata item > original.
+"""Korean coach names (04 lineup stage 2, 2026-12-17), shared by the match detail and the team
+page. By provider coach id (`coach_names_ko`), and by provider name for coaches the provider
+gives without an id (`coach_names_by_name`, 0035). A coach without one keeps the provider's
+name. Order of trust: operator > confirmed Wikidata item > AI > original. AI names come from
+the daily Gemini run (`app.sync.name_ko`, 2026-12-18) and never replace a stored row.
 """
 
+import json
+import re
+import unicodedata
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
-from app.models.lineup_records import CoachNameKo
+from app.models.lineup_records import CoachNameByName, CoachNameKo
+from app.services.name_ko import (
+    AI_MODEL,
+    MAX_NAME_CHARS,
+    MAX_NAME_WORDS,
+    PROMPT_VERSION,
+    AiAnswer,
+    AiName,
+    korean_label,
+)
 
 
 def coach_names_ko(session: Session, ids: Iterable[int | None]) -> dict[int, str]:
@@ -25,6 +40,68 @@ def coach_names_ko(session: Session, ids: Iterable[int | None]) -> dict[int, str
             )
         ).all()
     )
+
+
+def name_words(name: str) -> list[str]:
+    """Latin words of a provider name, accents and case ignored ('René' -> 'rene')."""
+    plain = "".join(
+        c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c)
+    )
+    return re.findall(r"[a-z]+", plain)
+
+
+def name_key(name: str) -> str:
+    """Key of `coach_names_by_name`: the words of the name joined by one space."""
+    return " ".join(name_words(name))
+
+
+def coach_name_by_name(session: Session, name: str | None) -> str | None:
+    key = name_key(name or "")
+    if not key:
+        return None
+    return session.scalar(
+        select(CoachNameByName.name_ko).where(CoachNameByName.name_key == key)
+    )
+
+
+@dataclass
+class Coach:
+    coach_id: int
+    name: str
+    teams: list[str] = field(default_factory=list)
+
+
+def stored_coaches(session: Session) -> list[Coach]:
+    """Every coach of a stored lineup or team page, with the teams they were seen with
+    (latest first), unless a confirmed name is stored already."""
+    rows = session.execute(
+        text("""
+        SELECT (b.value -> 'coach' ->> 'id')::int, b.value -> 'coach' ->> 'name',
+               b.value -> 'team' ->> 'name', f.kickoff_at
+        FROM fixture_details d JOIN fixtures f ON f.id = d.fixture_id
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) b
+        WHERE (b.value -> 'coach' ->> 'id')::int > 0 AND b.value -> 'coach' ->> 'name' <> ''
+        UNION ALL
+        SELECT c.coach_id, c.name, t.name_en, c.synced_at
+        FROM team_coaches c JOIN teams t ON t.id = c.team_id
+        WHERE c.coach_id > 0 AND c.name <> ''
+        ORDER BY 4 DESC
+        """)
+    )
+    done = (
+        set(session.scalars(text("SELECT coach_id FROM coach_names_ko")))
+        if session.scalar(text("SELECT to_regclass('coach_names_ko')"))
+        else set()
+    )
+    found: dict[int, Coach] = {}
+    for coach_id, name, team, _ in rows:
+        if coach_id in done:
+            continue
+        coach = found.setdefault(coach_id, Coach(coach_id, name))
+        if team and team not in coach.teams:
+            coach.teams.append(team)
+    return list(found.values())
 
 
 @dataclass(frozen=True)
@@ -59,3 +136,96 @@ def save_confirmed(session: Session, coach: ConfirmedCoach, now: datetime) -> bo
         .returning(CoachNameKo.coach_id)
     ).scalar_one_or_none()
     return stored is not None
+
+
+def save_operator_by_name(session: Session, name_en: str, name_ko: str, now: datetime,
+                          evidence: str | None = None) -> None:
+    """The operator's name for a coach the provider gives without an id (replaces AI)."""
+    key = name_key(name_en)
+    if not key or korean_label(name_ko) != name_ko:
+        raise ValueError(f"{name_en!r}: 원문이 비었거나 한글명이 한글이 아닙니다")
+    values = {"name_en": name_en, "name_ko": name_ko, "source": "operator",
+              "evidence": evidence, "confirmed_at": now}
+    session.execute(
+        insert(CoachNameByName).values(name_key=key, **values)
+        .on_conflict_do_update(index_elements=[CoachNameByName.name_key], set_=values)
+    )
+
+
+# ------------------------------------------- AI names for new coaches (2026-12-18)
+
+COACH_RULES = "\n".join((
+    '너는 한국 축구 서비스의 감독 이름 표기 담당이다. 각 감독의 화면 '
+    '표시용 한글 이름을 정한다. teams는 그 감독이 맡은 팀(최근 순)이다.',
+    '규칙:',
+    '1. 한국 축구 중계·주요 언론에서 널리 쓰는 표기를 확실히 알고 '
+    '있으면 그 표기를 쓰고 known_usage=true(예: Pep Guardiola → 펩 과르디올라).',
+    '2. 확실히 모르면 이름의 원어(국적·이름의 언어)를 기준으로 '
+    '국립국어원 외래어 표기법에 맞춰 음역하고 known_usage=false. 국내 표기를 아는 척하지 '
+    '않는다.',
+    "3. 이름이 이니셜이면(예: 'E. Maresca'), teams로 누구인지 확실히 알 때만 "
+    "통용되는 전체 이름을 쓴다(예: Chelsea의 'E. Maresca' → '엔초 마레스카'). "
+    "확실하지 않으면 본명을 추측하지 말고 이니셜은 영어 알파벳 이름으로, 성은 원어 기준으로 "
+    "읽고(예: 'J. Smith' → '제이 스미스') confidence=low.",
+    '4. 한국·일본·중국 감독은 한국에서 쓰는 이름 순서와 표기를 따른다.',
+    '5. 발음 근거가 부족해도 ko=null로 두지 말고 가장 타당한 음역을 쓰고 confidence=low와 '
+    'note로 표시한다.',
+    '6. confidence: high(확실), medium(대체로 맞지만 다른 표기 가능), low(발음 판단이 '
+    '불확실).',
+    '7. ko는 한글과 띄어쓰기만 쓴다.',
+    '8. note는 confidence가 high가 아니거나 다른 통용 표기가 있을 때만 짧게 쓰고, 그 '
+    '밖에는 빈 문자열.',
+    '입력의 id를 그대로 유지해 모두 답한다.',
+))
+
+
+def coach_prompt(coaches: list[dict[str, Any]]) -> str:
+    asked = [{"id": c["id"], "name": c["name"], "teams": c.get("teams", [])[:3]}
+             for c in coaches]
+    return COACH_RULES + "\n\n감독 목록(JSON):\n" + json.dumps(asked, ensure_ascii=False)
+
+
+def checked_coach_answers(asked: Iterable[int], answer: AiAnswer) -> dict[int, AiName]:
+    """Answers for asked ids only, once each, in Hangul and spaces within the name bounds
+    (a duplicated id is dropped entirely: which answer is meant is not known)."""
+    wanted = set(asked)
+    seen: dict[int, list[AiName]] = {}
+    for item in answer.players:
+        seen.setdefault(item.id, []).append(item)
+    usable: dict[int, AiName] = {}
+    for coach_id, items in seen.items():
+        if coach_id not in wanted or len(items) != 1:
+            continue
+        ko = " ".join((items[0].ko or "").split())
+        if (not ko or korean_label(ko) != ko or len(ko) > MAX_NAME_CHARS
+                or len(ko.split()) > MAX_NAME_WORDS):
+            continue
+        usable[coach_id] = items[0].model_copy(update={"ko": ko})
+    return usable
+
+
+def _ai_evidence(item: AiName, tier: int) -> str:
+    note = f", {item.note.strip()}" if item.note.strip() else ""
+    return (f"ai {AI_MODEL} {PROMPT_VERSION} round {tier}, {item.confidence}"
+            f"{', 통용' if item.known_usage else ''}{note}")[:300]
+
+
+def save_ai_coach(session: Session, coach_id: int | None, name_en: str, item: AiName,
+                  tier: int, now: datetime) -> bool:
+    """Store an AI name for a coach still without a row: by id, or by name for a coach the
+    provider gives without one. An existing row (any source) is never replaced."""
+    evidence = _ai_evidence(item, tier)
+    if coach_id is not None:
+        stmt = insert(CoachNameKo).values(
+            coach_id=coach_id, name_en=name_en, name_ko=item.ko, source="ai",
+            evidence=evidence, confirmed_at=now,
+        ).on_conflict_do_nothing(index_elements=[CoachNameKo.coach_id])
+        return session.execute(stmt.returning(CoachNameKo.coach_id)).first() is not None
+    key = name_key(name_en)
+    if not key:
+        return False
+    stmt = insert(CoachNameByName).values(
+        name_key=key, name_en=name_en, name_ko=item.ko, source="ai",
+        evidence=evidence, confirmed_at=now,
+    ).on_conflict_do_nothing(index_elements=[CoachNameByName.name_key])
+    return session.execute(stmt.returning(CoachNameByName.name_key)).first() is not None

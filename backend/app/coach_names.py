@@ -5,6 +5,9 @@
       Reads the stored coaches (read only) and asks Wikidata, free of charge, for football
       managers with a Korean label. Nothing is stored. A candidate that only shares the name
       is marked 이름만 일치; the teams its item names are written next to it.
+  uv run python -m app.coach_names name "<provider name>" "<한글명>"
+      For a coach the provider gives without an id (0035): the operator's name, stored by the
+      provider name (accents and case ignored); replaces an AI name.
   uv run python -m app.coach_names apply <file.csv>
       Stores the rows the user marked `y` in the column 확정. The user may change 한글명: a
       spelling other than the item's label, or a row without an item, is the operator's own and
@@ -27,7 +30,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.db.session import get_engine, get_sessionmaker
-from app.services.coach_names import ConfirmedCoach, save_confirmed
+from app.services.coach_names import (
+    Coach,
+    ConfirmedCoach,
+    save_confirmed,
+    save_operator_by_name,
+    stored_coaches,
+)
 from app.services.name_ko import korean_label
 from app.services.player_photos import (
     NAME_LANGUAGES,
@@ -65,13 +74,6 @@ _LANGUAGES = ", ".join(f'"{lang}"' for lang in NAME_LANGUAGES)
 
 
 @dataclass
-class Coach:
-    coach_id: int
-    name: str
-    teams: list[str] = field(default_factory=list)
-
-
-@dataclass
 class Manager:
     qid: str
     label: str = ""
@@ -79,39 +81,6 @@ class Manager:
     born: str = ""
     # club item -> its names
     clubs: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
-
-
-def stored_coaches(session: Session) -> list[Coach]:
-    """Every coach of a stored lineup or team page, with the teams they were seen with
-    (latest first), unless a confirmed name is stored already."""
-    rows = session.execute(
-        text("""
-        SELECT (b.value -> 'coach' ->> 'id')::int, b.value -> 'coach' ->> 'name',
-               b.value -> 'team' ->> 'name', f.kickoff_at
-        FROM fixture_details d JOIN fixtures f ON f.id = d.fixture_id
-        CROSS JOIN LATERAL jsonb_array_elements(
-            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) b
-        WHERE (b.value -> 'coach' ->> 'id')::int > 0 AND b.value -> 'coach' ->> 'name' <> ''
-        UNION ALL
-        SELECT c.coach_id, c.name, t.name_en, c.synced_at
-        FROM team_coaches c JOIN teams t ON t.id = c.team_id
-        WHERE c.coach_id > 0 AND c.name <> ''
-        ORDER BY 4 DESC
-        """)
-    )
-    done = (
-        set(session.scalars(text("SELECT coach_id FROM coach_names_ko")))
-        if session.scalar(text("SELECT to_regclass('coach_names_ko')"))
-        else set()
-    )
-    found: dict[int, Coach] = {}
-    for coach_id, name, team, _ in rows:
-        if coach_id in done:
-            continue
-        coach = found.setdefault(coach_id, Coach(coach_id, name))
-        if team and team not in coach.teams:
-            coach.teams.append(team)
-    return list(found.values())
 
 
 def _rows(data: Mapping[str, Any]) -> Iterable[dict[str, str]]:
@@ -309,13 +278,27 @@ def _apply(path: Path) -> None:
     print(f"{sum(saved)} stored, {saved.count(False)} kept (operator's spelling)")
 
 
+def _name(name_en: str, name_ko: str) -> None:
+    with get_sessionmaker()() as session:
+        save_operator_by_name(session, name_en.strip(), name_ko.strip(), datetime.now(UTC),
+                              evidence="운영자 지정")
+        session.commit()
+    print(f"stored by name: {name_en} -> {name_ko}")
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="app.coach_names")
-    parser.add_argument("command", choices=("candidates", "apply"))
-    parser.add_argument("file", type=Path)
+    parser.add_argument("command", choices=("candidates", "apply", "name"))
+    parser.add_argument("file", help="CSV file, or for `name` the provider name")
+    parser.add_argument("name_ko", nargs="?", help="`name` only: the Korean name")
     args = parser.parse_args(argv)
     try:
-        {"candidates": _candidates, "apply": _apply}[args.command](args.file)
+        if args.command == "name":
+            if not args.name_ko:
+                raise ValueError("name takes the provider name and the Korean name")
+            _name(args.file, args.name_ko)
+        else:
+            {"candidates": _candidates, "apply": _apply}[args.command](Path(args.file))
     except ValueError as exc:
         sys.exit(str(exc))
 
