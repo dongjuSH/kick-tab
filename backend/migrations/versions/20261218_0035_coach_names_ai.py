@@ -20,9 +20,11 @@ depends_on: str | Sequence[str] | None = None
 
 
 def upgrade() -> None:
-    op.drop_constraint("ck_coach_names_ko_source_allowed", "coach_names_ko", type_="check")
-    op.create_check_constraint(
-        "source_allowed", "coach_names_ko", "source IN ('operator', 'wikidata', 'ai')"
+    # Raw SQL: the naming convention would prefix the full constraint name a second time.
+    op.execute("ALTER TABLE coach_names_ko DROP CONSTRAINT ck_coach_names_ko_source_allowed")
+    op.execute(
+        "ALTER TABLE coach_names_ko ADD CONSTRAINT ck_coach_names_ko_source_allowed"
+        " CHECK (source IN ('operator', 'wikidata', 'ai'))"
     )
     op.create_table(
         "coach_names_by_name",
@@ -45,7 +47,8 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("coach_names_by_name")
     op.execute("DELETE FROM coach_names_ko WHERE source = 'ai'")
-    op.drop_constraint("ck_coach_names_ko_source_allowed", "coach_names_ko", type_="check")
-    op.create_check_constraint(
-        "source_allowed", "coach_names_ko", "source IN ('operator', 'wikidata')"
+    op.execute("ALTER TABLE coach_names_ko DROP CONSTRAINT ck_coach_names_ko_source_allowed")
+    op.execute(
+        "ALTER TABLE coach_names_ko ADD CONSTRAINT ck_coach_names_ko_source_allowed"
+        " CHECK (source IN ('operator', 'wikidata'))"
     )
