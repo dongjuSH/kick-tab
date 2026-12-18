@@ -117,7 +117,10 @@ def add_match(session, fixture_id, home, away, *, blocks, kickoff=KICKOFF, statu
 
 
 def _seed(session):
+    # Rolled back: this week's TOP 5 rows point at real fixtures of the season.
+    session.execute(text("DELETE FROM weekly_top_matches"))
     session.execute(delete(Fixture).where(Fixture.season == SEASON))
+    session.execute(delete(CoachNameKo))  # rolled back; the shared DB holds real names
     for order, seed in enumerate(COMPETITIONS):
         if seed.id in (*LEAGUE_IDS, CUP) and session.get(Competition, seed.id) is None:
             session.add(
@@ -451,7 +454,8 @@ def test_the_switch_stops_scheduled_runs_only(session, monkeypatch):
     monkeypatch.setattr(settings, "lineup_records_enabled", True)
     assert job._precheck(session, {}) is True
     day = session.scalar(text("SELECT (clock_timestamp() AT TIME ZONE 'UTC')::date"))
-    session.add(LineupRecordDay(day=day, used=settings.lineup_records_daily_limit))
+    # Rolled back; the scheduled runs may already have a row for today.
+    session.merge(LineupRecordDay(day=day, used=settings.lineup_records_daily_limit))
     session.flush()
     assert job._precheck(session, {}) is False
 
@@ -670,6 +674,41 @@ def test_coach_names_need_a_confirmation_and_the_operator_wins(session, client):
     session.flush()
     assert coach_names_ko(session, [7, 0, None]) == {7: "마 코치"}
     assert count(session, CoachNameKo) == 1
+
+
+def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(session, client):
+    day = timedelta(days=1)
+    add_match(session, MATCH + 1, BIG, OTHER, kickoff=KICKOFF - 4 * day,
+              blocks=[lineup(BIG, 501, coach={"id": 7, "name": "M. Coach"}),
+                      lineup(OTHER, 701, coach={"id": 0, "name": "René Wägner"})])
+    add_match(session, MATCH + 2, OTHER, SMALL, kickoff=KICKOFF + 30 * day,
+              blocks=[lineup(OTHER, 701, coach={"id": 9, "name": "S. Far"}),
+                      lineup(SMALL, 601, coach={"id": 8, "name": "Late Coach"})])
+    session.execute(delete(FixtureDetail).where(FixtureDetail.fixture_id == MATCH))
+    session.add(FixtureDetail(
+        fixture_id=MATCH, players=[], fetched_at=KICKOFF, fetched_status="finished",
+        lineups=[lineup(BIG, 501, coach={"id": 0, "name": None}), lineup(SMALL, 601)],
+    ))
+    session.flush()
+    for coach in (ConfirmedCoach(7, "M. Coach", "엠 코치", "operator"),
+                  ConfirmedCoach(5, "Rene Wagner", "르네 바그너", "operator")):
+        save_confirmed(session, coach, KICKOFF)
+    session.flush()
+
+    def coaches(fixture):
+        data = client.get(f"/api/v1/fixtures/{fixture}/detail").json()["data"]["lineups"]["data"]
+        return [x["coach"] for x in data]
+
+    # BIG had coach 7 four days earlier; SMALL's only other lineup is 30 days later: too far.
+    assert coaches(MATCH) == ["엠 코치", None]
+    # A name without an id: the stored name with the same first and last word, accents ignored.
+    assert coaches(MATCH + 1) == ["엠 코치", "르네 바그너"]
+    # Different coaches just before and just after: nobody is guessed.
+    add_match(session, MATCH + 3, SMALL, BIG, kickoff=KICKOFF + 2 * day,
+              blocks=[lineup(BIG, 501, coach={"id": 6, "name": "New Coach"})])
+    assert coaches(MATCH) == [None, None]
+    stored = session.get(FixtureDetail, MATCH).lineups[0]["coach"]
+    assert stored == {"id": 0, "name": None}  # the stored record is not changed
 
 
 def test_an_operators_name_committed_meanwhile_is_kept(session):
