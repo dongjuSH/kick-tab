@@ -25,7 +25,6 @@ from app.services.name_ko import (
     PROMPT_VERSION,
     AiAnswer,
     AiName,
-    korean_label,
 )
 
 
@@ -42,12 +41,57 @@ def coach_names_ko(session: Session, ids: Iterable[int | None]) -> dict[int, str
     )
 
 
+# Rank of a stored name's source: a lower one wins between the names of one coach.
+SOURCE_RANK = {"operator": 0, "wikidata": 1, "ai": 2}
+# A display name: Hangul syllables in words separated by one space, nothing else (Codex N1
+# 2026-12-18: 'korean_label' passes any text holding one syllable).
+_HANGUL_NAME = re.compile(r"[가-힣]+(?: [가-힣]+)*")
+
+
+def hangul_name(value: str | None) -> str | None:
+    """The name with its spaces tidied when it is Hangul syllables and spaces only, else None."""
+    tidy = " ".join((value or "").split())
+    return tidy if _HANGUL_NAME.fullmatch(tidy) else None
+
+
+def coach_rows(session: Session, ids: Iterable[int | None]) -> dict[int, tuple[str, str]]:
+    """id -> (Korean name, source)."""
+    wanted = sorted({i for i in ids if i is not None and i > 0})
+    if not wanted:
+        return {}
+    return {
+        coach_id: (name_ko, source)
+        for coach_id, name_ko, source in session.execute(
+            select(CoachNameKo.coach_id, CoachNameKo.name_ko, CoachNameKo.source).where(
+                CoachNameKo.coach_id.in_(wanted)
+            )
+        )
+    }
+
+
 def name_words(name: str) -> list[str]:
-    """Latin words of a provider name, accents and case ignored ('René' -> 'rene')."""
+    """Letter words of a provider name in any script, accents and case ignored ('René' ->
+    'rene', 'Иван' -> 'иван'); digits and signs split words and are dropped."""
     plain = "".join(
         c for c in unicodedata.normalize("NFKD", name.casefold()) if not unicodedata.combining(c)
     )
-    return re.findall(r"[a-z]+", plain)
+    return re.findall(r"[^\W\d_]+", plain)
+
+
+def same_coach_name(a: str | None, b: str | None) -> bool:
+    """Whether two provider spellings name the same person: the same words, or the same first
+    and last word, or an initial standing for the other's first word ('J. Smith' = 'John
+    Smith'). A surname alone never does ('Alex Smith' is not 'John Smith', Codex N3)."""
+    x, y = name_words(a or ""), name_words(b or "")
+    if not x or not y:
+        return False
+    if x == y:
+        return True
+    if len(x) < 2 or len(y) < 2 or x[-1] != y[-1]:
+        return False
+    if x[0] == y[0]:
+        return True
+    return (len(x[0]) == 1 and y[0].startswith(x[0])) or (len(y[0]) == 1 and x[0].startswith(y[0]))
 
 
 def name_key(name: str) -> str:
@@ -55,13 +99,28 @@ def name_key(name: str) -> str:
     return " ".join(name_words(name))
 
 
-def coach_name_by_name(session: Session, name: str | None) -> str | None:
+def coach_name_by_name(session: Session, name: str | None) -> tuple[str, str] | None:
+    """(Korean name, source) kept for a provider name given without an id."""
     key = name_key(name or "")
     if not key:
         return None
-    return session.scalar(
-        select(CoachNameByName.name_ko).where(CoachNameByName.name_key == key)
-    )
+    row = session.execute(
+        select(CoachNameByName.name_ko, CoachNameByName.source).where(
+            CoachNameByName.name_key == key
+        )
+    ).first()
+    return (row[0], row[1]) if row else None
+
+
+def shown_coach_name(
+    by_id: tuple[str, str] | None, by_name: tuple[str, str] | None
+) -> str | None:
+    """The Korean name to show of the names one coach has: operator > wikidata > ai, the
+    name kept by id on a tie (Codex N3: an operator's name by name beats an AI name by id)."""
+    found = [n for n in (by_id, by_name) if n is not None]
+    if not found:
+        return None
+    return min(found, key=lambda n: SOURCE_RANK.get(n[1], 9))[0]
 
 
 @dataclass
@@ -142,8 +201,10 @@ def save_operator_by_name(session: Session, name_en: str, name_ko: str, now: dat
                           evidence: str | None = None) -> None:
     """The operator's name for a coach the provider gives without an id (replaces AI)."""
     key = name_key(name_en)
-    if not key or korean_label(name_ko) != name_ko:
-        raise ValueError(f"{name_en!r}: 원문이 비었거나 한글명이 한글이 아닙니다")
+    ko = hangul_name(name_ko)
+    if not key or ko is None or len(ko) > MAX_NAME_CHARS or len(ko.split()) > MAX_NAME_WORDS:
+        raise ValueError(f"{name_en!r}: 원문이 비었거나 한글명이 한글·띄어쓰기만의 이름이 아닙니다")
+    name_ko = ko
     values = {"name_en": name_en, "name_ko": name_ko, "source": "operator",
               "evidence": evidence, "confirmed_at": now}
     session.execute(
@@ -196,9 +257,8 @@ def checked_coach_answers(asked: Iterable[int], answer: AiAnswer) -> dict[int, A
     for coach_id, items in seen.items():
         if coach_id not in wanted or len(items) != 1:
             continue
-        ko = " ".join((items[0].ko or "").split())
-        if (not ko or korean_label(ko) != ko or len(ko) > MAX_NAME_CHARS
-                or len(ko.split()) > MAX_NAME_WORDS):
+        ko = hangul_name(items[0].ko)
+        if ko is None or len(ko) > MAX_NAME_CHARS or len(ko.split()) > MAX_NAME_WORDS:
             continue
         usable[coach_id] = items[0].model_copy(update={"ko": ko})
     return usable

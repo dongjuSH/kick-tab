@@ -42,7 +42,7 @@ from app.services.coach_names import (
     save_ai_coach,
     stored_coaches,
 )
-from app.services.match_detail import fill_event_ids, idless_coach_id
+from app.services.match_detail import fill_event_ids, idless_coach_id, stored_coach_words
 from app.services.name_ko import (
     _HANGUL,
     AI_MODEL,
@@ -917,9 +917,10 @@ DAILY_MAX_COACHES = 100
 
 def coach_targets(session) -> list[dict]:
     """Coaches shown without a Korean name, for the monthly round (2026-12-18): by provider id
-    (lineups and team pages, `stored_coaches`), and coaches the provider gives without an id
-    that no nearby lineup, stored name or name kept by name covers — asked with a negative id
-    local to the request and saved by name."""
+    (lineups and team pages, `stored_coaches`), and coaches lineups name without an id that
+    no nearby lineup, stored name or name kept by name covers — asked with a negative id local
+    to the request and saved by name. Each lineup is judged first, then the names left are
+    deduplicated (Codex N4: a name resolved in one match may stay open in another)."""
     targets = [{"id": c.coach_id, "name": c.name, "teams": c.teams}
                for c in stored_coaches(session)]
     rows = session.execute(text("""
@@ -933,17 +934,22 @@ def coach_targets(session) -> list[dict]:
           AND b.value -> 'team' ->> 'id' ~ '^[1-9][0-9]{0,8}$'
         ORDER BY f.kickoff_at DESC, f.id
     """)).all()
-    seen: set[str] = set()
+    stored = stored_coach_words(session)
+    open_names: dict[str, dict] = {}
     for fixture_id, team_id, name, team in rows:
         key = name_key(name)
-        if not key or key in seen:
+        if not key:
             continue
-        seen.add(key)
+        if coach_name_by_name(session, name) is not None:
+            continue
         fixture = session.get(Fixture, fixture_id)
-        if (fixture is None or idless_coach_id(session, fixture, team_id, name) is not None
-                or coach_name_by_name(session, name) is not None):
+        if fixture is None or idless_coach_id(session, fixture, team_id, name, stored) is not None:
             continue
-        targets.append({"id": -(len(seen)), "name": name, "teams": [team] if team else []})
+        found = open_names.setdefault(key, {"name": name, "teams": []})
+        if team and team not in found["teams"]:
+            found["teams"].append(team)
+    targets += [{"id": -n, "name": c["name"], "teams": c["teams"]}
+                for n, c in enumerate(open_names.values(), start=1)]
     return targets
 
 

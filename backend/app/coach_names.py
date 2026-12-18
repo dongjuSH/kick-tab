@@ -33,6 +33,7 @@ from app.db.session import get_engine, get_sessionmaker
 from app.services.coach_names import (
     Coach,
     ConfirmedCoach,
+    hangul_name,
     save_confirmed,
     save_operator_by_name,
     stored_coaches,
@@ -230,8 +231,8 @@ def confirmed_rows(rows: Iterable[Mapping[str, str]]) -> list[ConfirmedCoach]:
         if (row.get("확정") or "").strip().casefold() != "y":
             continue
         coach_id, name_ko = int(row["coach_id"]), (row.get("한글명") or "").strip()
-        if coach_id <= 0 or korean_label(name_ko) != name_ko:
-            raise ValueError(f"{coach_id}: 한글명이 비었거나 한글이 아닙니다")
+        if coach_id <= 0 or hangul_name(name_ko) != name_ko:
+            raise ValueError(f"{coach_id}: 한글명이 비었거나 한글·띄어쓰기만의 이름이 아닙니다")
         if coach_id in found:
             raise ValueError(f"{coach_id}: 확정이 두 줄입니다")
         qid = (row.get("위키데이터") or "").strip() or None

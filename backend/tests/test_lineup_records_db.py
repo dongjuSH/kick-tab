@@ -685,6 +685,9 @@ def test_coach_names_need_a_confirmation_and_the_operator_wins(session, client):
 
 
 def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(session, client):
+    from app.services.coach_names import save_ai_coach
+    from app.services.name_ko import AiName
+
     day = timedelta(days=1)
     add_match(session, MATCH + 1, BIG, OTHER, kickoff=KICKOFF - 4 * day,
               blocks=[lineup(BIG, 501, coach={"id": 7, "name": "M. Coach"}),
@@ -707,24 +710,46 @@ def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(
         data = client.get(f"/api/v1/fixtures/{fixture}/detail").json()["data"]["lineups"]["data"]
         return [x["coach"] for x in data]
 
-    # BIG had coach 7 four days earlier; SMALL's only other lineup is 30 days later: too far.
-    assert coaches(MATCH) == ["엠 코치", None]
+    # No name and no id: the provider gave no coach, nothing is borrowed (Codex N2).
+    assert coaches(MATCH) == [None, None]
     # A name without an id: the stored name with the same first and last word, accents ignored.
     assert coaches(MATCH + 1) == ["엠 코치", "르네 바그너"]
-    # Different coaches just before and just after: nobody is guessed.
-    add_match(session, MATCH + 3, SMALL, BIG, kickoff=KICKOFF + 2 * day,
-              blocks=[lineup(BIG, 501, coach={"id": 6, "name": "New Coach"})])
-    assert coaches(MATCH) == [None, None]
     stored = session.get(FixtureDetail, MATCH).lineups[0]["coach"]
     assert stored == {"id": 0, "name": None}  # the stored record is not changed
 
-    # A name no id is known for: the Korean name kept by name (operator > AI), else the name.
+    # A nearby lineup lends its id only to the same person, never by surname alone (N3).
+    session.execute(delete(FixtureDetail).where(FixtureDetail.fixture_id == MATCH))
+    session.add(FixtureDetail(
+        fixture_id=MATCH, players=[], fetched_at=KICKOFF, fetched_status="finished",
+        lineups=[lineup(BIG, 501, coach={"id": None, "name": "Mark Coach"}),
+                 lineup(SMALL, 601, coach={"id": None, "name": "Alex Late"})],
+    ))
+    add_match(session, MATCH + 3, SMALL, BIG, kickoff=KICKOFF + 2 * day,
+              blocks=[lineup(SMALL, 601, coach={"id": 8, "name": "John Late"})])
+    session.flush()
+    save_confirmed(session, ConfirmedCoach(8, "John Late", "존 레이트", "operator"), KICKOFF)
+    session.flush()
+    assert coaches(MATCH) == ["엠 코치", "Alex Late"]  # 'M. Coach' = 'Mark Coach'
+
+    # The names one coach has: operator > wikidata > ai, the name by id on a tie (N3).
+    item = AiName(id=11, ko="에이아이 바그너", confidence="high", known_usage=False, note="")
+    save_ai_coach(session, 11, "Vitor Matos", item, 4, KICKOFF)
     add_match(session, MATCH + 4, OTHER, SMALL, kickoff=KICKOFF + 90 * day,
               blocks=[lineup(OTHER, 701, coach={"id": None, "name": "Vítor Matos"}),
                       lineup(SMALL, 601, coach={"id": 0, "name": "Nobody Named"})])
+    session.flush()
+    assert coaches(MATCH + 4) == ["에이아이 바그너", "Nobody Named"]  # AI by id only
     save_operator_by_name(session, "Vitor Matos", "비토르 마투스", KICKOFF)
     session.flush()
+    assert coaches(MATCH + 4) == ["비토르 마투스", "Nobody Named"]  # operator by name wins
+    # An id with no Korean name: the name kept by name is shown.
+    session.execute(delete(CoachNameKo).where(CoachNameKo.coach_id == 11))
+    session.flush()
     assert coaches(MATCH + 4) == ["비토르 마투스", "Nobody Named"]
+    # A lineup that gives the id keeps the name by id only.
+    add_match(session, MATCH + 5, OTHER, SMALL, kickoff=KICKOFF + 120 * day,
+              blocks=[lineup(OTHER, 701, coach={"id": 12, "name": "Vitor Matos"})])
+    assert coaches(MATCH + 5)[0] == "Vitor Matos"
 
 
 def test_an_operators_name_committed_meanwhile_is_kept():

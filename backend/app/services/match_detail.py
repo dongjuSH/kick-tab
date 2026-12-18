@@ -15,6 +15,7 @@ import logging
 import re
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from html import unescape
 from typing import Any
@@ -44,7 +45,13 @@ from app.schemas.match_detail import (
     StatRow,
     TeamLineup,
 )
-from app.services.coach_names import coach_name_by_name, coach_names_ko, name_words
+from app.services.coach_names import (
+    coach_name_by_name,
+    coach_rows,
+    name_words,
+    same_coach_name,
+    shown_coach_name,
+)
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
 from app.services.lineup_facts import provider_id, with_match_facts
@@ -605,24 +612,17 @@ def recent_colors(session: Session, fixture: Fixture, side: Side) -> KitColors |
 NEARBY_COACH_DAYS = 14
 
 
-def _surname(name: str) -> str:
-    words = name_words(name)
-    return words[-1] if words else ""
-
-
 def nearby_coach(
-    session: Session, fixture: Fixture, team_id: int, name: str | None
+    session: Session, fixture: Fixture, team_id: int, name: str
 ) -> tuple[int, str] | None:
-    """(id, name) of the coach in the same team's nearest other stored lineup, for a lineup
-    without the coach's id. With a name given, only a coach of the same surname. Without one,
-    nobody when the nearest lineups before and after show different coaches (a change between
-    them). Read only."""
-    if fixture.kickoff_at is None:
+    """(id, name) of the coach of the same person (`same_coach_name`: never by surname alone)
+    in the same team's nearest other stored lineup, for a lineup that names the coach without
+    an id. Read only."""
+    if fixture.kickoff_at is None or not name:
         return None
     rows = session.execute(
         text("""
-        SELECT (b.value -> 'coach' ->> 'id')::int, b.value -> 'coach' ->> 'name',
-               f.kickoff_at < :kickoff
+        SELECT (b.value -> 'coach' ->> 'id')::int, b.value -> 'coach' ->> 'name'
         FROM fixtures f
         JOIN fixture_details d ON d.fixture_id = f.id
         CROSS JOIN LATERAL jsonb_array_elements(
@@ -640,18 +640,20 @@ def nearby_coach(
         {"fixture": fixture.id, "team": team_id, "kickoff": fixture.kickoff_at,
          "days": NEARBY_COACH_DAYS},
     ).all()
-    if name:
-        wanted = _surname(name)
-        same = [(cid, cname) for cid, cname, _ in rows if wanted and _surname(cname) == wanted]
-        return same[0] if same else None
-    before = next(((cid, cname) for cid, cname, early in rows if early), None)
-    after = next(((cid, cname) for cid, cname, early in rows if not early), None)
-    if before and after and before[0] != after[0]:
-        return None
-    return (rows[0][0], rows[0][1]) if rows else None
+    return next(((cid, cname) for cid, cname in rows if same_coach_name(name, cname)), None)
 
 
-def coach_id_by_name(session: Session, name: str) -> int | None:
+def stored_coach_words(session: Session) -> list[tuple[int, list[str]]]:
+    """(id, words of the provider name) of every Korean name kept by id, read once per run."""
+    return [
+        (coach_id, name_words(stored))
+        for coach_id, stored in session.execute(select(CoachNameKo.coach_id, CoachNameKo.name_en))
+    ]
+
+
+def coach_id_by_name(
+    session: Session, name: str, stored: list[tuple[int, list[str]]] | None = None
+) -> int | None:
     """The coach id of a stored Korean name for a lineup that gives only the coach's name (some
     teams' lineups never carry the id): the provider name with the same first and last word,
     accents ignored ('René Wagner' = 'Rene Wagner', 'Jens Berthel Askou' = 'Jens Askou'), when
@@ -659,47 +661,69 @@ def coach_id_by_name(session: Session, name: str) -> int | None:
     words = name_words(name)
     if len(words) < 2:
         return None
+    if stored is None:
+        stored = stored_coach_words(session)
     ids = {
         coach_id
-        for coach_id, stored in session.execute(select(CoachNameKo.coach_id, CoachNameKo.name_en))
-        if (w := name_words(stored)) and len(w) >= 2 and (w[0], w[-1]) == (words[0], words[-1])
+        for coach_id, w in stored
+        if len(w) >= 2 and (w[0], w[-1]) == (words[0], words[-1])
     }
     return ids.pop() if len(ids) == 1 else None
 
 
 def idless_coach_id(
-    session: Session, fixture: Fixture, team_id: int, name: str | None
-) -> tuple[int, str] | None:
-    """(id, name) for a lineup coach given without an id: a nearby lineup of the same team,
-    else (a name given) the stored Korean name's provider name. None: not known by id."""
+    session: Session, fixture: Fixture, team_id: int, name: str | None,
+    stored: list[tuple[int, list[str]]] | None = None,
+) -> int | None:
+    """The id of a lineup coach named without an id: the same person in a nearby lineup of
+    the same team, else the one stored Korean name of that provider name. None: not known by
+    id (and always for a lineup without the coach's name — the provider gave no coach)."""
+    if not name:
+        return None
     if (near := nearby_coach(session, fixture, team_id, name)) is not None:
-        return near
-    if name and (named := coach_id_by_name(session, name)) is not None:
-        return named, name
-    return None
+        return near[0]
+    return coach_id_by_name(session, name, stored)
+
+
+@dataclass(frozen=True)
+class LineupCoach:
+    """A lineup's coach: the id the lineup gave, the id found for a name given without one,
+    and the provider name."""
+
+    given_id: int | None
+    found_id: int | None
+    name: str | None
 
 
 def _coaches(
     session: Session, fixture: Fixture, blocks: list[dict[str, Any]]
-) -> dict[str, tuple[int, str | None]]:
-    """side -> (provider coach id, provider name). The id comes from the lineup, or from
-    `idless_coach_id`; 0 when it stays unknown (the name may still have a Korean name kept
-    by name, `coach_names_by_name`)."""
-    found: dict[str, tuple[int, str | None]] = {}
+) -> dict[str, LineupCoach]:
+    """side -> the lineup's coach. A lineup with neither id nor name has none (shown '-',
+    Codex N2 2026-12-18: the provider gave no coach, nothing is borrowed)."""
+    found: dict[str, LineupCoach] = {}
     for block in blocks:
         team_id = provider_id((block.get("team") or {}).get("id"))
         side = _side(fixture, team_id)
         coach = block.get("coach") or {}
         coach_id, name = provider_id(coach.get("id")), _name(coach.get("name"))
-        if side is None or team_id is None:
+        if side is None or team_id is None or (coach_id is None and not name):
             continue
-        if coach_id is not None:
-            found[side] = (coach_id, name)
-        elif (known := idless_coach_id(session, fixture, team_id, name)) is not None:
-            found[side] = (known[0], name or _name(known[1]))
-        elif name:
-            found[side] = (0, name)
+        found_id = None if coach_id is not None else idless_coach_id(
+            session, fixture, team_id, name)
+        found[side] = LineupCoach(coach_id, found_id, name)
     return found
+
+
+def coach_display(session: Session, coaches: dict[str, LineupCoach]) -> dict[str, str | None]:
+    """side -> the name to show: the best Korean name of the coach (by id, and for a name
+    given without an id also by name; `shown_coach_name`), else the provider name."""
+    by_id = coach_rows(session, [c.given_id or c.found_id for c in coaches.values()])
+    shown: dict[str, str | None] = {}
+    for side, c in coaches.items():
+        cid = c.given_id or c.found_id
+        by_name = coach_name_by_name(session, c.name) if c.given_id is None else None
+        shown[side] = shown_coach_name(by_id.get(cid) if cid else None, by_name) or c.name
+    return shown
 
 
 def _lineups(fixture: Fixture, blocks: list[dict[str, Any]]) -> list[TeamLineup]:
@@ -807,16 +831,13 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
     stats = _statistics(fixture, row.statistics or []) if fetched else []
     lineups = _lineups(fixture, row.lineups or []) if fetched else []
     ratings = _ratings(fixture, row.players or []) if fetched else []
-    coaches = _coaches(session, fixture, row.lineups or []) if lineups else {}
-    coach_ko = coach_names_ko(session, [coach_id for coach_id, _ in coaches.values()])
+    coaches = coach_display(session, _coaches(session, fixture, row.lineups or [])
+                            ) if lineups else {}
     lineups = [
         with_match_facts(
             fixture, t, row.players or [], rows, final=row.fetched_status == fixture.status
         ).model_copy(update={
-            "coach": coach_ko.get(coaches.get(t.side, (0, None))[0])
-            or (coach_name_by_name(session, coaches[t.side][1])
-                if t.side in coaches and coaches[t.side][0] == 0 else None)
-            or t.coach or coaches.get(t.side, (0, None))[1],
+            "coach": coaches.get(t.side) or t.coach,
             "colors": t.colors or recent_colors(session, fixture, t.side),
         })
         for t in lineups

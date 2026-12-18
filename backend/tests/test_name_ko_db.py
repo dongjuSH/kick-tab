@@ -546,9 +546,10 @@ def _daily_players(session, monkeypatch, read_at):
 
 
 def _set_real_jobs_aside(session):
-    """A real daily job still waiting to be collected (shared DB) is not the test's: rolled
+    """The real ledger (shared DB) is not the test's: every test starts from an empty one, so
+    the month's spend, open jobs and unconfirmed gaps are the test's own (Codex N7). Rolled
     back."""
-    session.execute(text("DELETE FROM player_name_batches WHERE state = 'submitted'"))
+    session.execute(text("DELETE FROM player_name_batches"))
 
 
 def _free_lock():
@@ -565,7 +566,6 @@ def test_the_monthly_round_rules_cannot_be_changed_by_parameters(session, monkey
     from app.models.name_ko import PlayerNameBatch
 
     _daily_players(session, monkeypatch, datetime.now(UTC))
-    before = session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count()  # real
     batches = FakeBatches(_answer)
     for extra in ({"max_usd": 50}, {"since": "2020-01-01"}, {"teams": 1}, {"limit": 1}):
         with pytest.raises(ValueError, match="takes no"):
@@ -573,7 +573,7 @@ def test_the_monthly_round_rules_cannot_be_changed_by_parameters(session, monkey
     with pytest.raises(ValueError, match="not submission parameters"):
         _run(session, batches, round=ONE_OFF, players=APPROVED, max_usd=5, since="2020-01-01")
     assert not batches.created
-    assert session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count() == before
+    assert session.query(PlayerNameBatch).filter_by(round=job.DAILY_ROUND).count() == 0
 
 
 def test_the_month_counts_jobs_sent_settled_or_still_open_in_it(session):
@@ -1158,11 +1158,45 @@ def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, mo
         (True, "Arne Newman"), (False, "Vítor Matoss")]
     assert targets[0]["teams"] == ["Home FC"]
 
+    # Codex N4: each lineup is judged before names are merged — 'J. Smith' resolved by a
+    # nearby lineup in the latest match stays open in an older one of another team; a name
+    # in another script keeps its key.
+    from datetime import timedelta
+
+    other_home, other_away = session.execute(text(
+        "SELECT home_team_id, away_team_id FROM fixtures WHERE home_team_id NOT IN"
+        " (SELECT home_team_id FROM fixtures ORDER BY id LIMIT 1) ORDER BY id LIMIT 1")).one()
+    _coach_match(session, COACH_MATCH + 2, NOW + timedelta(days=60),
+                 {"id": None, "name": "J. Smithe"}, {"id": None, "name": "Иван Иванов"})
+    _coach_match(session, COACH_MATCH + 3, NOW + timedelta(days=62),
+                 {"id": 990013, "name": "John Smithe"}, {})
+    save_confirmed(session, ConfirmedCoach(990013, "John Smithe", "존 스미스", "operator"), NOW)
+    from app.models.fixture import Fixture
+    from app.models.match_detail import FixtureDetail
+
+    old = NOW - timedelta(days=200)
+    session.add(Fixture(
+        id=COACH_MATCH + 4, competition_id=39, season=2026, kickoff_at=old,
+        kickoff_date_kst=old.date(), status="finished", finish_type="normal",
+        status_short_raw="FT", home_team_id=other_home, away_team_id=other_away,
+        goals_home=1, goals_away=0, synced_at=old))
+    session.flush()
+    session.add(FixtureDetail(
+        fixture_id=COACH_MATCH + 4, players=[], fetched_at=old, fetched_status="finished",
+        lineups=[{"team": {"id": other_home, "name": "Old FC"},
+                  "coach": {"id": None, "name": "J. Smithe"}}]))
+    session.flush()
+    names = {t["name"]: t["teams"] for t in job.coach_targets(session) if t["id"] < 0}
+    assert names == {"Vítor Matoss": ["Away FC"], "Иван Иванов": ["Away FC"],
+                     "J. Smithe": ["Old FC"]}
+    session.execute(text("DELETE FROM fixture_details WHERE fixture_id >= :f"),
+                    {"f": COACH_MATCH + 2})
+    session.flush()
+
     monkeypatch.setattr(job, "daily_targets", lambda s, n: [])
     monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
     monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
-    real = job.round_spent(session, job.DAILY_ROUND, job.month_start(datetime.now(UTC)))
-    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", real + 1.0)
+    assert job.DAILY_MONTHLY_USD == 2.0  # the fixed cap, on an empty ledger
 
     def answer(ids):
         import json as _json
@@ -1183,7 +1217,7 @@ def test_new_coaches_are_named_by_the_monthly_round_by_id_or_by_name(session, mo
     assert ctx.recorded["steps"]["collect"]["coaches_inserted"] == 2
     by_id = session.get(CoachNameKo, 990011)
     assert (by_id.name_ko, by_id.source) == ("아르네 뉴먼", "ai")
-    assert coach_name_by_name(session, "vitor  MATOSS") == "비토르 마토스"
+    assert coach_name_by_name(session, "vitor  MATOSS") == ("비토르 마토스", "ai")
     assert session.get(CoachNameByName, "vitor matoss").source == "ai"
     assert session.get(CoachNameKo, 990012).name_ko == "켑트 코치"  # never asked
     assert len(batches.created) == 1  # nothing left to ask
@@ -1203,10 +1237,18 @@ def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monk
     def item(i, ko):
         return AiName(id=i, ko=ko, confidence="low", known_usage=False, note="")
 
+    odd = ["김 Smith", "김 2세", "김-감독", "김🙂", "김."]  # Codex N1
     answer = AiAnswer(players=[item(1, " 펩  과르디올라 "), item(2, "Pep"), item(3, None),
-                               item(4, "가"), item(4, "나"), item(9, "남의 답")])
-    usable = checked_coach_answers([1, 2, 3, 4], answer)
+                               item(4, "가"), item(4, "나"), item(9, "남의 답"),
+                               *[item(20 + n, ko) for n, ko in enumerate(odd)]])
+    usable = checked_coach_answers([1, 2, 3, 4, *range(20, 20 + len(odd))], answer)
     assert {k: v.ko for k, v in usable.items()} == {1: "펩 과르디올라"}
+    from app.services.coach_names import save_operator_by_name
+
+    _coach_schema(session)
+    for ko in odd[:5]:
+        with pytest.raises(ValueError):
+            save_operator_by_name(session, "John Smith", ko, NOW)
 
     _daily_players(session, monkeypatch, datetime.now(UTC))
     many = [{"id": 980_000 + i, "name": f"Coach {i}", "teams": []} for i in range(3)]
@@ -1214,8 +1256,6 @@ def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monk
     monkeypatch.setattr(job, "DAILY_MAX_COACHES", 2)
     monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
     monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
-    real = job.round_spent(session, job.DAILY_ROUND, job.month_start(datetime.now(UTC)))
-    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", real + 1.0)
     batches = FakeBatches(_answer)
     ctx = JobContext(session=session, params={})
     job.sync_player_names_daily(ctx, batches, object(), _free_lock())
