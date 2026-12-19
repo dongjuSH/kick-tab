@@ -388,9 +388,10 @@ apps/
 | 파일 | 기능 |
 | --- | --- |
 | `api/client.ts`, `api/errors.ts` | API 호출(CSRF 헤더·세션 갱신 후 재시도, 서버에서는 `server-get.ts`로), 오류 변환 |
-| `api/server-get.ts` | 서버 렌더링 조회 — GET만, 저장 데이터 전용 헤더, 쿠키 없음, 캐시 없음, 3초 시간 초과는 503, 한 렌더링 안에서 같은 주소는 1회(React `cache` — 메타데이터·본문 공유) |
+| `api/server-get.ts` | 서버 렌더링 조회 — GET만, 저장 데이터 전용 헤더, 쿠키 없음, 캐시 없음, 3초 시간 초과는 503, 한 렌더링 안에서 같은 주소는 1회(React `cache` — 메타데이터·본문 공유). `limitServerReads`는 한 요청의 조회 전체 한도(홈 1.5초) |
 | `seo/metadata.ts`, `seo/indexing.ts`, `seo/reads.ts`, `seo/sitemap.ts` | 페이지 메타데이터 공통(제목·설명·OG·Twitter·canonical·noindex), 주소별 canonical·색인 규칙, 메타데이터용 저장 데이터 읽기(실패는 null), 사이트맵 주소·XML·보관 규칙 |
 | `api/query-client.ts`, `api/ServerData.tsx`, `api/search-params.ts` | 조회 클라이언트 설정, 서버 조회 결과(실패 포함)를 브라우저 캐시로 넘기기·서버 기준 오늘 날짜, 페이지 주소 값 읽기 |
+| `seo/names.ts` | 팬이 쓰는 팀·대회 이름(맨유, EPL, 챔스 등) — 제목·h1·팀 화면 머리글에 함께 표기 |
 | `page-check.ts` | Proxy가 확인할 주소 규칙(형식이 틀린 id는 바로 404) |
 | `api/query-keys.ts` | 조회 캐시 키 규칙 |
 | `api/schema.d.ts`, `api/types.ts` | 백엔드에서 생성한 타입, 자주 쓰는 타입 이름 |
