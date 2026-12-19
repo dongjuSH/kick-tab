@@ -1,10 +1,8 @@
 import type { Metadata } from "next";
-import { Suspense } from "react";
 import { resultsQuery, seasonsQuery, type ResultsQueryParams } from "@/features/results/queries";
 import { ResultsSection } from "@/features/results/ResultsSection";
 import { parseResultsUrl, type ResultsParams } from "@/features/results/url";
 import { competitionsQuery } from "@/features/schedule/queries";
-import { SectionSkeleton } from "@/features/schedule/ScheduleSection";
 import { makeQueryClient, serverPrefetch, serverState } from "@/lib/api/query-client";
 import { firstParam, type SearchParams } from "@/lib/api/search-params";
 import { ServerData } from "@/lib/api/ServerData";
@@ -71,19 +69,24 @@ async function ResultsData({ searchParams }: { searchParams: Promise<SearchParam
   );
 }
 
+/*
+ * The page waits for its stored data and answers with the content in place (no Suspense around it):
+ * a streamed body would sit in a hidden block after the footer until scripts move it into <main>
+ * (docs/seo-improve-plan.md). `instant = false` states that this route has no static shell.
+ */
+export const instant = false;
+
 /**
  * `/results` past results (chat 05, Figma 61:883 / 53:995). Like the main page, the visible
  * page starts with the season and filters (no intro text, HIST-001 rule 4); the page heading
- * stays for screen readers. The filters are read from the URL inside Suspense, so the page
- * shell is static and the section renders per request on the server.
+ * stays for screen readers. The filters are read from the URL, so the section renders per request
+ * on the server.
  */
 export default function ResultsPage({ searchParams }: PageProps<"/results">) {
   return (
     <div className="kt-container kt-page-y flex-1">
       <h1 className="sr-only">지난 경기</h1>
-      <Suspense fallback={<SectionSkeleton />}>
-        <ResultsData searchParams={searchParams} />
-      </Suspense>
+      <ResultsData searchParams={searchParams} />
     </div>
   );
 }

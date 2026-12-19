@@ -401,7 +401,10 @@ test("match page title and description: score only for a finished match, shoot-o
   assert.equal(matchTitle(shootout), "아스널 1-1 Manchester City 경기 결과", "the shoot-out never enters the score");
   assert.match(matchDescription(shootout), /경기 결과 1:1\(승부차기 4:2\)/);
   const scheduled = info({ status: "scheduled", timeConfirmed: false, score: { home: null, away: null, penaltyHome: null, penaltyAway: null } }, null);
-  assert.equal(matchTitle(scheduled), "아스널 vs Manchester City 경기 일정");
+  assert.equal(matchTitle(scheduled), "아스널 vs Manchester City 경기 일정", "time not fixed: no day in the title");
+  // 16:30 UTC is already the next day in Korea.
+  const fixed = info({ status: "scheduled", kickoffAt: "2026-12-19T16:30:00Z", kickoffDateKst: "2026-12-20" });
+  assert.equal(matchTitle(fixed), "아스널 vs Manchester City 경기 일정 12월 20일");
   assert.equal(matchDescription(scheduled), "2026.12.06 프리미어리그 아스널 대 Manchester City 경기 일정. 경기 기록과 후기를 킥탭에서 확인하세요.", "time not fixed: the date only");
   assert.equal(matchTitle(info({ status: "postponed" })), "아스널 vs Manchester City 경기 일정");
   assert.equal(matchTitle(info({ status: "live" })), "아스널 vs Manchester City 경기");
@@ -416,4 +419,43 @@ test("page links keep the list's conditions and leave page 1 out (SEO D)", () =>
   assert.equal(pageHref("/results", "season=2025&page=4", 1), "/results?season=2025");
   assert.equal(pageHref("/teams", "", 2), "/teams?page=2");
   assert.equal(pageHref("/teams", "", 1), "/teams");
+});
+
+test("names fans search by: one alias per team, each an alias of that same team in the backend seed", () => {
+  const source = fs.readFileSync(path.join(root, "lib/seo/names.ts"), "utf8");
+  const listed = [...source.matchAll(/^ {2}(\d+): "([^"]+)",$/gm)].map((m) => [Number(m[1]), m[2]]);
+  assert.equal(listed.length, 12);
+  const seed = JSON.parse(fs.readFileSync(path.join(root, "../../backend/app/seed/team_aliases.json"), "utf8"));
+  const { searchTeamName, searchCompetitionName, teamAlias } = load("@/lib/seo/names");
+  for (const [id, alias] of listed) {
+    const team = seed.teams.find((t) => t.id === id);
+    assert.ok(team.ko.includes(alias), `${id} ${alias}`);
+    assert.equal(teamAlias(id), alias);
+    assert.notEqual(team.nameKo, alias);
+  }
+  assert.equal(searchTeamName(33, "맨체스터 유나이티드"), "맨체스터 유나이티드(맨유)");
+  assert.equal(searchTeamName(529, "바르셀로나"), "FC 바르셀로나", "never the same name twice");
+  assert.equal(searchTeamName(40, "리버풀"), "리버풀");
+  assert.equal(searchCompetitionName(39, "프리미어리그"), "프리미어리그(EPL)");
+  assert.equal(searchCompetitionName(140, "라리가"), "라리가");
+});
+
+test("competition name: as the list states it, the seeded one only without it (page title and screen alike)", () => {
+  const { listedCompetitionName } = load("@/features/standings/model");
+  assert.equal(listedCompetitionName(39, [{ id: 39, nameKo: "프리미어리그", shortName: "EPL" }]), "프리미어리그");
+  assert.equal(listedCompetitionName(39, [{ id: 39, nameKo: null, shortName: "PL short" }]), "PL short");
+  assert.equal(listedCompetitionName(39, [{ id: 140, nameKo: "라리가", shortName: "L" }]), "프리미어리그");
+  assert.equal(listedCompetitionName(39, null), "프리미어리그");
+});
+
+test("standings title: the table, stage and ranking the address shows, with the season last", () => {
+  const { parseStandingsUrl } = load("@/features/standings/model");
+  const { standingsTitle } = load("@/features/standings/title");
+  const title = (query, name) => standingsTitle(parseStandingsUrl((key) => new URLSearchParams(query).get(key)), name, "2026-27");
+  assert.equal(title("league=39", "프리미어리그"), "프리미어리그(EPL) 순위 2026-27");
+  assert.equal(title("league=39&type=red&stage=r16", "프리미어리그"), "프리미어리그(EPL) 순위·퇴장 순위 2026-27", "a league has no stages");
+  assert.equal(title("league=39&type=fouls", "프리미어리그"), "프리미어리그(EPL) 순위 2026-27");
+  assert.equal(title("league=2", "UEFA 챔피언스리그"), "UEFA 챔피언스리그(챔스) 순위 2026-27");
+  assert.equal(title("league=2&stage=final", "UEFA 챔피언스리그"), "UEFA 챔피언스리그(챔스) 결승 대진 2026-27");
+  assert.equal(title("league=3&stage=r16&type=saves", "UEFA 유로파리그"), "UEFA 유로파리그 16강 대진·시즌 선방 순위 2026-27");
 });

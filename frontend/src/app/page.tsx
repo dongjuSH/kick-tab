@@ -1,17 +1,18 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import type { ReactNode } from "react";
-import { Suspense } from "react";
 import { StickyPanel } from "@/components/layout/StickyPanel";
 import { FavoriteSchedule } from "@/features/favorites/FavoriteSchedule";
 import { MainNews } from "@/features/news/MainNews";
 import { newsQuery } from "@/features/news/queries";
 import { competitionIds, periodKey, scheduleDate, teamParam } from "@/features/schedule/model";
 import { competitionsQuery, fixtureAvailabilityQuery, fixturesByDateQuery, teamScheduleQuery } from "@/features/schedule/queries";
-import { ScheduleSection, SectionSkeleton } from "@/features/schedule/ScheduleSection";
+import { ScheduleSection } from "@/features/schedule/ScheduleSection";
 import { MainStandings } from "@/features/standings/MainStandings";
 import { standingsSummaryQuery } from "@/features/standings/queries";
 import { makeQueryClient, serverPrefetch, serverState } from "@/lib/api/query-client";
 import { firstParam, type SearchParams } from "@/lib/api/search-params";
+import { limitServerReads } from "@/lib/api/server-get";
 import { ServerData } from "@/lib/api/ServerData";
 import { kstTodayIso } from "@/lib/format/kst";
 import { homeIndexing } from "@/lib/seo/indexing";
@@ -54,15 +55,26 @@ function Sections({ schedule, favorites, news, standings }: Record<"schedule" | 
 }
 
 /**
+ * How long the page waits for its areas, all together (the schedule needs two reads in a row). An
+ * area not read by then is sent as its error and asked again by the browser, so one slow read
+ * never holds the others back for the full read limit.
+ */
+const HOME_READS_MS = 1_500;
+
+/**
  * Server render of the main page (SEO B): the schedule of the URL's date / team / competitions
  * (today's match day by default, the same rule as the browser), the competitions, the common
  * period, the league summary and the first news page, read from stored data. Each read that
  * fails is that area's error; the page itself still answers 200 (design 7). Favourites are the
- * reader's own and stay in the browser.
+ * reader's own and stay in the browser. The clock is read once, after `connection()`: never
+ * while prerendering, and the schedule's day and the news times start from the same moment.
  */
 async function HomeData({ searchParams }: { searchParams: Promise<SearchParams> }) {
   const params = await searchParams;
-  const today = kstTodayIso();
+  await connection();
+  const now = new Date();
+  const today = kstTodayIso(now);
+  limitServerReads(HOME_READS_MS);
   const client = makeQueryClient();
   const team = teamParam(firstParam(params, "team"));
   const date = firstParam(params, "date") || null;
@@ -90,12 +102,19 @@ async function HomeData({ searchParams }: { searchParams: Promise<SearchParams> 
       <Sections
         schedule={<ScheduleSection />}
         favorites={<FavoriteSchedule />}
-        news={<MainNews />}
+        news={<MainNews renderedAt={now.toISOString()} />}
         standings={<MainStandings />}
       />
     </ServerData>
   );
 }
+
+/*
+ * The page waits for its stored data and answers with the content in place (no Suspense around it):
+ * a streamed body would sit in a hidden block after the footer until scripts move it into <main>
+ * (docs/seo-improve-plan.md). `instant = false` states that this route has no static shell.
+ */
+export const instant = false;
 
 /**
  * Main page (SCH-001·005, Figma 49:57 / 49:570, layout 308:4617 2026-11-19). The page title is
@@ -105,15 +124,11 @@ async function HomeData({ searchParams }: { searchParams: Promise<SearchParams> 
  * order schedule, favourites, news, standings. Each section loads and fails on its own.
  */
 export default function Home({ searchParams }: PageProps<"/">) {
-  const loading = <SectionSkeleton />;
   return (
     <div className="kt-container kt-page-y flex-1">
       <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: WEBSITE_JSON_LD }} />
       <h1 className="sr-only">경기 일정</h1>
-      {/* The schedule reads its filters from the URL, so the sections render per request. */}
-      <Suspense fallback={<Sections schedule={loading} favorites={loading} news={loading} standings={loading} />}>
-        <HomeData searchParams={searchParams} />
-      </Suspense>
+      <HomeData searchParams={searchParams} />
     </div>
   );
 }

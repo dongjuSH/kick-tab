@@ -17,6 +17,21 @@ import { ApiError, toApiError } from "./errors";
 export const STORED_ONLY_HEADER = "X-KickTab-Stored-Only";
 export const SERVER_READ_TIMEOUT_MS = 3_000;
 
+/** This request's own limit for all its reads together (`limitServerReads`); none by default. */
+const readLimit = cache((): { signal: AbortSignal | null } => ({ signal: null }));
+
+/**
+ * Ends every stored-data read of this request within `ms` from now, reads made one after another
+ * included: one still running then fails like a slow backend (503, that area's error; the browser
+ * asks again once the page is open), and one not yet sent is never sent. The reads must really
+ * end — Next sends the data the page starts from only after the last one, so merely not waiting
+ * would leave the page dead until then. One timer, not a deadline on the server's clock, which can
+ * be set back meanwhile (Codex N1). Call it after `connection()`, never while prerendering.
+ */
+export function limitServerReads(ms: number): void {
+  readLimit().signal = AbortSignal.timeout(ms);
+}
+
 /** Not the reader's connection: the server could not get the backend's answer in time. */
 function unavailable(): ApiError {
   return new ApiError(503, "UPSTREAM_UNAVAILABLE", "일시적인 오류가 발생했습니다. 잠시 후 다시 시도해 주세요.");
@@ -30,6 +45,8 @@ export function serverGet<T>(url: string, method: string): Promise<T> {
 const readOnce = cache(read);
 
 async function read(url: string): Promise<unknown> {
+  const limit = readLimit().signal;
+  if (limit?.aborted) throw unavailable();
   let response: Response;
   try {
     response = await fetch(url, {
@@ -37,7 +54,7 @@ async function read(url: string): Promise<unknown> {
       headers: { Accept: "application/json", [STORED_ONLY_HEADER]: "1" },
       cache: "no-store",
       credentials: "omit",
-      signal: AbortSignal.timeout(SERVER_READ_TIMEOUT_MS),
+      signal: limit ?? AbortSignal.timeout(SERVER_READ_TIMEOUT_MS),
     });
   } catch {
     throw unavailable();

@@ -1,5 +1,6 @@
 import type { DataStatus } from "@/components/ui/DataState";
 import type { KnockoutLeg, KnockoutStage, KnockoutTie, RankingType } from "@/lib/api/types";
+import { competitionName } from "@/lib/format/match";
 
 /**
  * The five leagues with a table (CMP-002: domestic cups have none), in chip order (Figma
@@ -32,6 +33,16 @@ export function isUefa(id: number): boolean {
 
 export function competitionLabel(id: number): string {
   return COMPETITIONS.find((c) => c.id === id)?.label ?? "";
+}
+
+/** The name shown for a competition: as `/competitions` states it, else the seeded one. The page
+ * title and the screen both use this, so they never name a competition differently. */
+export function listedCompetitionName(
+  id: number,
+  competitions: readonly { id: number; nameKo: string | null; shortName: string }[] | null | undefined,
+): string {
+  const found = competitions?.find((c) => c.id === id);
+  return found ? competitionName(found) : competitionLabel(id);
 }
 
 /** UEFA stages, always all shown (rule 6); "league" is the league-phase table. */

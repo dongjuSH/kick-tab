@@ -16,6 +16,7 @@ import { RecentForm, formItem } from "@/components/common/RecentForm";
 import { isApiError } from "@/lib/api/errors";
 import type { TeamOverview } from "@/lib/api/types";
 import { competitionName, teamName } from "@/lib/format/match";
+import { teamAlias } from "@/lib/seo/names";
 import { SeasonRecords } from "./SeasonRecords";
 import { SquadTable } from "./SquadTable";
 import { TeamMatches } from "./TeamMatches";
@@ -181,6 +182,8 @@ function TeamHeader({
 }) {
   const favorites = useFavorites();
   const { team, league, standing, coach, venue, recent } = overview;
+  // The name fans also use ("맨유"), where it differs from the shown one.
+  const alias = teamAlias(team.id);
   const missing = (status: string) => (status === "unavailable" ? "확인하지 못했습니다" : "미제공");
   const facts = [
     {
@@ -204,8 +207,13 @@ function TeamHeader({
         <TeamCrest src={team.crestUrl} name={name} size={56} className="max-lg:!size-12" />
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <h1 id="team-name" className="text-title font-bold break-keep text-fg lg:text-heading lg:leading-[34px]">{name}</h1>
-          <p className="text-label leading-5 text-fg-muted">
-            {team.nameEn}
+          {/* Up to 400px wide the English name makes room for the name fans use (one or two lines, as before). */}
+          <p className="text-label leading-5 break-keep text-fg-muted">
+            {alias}
+            <span className={alias ? "max-[401px]:hidden" : undefined}>
+              {alias && " · "}
+              {team.nameEn}
+            </span>
             <span className="hidden lg:inline"> · {competitionName(league)}</span>
           </p>
         </div>

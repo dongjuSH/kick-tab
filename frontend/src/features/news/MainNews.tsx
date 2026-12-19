@@ -1,7 +1,7 @@
 "use client";
 
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ChipLabel, chipClass } from "@/components/ui/chip";
 import { cx } from "@/components/ui/cx";
 import { NEWS_BADGE_LABELS, NewsCard } from "@/components/common/NewsCard";
@@ -13,18 +13,23 @@ import { newsQuery } from "./queries";
 
 const BADGES = Object.keys(NEWS_BADGE_LABELS) as NewsBadge[];
 
+const subscribeNothing = () => () => {};
+
 /**
  * "주요 뉴스" (NEWS-001·002, Figma 49:438 / 49:915): six cards, then "뉴스 더 보기"; league /
  * UEFA chips filter by the rule-based badge. The badge choice is not part of the schedule
  * filter reset (SCH-006).
+ *
+ * `renderedAt` is the moment the server rendered the page: the relative times of the server HTML and
+ * of the hydrating browser both count from it, and the browser's own clock takes over right after.
  */
-export function MainNews() {
+export function MainNews({ renderedAt }: { renderedAt: string }) {
   const [badge, setBadge] = useState<NewsBadge | null>(null);
   const news = useInfiniteQuery(newsQuery(badge));
   const articles = news.data?.pages.flatMap((page) => page.data) ?? [];
   const meta = news.data?.pages[0]?.meta;
-  // Relative times are computed only once articles exist (the server render has them too).
-  const now = articles.length ? new Date() : null;
+  const hydrated = useSyncExternalStore(subscribeNothing, () => true, () => false);
+  const now = hydrated ? new Date() : new Date(renderedAt);
 
   // Only a failure with nothing loaded replaces the list: a failed "더 보기" page or
   // background refresh keeps the articles already shown.
@@ -85,7 +90,7 @@ export function MainNews() {
         <ul className="grid gap-4 md:grid-cols-2">
           {articles.map((article) => (
             <li key={article.id}>
-              <NewsCard article={article} now={now!} />
+              <NewsCard article={article} now={now} />
             </li>
           ))}
         </ul>

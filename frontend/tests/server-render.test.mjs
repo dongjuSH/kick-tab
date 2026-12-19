@@ -143,6 +143,40 @@ test("server GET: a timeout or no answer is 503 UPSTREAM_UNAVAILABLE, an error b
   await assert.rejects(broken.serverGet("http://backend/api/v1/x", "GET"), (error) => error.code === "INVALID_RESPONSE");
 });
 
+test("server GET: one limit for all of a request's reads, whatever the server's clock does (SEO 1단계, Codex N1)", async () => {
+  // `cache` keeps one value per request; outside a server render React does not keep any.
+  const perRequest = (fn) => {
+    const kept = new Map();
+    return (...args) => {
+      if (!kept.has(args[0])) kept.set(args[0], fn(...args));
+      return kept.get(args[0]);
+    };
+  };
+  let offset = 0;
+  class MovedClock extends Date {
+    static now() {
+      return Date.now() + offset;
+    }
+  }
+  const sent = [];
+  const stalled = (url, init) => {
+    sent.push(url);
+    return new Promise((resolve, reject) => {
+      if (init.signal.aborted) reject(init.signal.reason);
+      init.signal.addEventListener("abort", () => reject(init.signal.reason));
+    });
+  };
+  const { serverGet, limitServerReads } = loader({ react: { cache: perRequest } }, { fetch: stalled, Date: MovedClock })("@/lib/api/server-get");
+  const refused = (error) => error.status === 503 && error.code === "UPSTREAM_UNAVAILABLE";
+  const started = performance.now();
+  limitServerReads(200);
+  offset = -3_600_000;
+  await Promise.all(["a", "b"].map((url) => assert.rejects(serverGet(url, "GET"), refused)));
+  assert.ok(performance.now() - started < 1_000, "both ended at the one limit");
+  await assert.rejects(serverGet("c", "GET"), refused);
+  assert.deepEqual(sent, ["a", "b"], "past the limit nothing is sent");
+});
+
 test("a failed server read travels as plain status, code and message; answers as they are", async () => {
   const load = loader({ "@tanstack/react-query": loadDependency("@tanstack/query-core") });
   const { serverPrefetch, serverState } = load("@/lib/api/query-client");

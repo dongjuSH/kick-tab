@@ -2,8 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { competitionsQuery } from "@/features/schedule/queries";
-import { competitionName } from "@/lib/format/match";
-import { competitionLabel } from "./model";
+import { listedCompetitionName } from "./model";
 
 /**
  * Competition names of the standings screens: the DB `name_ko` from `/competitions` (the same
@@ -12,8 +11,5 @@ import { competitionLabel } from "./model";
  */
 export function useCompetitionLabel(): (id: number) => string {
   const competitions = useQuery(competitionsQuery);
-  return (id) => {
-    const found = competitions.data?.find((c) => c.id === id);
-    return found ? competitionName(found) : competitionLabel(id);
-  };
+  return (id) => listedCompetitionName(id, competitions.data);
 }

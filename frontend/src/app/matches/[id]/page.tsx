@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { MatchDetail } from "@/features/match/MatchDetail";
 import { matchDescription, matchTitle } from "@/features/match/meta";
 import { matchInfoQuery } from "@/features/match/queries";
@@ -25,17 +23,6 @@ export async function generateMetadata({ params }: PageProps<"/matches/[id]">): 
   return pageMetadata({ title: matchTitle(info), description: matchDescription(info), indexing });
 }
 
-function Fallback() {
-  return (
-    <div className="flex flex-col items-center gap-4 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
-      <Skeleton className="h-6 w-40" />
-      <Skeleton className="h-12 w-72" />
-      <Skeleton className="h-4 w-48" />
-      <span className="sr-only">불러오는 중</span>
-    </div>
-  );
-}
-
 async function Detail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   // Positive integer ids only; anything else is not a match (never another match instead).
@@ -54,17 +41,21 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
   );
 }
 
+/*
+ * The page waits for its stored data and answers with the content in place (no Suspense around it):
+ * a streamed body would sit in a hidden block after the footer until scripts move it into <main>
+ * (docs/seo-improve-plan.md). `instant = false` states that this route has no static shell.
+ */
+export const instant = false;
+
 /**
- * `/matches/[id]` (chat 04). The id is only known per request, so the page renders a static
- * shell and resolves the match inside Suspense (cacheComponents), with its basic information
- * rendered on the server; live matches keep refreshing in the browser.
+ * `/matches/[id]` (chat 04), with the match's basic information rendered on the server; live
+ * matches keep refreshing in the browser.
  */
 export default function MatchPage({ params }: PageProps<"/matches/[id]">) {
   return (
     <div className="kt-container kt-page-y kt-section-gap flex flex-1 flex-col">
-      <Suspense fallback={<Fallback />}>
-        <Detail params={params} />
-      </Suspense>
+      <Detail params={params} />
     </div>
   );
 }

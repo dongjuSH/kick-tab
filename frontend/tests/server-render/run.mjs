@@ -52,6 +52,8 @@ const relay = http.createServer(async (req, res) => {
 });
 
 let app;
+/** What the Next server printed. */
+let log = "";
 
 before(async () => {
   const health = await fetch(`${UPSTREAM}/api/v1/competitions`).catch(() => null);
@@ -60,8 +62,9 @@ before(async () => {
   app = spawn(process.execPath, [path.join(APP, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "-p", String(APP_PORT)], {
     cwd: APP,
     env: { ...process.env, BACKEND_ORIGIN: `http://127.0.0.1:${RELAY_PORT}` },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  for (const stream of [app.stdout, app.stderr]) stream.on("data", (chunk) => (log += chunk));
   for (let i = 0; i < 100; i++) {
     if (await fetch(`${BASE}/terms`).then((r) => r.ok, () => false)) return;
     await new Promise((resolve) => setTimeout(resolve, 200));
@@ -306,7 +309,7 @@ test("C: search and preview bots get title, canonical and Open Graph in <head>, 
     assert.match(team.titles[0], /^\S.* 경기 일정·결과·선수단 \| 킥탭$/, who);
     const standings = meta((await page("/standings?type=assists&league=39&utm_source=x", { ua })).raw);
     assertIndexed(standings, "/standings?league=39&season=2026&type=assists", `${who} standings`);
-    assert.equal(standings.titles[0], "2026-27 프리미어리그 순위·도움 순위 | 킥탭", who);
+    assert.equal(standings.titles[0], "프리미어리그(EPL) 순위·도움 순위 2026-27 | 킥탭", who);
     const home = meta((await page("/", { ua })).raw);
     assertIndexed(home, "/", `${who} home`);
     assert.equal(home.titles[0], "KickTab(킥탭) — 해외 축구 일정·결과·순위");
@@ -318,7 +321,7 @@ test("C: people get the same metadata once (streamed after the shell)", async ()
   assertIndexed(team, "/teams/40", "person team");
   const stage = meta((await page("/standings?league=2&season=2025&stage=r16&type=saves")).raw, { headOnly: false });
   assertIndexed(stage, "/standings?league=2&season=2025&stage=r16&type=saves", "person stage");
-  assert.equal(stage.titles[0], "2025-26 UEFA 챔피언스리그 16강 대진·시즌 선방 순위 | 킥탭");
+  assert.equal(stage.titles[0], "UEFA 챔피언스리그(챔스) 16강 대진·시즌 선방 순위 2025-26 | 킥탭");
 });
 
 test("C: list pages state their metadata per request; searches and views are not indexed", async () => {
@@ -512,7 +515,9 @@ test("D: a scheduled match is titled as a fixture; a failed read keeps the gener
   assert.ok(scheduled, "a scheduled match among the newest");
   const name = (team) => team.nameKo ?? team.nameEn;
   const bot = meta((await page(`/matches/${scheduled.match.id}`, { ua: UA.googlebot })).raw);
-  assert.deepEqual(bot.titles, [`${name(scheduled.match.home)} vs ${name(scheduled.match.away)} 경기 일정 | 킥탭`]);
+  const [, month, day] = scheduled.match.kickoffDateKst.split("-").map(Number);
+  const when = scheduled.match.timeConfirmed ? ` ${month}월 ${day}일` : "";
+  assert.deepEqual(bot.titles, [`${name(scheduled.match.home)} vs ${name(scheduled.match.away)} 경기 일정${when} | 킥탭`]);
   fault(/^\/api\/v1\/fixtures\/\d+$/, { status: 500 });
   const failed = await page(`/matches/${scheduled.match.id}`, { ua: UA.googlebot });
   assert.equal(failed.status, 200);
@@ -555,4 +560,141 @@ test("D: only a past results page confirmed empty is noindex (Codex design revie
   fault(/^\/api\/v1\/results\?season=2025&page=9999$/, { status: 200, body: JSON.stringify(unconfirmed) });
   const partial = await page("/results?season=2025&page=9999", { ua: UA.googlebot });
   assertIndexed(meta(partial.raw), "/results?season=2025&page=9999", "unconfirmed competitions: not confirmed empty");
+});
+
+// ---- SEO 1단계: the content is inside <main>, without scripts (docs/seo-improve-plan.md) -------
+
+/** What a reader without scripts gets in <main>: a streamed part would sit in a hidden block
+ * after the footer instead (`<div hidden id="S:…">`), which the tests above cannot tell apart. */
+function mainOf(result) {
+  const start = result.html.indexOf("<main");
+  const end = result.html.indexOf("</main>");
+  assert.ok(start >= 0 && end > start, "one <main>");
+  return decode(result.html.slice(start, end));
+}
+
+test("1단계: every public page carries its content and links inside <main>, for people and crawlers", async () => {
+  const name = (team) => team.nameKo ?? team.nameEn;
+  const [match] = (await upstream("/api/v1/results?season=2025")).data.matches;
+  const team = (await upstream("/api/v1/teams/33")).data;
+  const list = (await upstream("/api/v1/teams?league=140&page=2")).data;
+  const table = (await upstream("/api/v1/standings?league=39&season=2026")).data;
+  assert.ok(list.length > 0 && JSON.stringify(table).includes("rank"));
+  for (const [who, ua] of Object.entries(UA)) {
+    const pages = Object.fromEntries(
+      await Promise.all(
+        Object.entries({ home: "/", standings: "/standings?league=39&season=2026", team: "/teams/33", match: `/matches/${match.id}`, results: "/results?season=2025", teams: "/teams?league=140&page=2" }).map(
+          async ([key, pathname]) => [key, mainOf(await page(pathname, { ua }))],
+        ),
+      ),
+    );
+    assert.match(pages.home, /id="schedule-title"[^>]*>전체 경기 일정</, `${who} home`);
+    assert.ok(count(pages.home, /aria-label="[^"]+ 상위 \d+팀"/g) === 1, `${who} home standings`);
+    assert.ok(count(pages.home, /원문 보기 ↗/g) > 0, `${who} home news`);
+    assert.ok(count(pages.standings, /href="\/teams\/\d+"/g) >= 20, `${who} table`);
+    assert.match(pages.standings, /<h1[^>]*>프리미어리그\(EPL\) 순위 2026-27<\/h1>/, `${who} heading`);
+    assert.ok(pages.team.includes(`>${name(team.team)}</h1>`), `${who} team`);
+    assert.match(pages.team, /맨유/, `${who} the name fans use`);
+    assert.ok(count(pages.team, /href="\/matches\/\d+"/g) > 0, `${who} team matches`);
+    assert.ok(pages.match.includes(name(match.home)) && pages.match.includes(name(match.away)), `${who} match teams`);
+    assert.ok(pages.match.includes(`${match.score.home} : ${match.score.away}`), `${who} score`);
+    assert.ok(count(pages.results, /href="\/matches\/\d+"/g) >= 10, `${who} results`);
+    for (const item of list) assert.ok(pages.teams.includes(`href="/teams/${item.team.id}"`), `${who} team list ${item.team.id}`);
+  }
+});
+
+const SCHEDULE_FAILED = /경기 일정을 확인하지 못했습니다/;
+
+test("1단계: one slow area never holds the main page past its limit; the others are sent in place", async () => {
+  fault(/^\/api\/v1\/news\?/, { delay: 4_000 });
+  let started = Date.now();
+  const news = await page("/");
+  assert.ok(Date.now() - started < 2_500, `answered in ${Date.now() - started}ms`);
+  assert.equal(news.status, 200);
+  const main = mainOf(news);
+  assert.ok(count(main, /aria-label="[^"]+ 상위 \d+팀"/g) === 1, "league summary in place");
+  assert.match(main, /뉴스를 불러오지 못했습니다/, "the slow area says so; the browser asks again");
+
+  // The schedule needs two reads in a row: the second gets only what the first left of the limit.
+  faults = [];
+  seen = [];
+  fault(/^\/api\/v1\/fixtures/, { delay: 1_200 });
+  started = Date.now();
+  const schedule = mainOf(await page("/"));
+  assert.ok(Date.now() - started < 2_200, `two full waits are 2400ms: answered in ${Date.now() - started}ms`);
+  assert.equal(count(seen.map((r) => r.url).join("\n"), /^\/api\/v1\/fixtures\?date=/gm), 1, "the second read was under way");
+  assert.match(schedule, SCHEDULE_FAILED, "the schedule says so");
+  assert.ok(count(schedule, /원문 보기 ↗/g) > 0, "news in place");
+
+  // The first read alone uses the limit up: the second is never sent.
+  faults = [];
+  seen = [];
+  fault(/^\/api\/v1\/fixtures/, { delay: 2_000 });
+  assert.match(mainOf(await page("/")), SCHEDULE_FAILED);
+  assert.equal(seen.some((r) => r.url.startsWith("/api/v1/fixtures?date=")), false, "nothing sent past the limit");
+
+  // The limit is this page's own: another page keeps the common read limit.
+  faults = [];
+  fault(/^\/api\/v1\/teams\/40\/fixtures/, { delay: 2_000 });
+  assert.ok(count(mainOf(await page("/teams/40")), /href="\/matches\/\d+"/g) > 0, "a 2s read still arrives elsewhere");
+});
+
+test("1단계: the standings title and heading name the competition alike, whatever the list states", async () => {
+  const list = await upstream("/api/v1/competitions");
+  const changed = list.data.map((c) => (c.id === 39 ? { ...c, nameKo: null, shortName: "PL short" } : c));
+  for (const data of [changed, list.data.filter((c) => c.id !== 39)]) {
+    faults = [];
+    fault(/^\/api\/v1\/competitions$/, { status: 200, body: JSON.stringify({ ...list, data }) });
+    const result = await page("/standings?league=39&season=2026", { ua: UA.googlebot });
+    const heading = /<h1[^>]*>([^<]*)<\/h1>/.exec(mainOf(result))[1];
+    assert.deepEqual(meta(result.raw).titles, [`${heading} | 킥탭`]);
+  }
+});
+
+test("1단계: the team list asks stored data once, and never for a search or an invalid condition", async () => {
+  await page("/teams?league=39");
+  assert.deepEqual(backendReads().map((r) => r.url), ["/api/v1/teams?league=39"]);
+  assert.equal(backendReads()[0].headers["x-kicktab-stored-only"], "1");
+  for (const pathname of ["/teams?q=a", "/teams?team=50", "/teams?league=45", "/teams?page=x"]) {
+    seen = [];
+    assert.equal((await page(pathname)).status, 200, pathname);
+    assert.deepEqual(backendReads(), [], pathname);
+  }
+  fault(/^\/api\/v1\/teams(\?|$)/, { status: 500 });
+  const failed = await page("/teams");
+  assert.equal(failed.status, 200);
+  assert.match(mainOf(failed), /정보를 불러오지 못했습니다/);
+});
+
+test("1단계: moving inside the site (RSC) keeps the 404 and 503 answers of a visit", async () => {
+  const visit = (pathname) => fetch(BASE + pathname, { headers: { RSC: "1" } });
+  assert.equal((await visit("/teams/33")).status, 200);
+  for (const pathname of ["/teams/999999999", "/matches/999999999", "/standings?league=99999"]) assert.equal((await visit(pathname)).status, 404, pathname);
+  fault(/^\/api\/v1\/page-status/, { delay: 2_500 });
+  const slow = await visit("/matches/1");
+  assert.equal(slow.status, 503);
+  assert.equal(slow.headers.get("retry-after"), "60");
+  assert.match(slow.headers.get("cache-control") ?? "", /no-store/);
+});
+
+test("1단계: no page reads the clock while prerendering (visits, moves and prefetches)", async () => {
+  const prefetch = { RSC: "1", "Next-Router-Prefetch": "1" };
+  // The forms Next's own router sends: the route tree, the page segment, and the page at run time.
+  const kinds = { visit: {}, move: { RSC: "1" }, "runtime prefetch": { RSC: "1", "Next-Router-Prefetch": "2" }, "tree prefetch": { ...prefetch, "Next-Router-Segment-Prefetch": "/_tree" }, "page prefetch": prefetch };
+  const segments = { "/": "/__PAGE__", "/teams/33": "/teams/$d$id/__PAGE__", "/matches/1506257": "/matches/$d$id/__PAGE__" };
+  for (const [kind, headers] of Object.entries(kinds)) {
+    for (const pathname of ["/", "/standings", "/teams/33", "/teams", "/results", "/matches/1506257"]) {
+      seen = [];
+      const segment = kind === "page prefetch" ? { "Next-Router-Segment-Prefetch": segments[pathname] ?? `${pathname}/__PAGE__` } : {};
+      const response = await fetch(BASE + pathname, { headers: { ...headers, ...segment } });
+      const body = await response.text();
+      assert.equal(response.status, 200, `${kind} ${pathname}`);
+      assert.match(response.headers.get("content-type"), kind === "visit" ? /text\/html/ : /text\/x-component/, `${kind} ${pathname}`);
+      assert.ok(body.length > 0, `${kind} ${pathname}`);
+      const checks = seen.filter((r) => r.url.startsWith("/api/v1/page-status")).length;
+      if (headers["Next-Router-Prefetch"]) assert.equal(checks, 0, `${kind} ${pathname}: a prefetch is never checked`);
+      else assert.equal(checks > 0, ["/standings", "/teams/33", "/matches/1506257"].includes(pathname), `${kind} ${pathname}`);
+    }
+  }
+  assert.equal(/unstable value/.test(log), false, log.slice(log.indexOf("Error: Route"), log.indexOf("Error: Route") + 600));
 });

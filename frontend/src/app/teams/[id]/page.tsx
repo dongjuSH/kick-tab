@@ -1,44 +1,30 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
-import { Skeleton } from "@/components/ui/Skeleton";
 import { teamFixturesQuery, teamOverviewQuery } from "@/features/team-detail/queries";
 import { TeamDetail } from "@/features/team-detail/TeamDetail";
 import { makeQueryClient, serverPrefetch, serverState } from "@/lib/api/query-client";
 import { ServerData } from "@/lib/api/ServerData";
 import { teamIndexing } from "@/lib/seo/indexing";
 import { NOINDEX, pageMetadata } from "@/lib/seo/metadata";
+import { searchTeamName } from "@/lib/seo/names";
 import { readTeam } from "@/lib/seo/reads";
 
 const TEAM_ID = /^[1-9]\d{0,8}$/;
 
-/** "{팀명} 경기 일정·결과·선수단" from the stored team, read once with the page body (SEO C). */
+/** "{팀명}({통용 이름}) 경기 일정·결과·선수단" from the stored team, read once with the page body (SEO C). */
 export async function generateMetadata({ params }: PageProps<"/teams/[id]">): Promise<Metadata> {
   const { id } = await params;
   if (!TEAM_ID.test(id)) return pageMetadata({ title: "팀 정보", indexing: NOINDEX });
   const indexing = teamIndexing(Number(id));
   const overview = await readTeam(Number(id));
   if (!overview) return pageMetadata({ title: "팀 정보", indexing });
-  const name = overview.team.nameKo || overview.team.nameEn;
+  const name = searchTeamName(overview.team.id, overview.team.nameKo || overview.team.nameEn);
   const league = overview.league.nameKo || overview.league.shortName;
   return pageMetadata({
     title: `${name} 경기 일정·결과·선수단`,
     description: `${name}(${league})의 경기 일정·결과·선수단을 킥탭에서 확인하세요.`,
     indexing,
   });
-}
-
-function Fallback() {
-  return (
-    <div className="flex flex-col gap-4 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
-      <div className="flex items-center gap-4">
-        <Skeleton className="size-[72px] rounded-full" />
-        <Skeleton className="h-8 w-48" />
-      </div>
-      <Skeleton className="h-11 w-48" />
-      <span className="sr-only">불러오는 중</span>
-    </div>
-  );
 }
 
 async function Detail({ params }: { params: Promise<{ id: string }> }) {
@@ -60,16 +46,18 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
   );
 }
 
-/**
- * `/teams/[id]` (chat 08). The id is only known per request, so the page renders a static
- * shell and resolves the team inside Suspense (cacheComponents), rendering it on the server.
+/*
+ * The page waits for its stored data and answers with the content in place (no Suspense around it):
+ * a streamed body would sit in a hidden block after the footer until scripts move it into <main>
+ * (docs/seo-improve-plan.md). `instant = false` states that this route has no static shell.
  */
+export const instant = false;
+
+/** `/teams/[id]` (chat 08), rendered on the server. */
 export default function TeamPage({ params }: PageProps<"/teams/[id]">) {
   return (
     <div className="kt-container kt-page-y kt-section-gap flex flex-1 flex-col">
-      <Suspense fallback={<Fallback />}>
-        <Detail params={params} />
-      </Suspense>
+      <Detail params={params} />
     </div>
   );
 }

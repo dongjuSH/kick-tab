@@ -13,6 +13,7 @@ import { LEAGUES, UEFA } from "./model";
 import { PlayerRankings } from "./PlayerRankings";
 import { StageTabs } from "./StageTabs";
 import { StandingsTable } from "./StandingsTable";
+import { standingsTitle } from "./title";
 import { useCompetitionLabel } from "./useCompetitionLabel";
 import { useStandingsParams } from "./useStandingsParams";
 
@@ -37,6 +38,13 @@ export function StandingsSection() {
   const seasonValue = unsupportedSeason
     ? null
     : (params.season ?? seasons.data?.find((s) => s.current)?.season ?? null);
+
+  const seasonLabel = seasons.data?.find((s) => s.season === seasonValue)?.label;
+  // The page heading (assistive technology only) names the table shown, like the page title.
+  const heading =
+    params.league !== null && seasonLabel
+      ? standingsTitle({ ...params, league: params.league }, label(params.league), seasonLabel)
+      : "리그 순위";
 
   let content;
   if (params.league === null) {
@@ -97,6 +105,7 @@ export function StandingsSection() {
 
   return (
     <div className="flex flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad">
+      <h1 className="sr-only">{heading}</h1>
       {seasons.data ? (
         <SeasonSelect seasons={seasons.data} value={seasonValue} onChange={(season) => params.select({ season })} />
       ) : seasons.isError ? (
