@@ -51,16 +51,22 @@ def is_goal(event: FixtureEvent) -> bool:
     )
 
 
+def _added_minute(event: FixtureEvent) -> int:
+    return (event.elapsed or 0) + (event.extra or 0)
+
+
 def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[FixtureEvent]:
     """The stored timeline without the goals that never counted (2026-12-20).
 
     Next to a penalty taken back by VAR the provider may file a "Normal Goal" naming nobody
-    (12 matches of 2026-27, e.g. 1570476 at 5'), and keeps it. Only a finished match is
-    corrected, only on a side with more goals than its final score, and only when every
-    unnamed goal of that side is surplus: otherwise which one counted is unknown. A named goal
-    is never hidden; the provider takes those back later (`goal_recheck_targets`).
+    (11 matches of 2026-27, e.g. 1570476: cancelled at 4', goal at 5'), and keeps it. An
+    unnamed goal alone proves nothing: 7 of the 19 stored ones did count. So one is hidden
+    only within a minute of a penalty of the same side taken back, when that side has more
+    goals than its final score and every such goal is surplus. Only matches decided in normal
+    time: a stored score may lack extra-time goals (1485260). A named goal is never hidden;
+    the provider takes those back later (`goal_recheck_targets`).
     """
-    if fixture.status != "finished" or fixture.finish_type not in NORMAL_FINISHES:
+    if fixture.status != "finished" or fixture.finish_type != "normal":
         return list(events)
     hidden: set[int] = set()
     for team_id, score in (
@@ -69,10 +75,22 @@ def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[Fixtu
     ):
         if score is None:
             continue
-        goals = [e for e in events if e.team_id == team_id and is_goal(e)]
-        unnamed = [e.seq for e in goals if e.player_id is None and not e.player_name]
-        if len(unnamed) <= len(goals) - score:
-            hidden.update(unnamed)
+        side = [e for e in events if e.team_id == team_id]
+        goals = [e for e in side if is_goal(e)]
+        taken_back = [
+            _added_minute(e)
+            for e in side
+            if e.type.casefold() == "var" and e.detail == "Penalty cancelled"
+        ]
+        phantom = [
+            e.seq
+            for e in goals
+            if e.player_id is None
+            and not e.player_name
+            and any(abs(_added_minute(e) - minute) <= 1 for minute in taken_back)
+        ]
+        if len(phantom) <= len(goals) - score:
+            hidden.update(phantom)
     return [e for e in events if e.seq not in hidden]
 
 

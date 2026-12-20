@@ -55,7 +55,7 @@ from app.services.coach_names import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
-from app.services.lineup_facts import provider_id, shown_events, with_match_facts
+from app.services.lineup_facts import is_goal, provider_id, shown_events, with_match_facts
 from app.services.match_videos import NORMAL_FINISHES
 from app.services.name_ko import player_names_ko
 from app.services.reference import managed_seasons
@@ -360,24 +360,41 @@ def goal_recheck_targets(session: Session, now: datetime) -> list[int]:
     return list(session.scalars(_goal_recheck_query(now).limit(100)))
 
 
+_BLOCKS = ("statistics", "lineups", "players")
+
+
+def _teams(block: Any) -> set[Any]:
+    return {(entry.get("team") or {}).get("id") for entry in block or []}
+
+
+def _complete_answer(session: Session, fixture_id: int, item: dict[str, Any]) -> bool:
+    """Whether a re-read answer can replace the stored record. Every block must be there (a
+    missing key would store the timeline without moving `fetched_at`, so the match would be
+    due again at the next run), with every side the stored block has."""
+    if any(key not in item for key in ("events", *_BLOCKS)):
+        return False
+    row = session.get(FixtureDetail, fixture_id)
+    if row is not None and any(_teams(getattr(row, k)) - _teams(item[k]) for k in _BLOCKS):
+        return False
+    if item["events"]:
+        return True
+    # An empty timeline is a correction only for 0-0 with nothing but goals stored.
+    goals = item.get("goals") or {}
+    stored = session.scalars(select(FixtureEvent).where(FixtureEvent.fixture_id == fixture_id))
+    return (goals.get("home"), goals.get("away")) == (0, 0) and all(map(is_goal, stored))
+
+
 def without_lost_blocks(
     session: Session, items: Iterable[dict[str, Any]], rechecked: set[int]
 ) -> list[dict[str, Any]]:
-    """Leave out a re-read match whose answer lacks a block that is stored: the job counts it
-    as missing and the stored record stays."""
-    kept = []
-    for item in items:
-        fixture_id = (item.get("fixture") or {}).get("id")
-        if fixture_id in rechecked:
-            row = session.get(FixtureDetail, fixture_id)
-            blocks = ("statistics", "lineups", "players")
-            if not item.get("events") or (
-                row is not None
-                and any(getattr(row, key) and not item.get(key) for key in blocks)
-            ):
-                continue
-        kept.append(item)
-    return kept
+    """Leave out the re-read matches whose answer would lose stored records: the job counts
+    them as missing, the stored record stays and the next try waits for `GOAL_RECHECK`."""
+    return [
+        item
+        for item in items
+        if (fixture_id := (item.get("fixture") or {}).get("id")) not in rechecked
+        or _complete_answer(session, fixture_id, item)
+    ]
 
 
 def needs_final_records(session: Session, now: datetime) -> bool:

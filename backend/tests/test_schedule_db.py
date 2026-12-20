@@ -36,6 +36,7 @@ from app.services.match_detail import (
     goal_recheck_targets,
     needs_final_records,
     store_fixture_records,
+    without_lost_blocks,
 )
 from app.services.reference import managed_seasons
 from app.services.team_search import search_teams
@@ -334,7 +335,9 @@ def test_goals_that_differ_from_the_score_are_read_again(session, monkeypatch):
     assert not ours & set(goal_recheck_targets(session, now - timedelta(hours=2)))
     assert needs_final_records(session, now)
 
-    answers = [[_final(111, kickoff, [])], [_final(111, kickoff, good)]]
+    keyless = _final(111, kickoff, good)
+    del keyless["players"]
+    answers = [[keyless], [_final(111, kickoff, good)]]
     monkeypatch.setattr(fixture_jobs, "final_record_targets", lambda *_: [])
     monkeypatch.setattr(fixture_jobs, "goal_recheck_targets", lambda *_: [wrong])
 
@@ -344,7 +347,7 @@ def test_goals_that_differ_from_the_score_are_read_again(session, monkeypatch):
 
     with _records_client(respond) as client:
         monkeypatch.setattr(JobContext, "api_football", lambda *args: client)
-        # An answer without the timeline keeps the stored one and waits for the next round.
+        # An answer without a block keeps the stored record and waits for the next round.
         with pytest.raises(JobPartialFailure, match=str(wrong)):
             fixture_jobs.sync_final_records(JobContext(session=session, params={}))
         assert _event_minutes(session, wrong) == [42, 76, 86, 90]
@@ -353,6 +356,33 @@ def test_goals_that_differ_from_the_score_are_read_again(session, monkeypatch):
         fixture_jobs.sync_final_records(JobContext(session=session, params={}))
     assert _event_minutes(session, wrong) == [42, 76, 86]
     assert wrong not in goal_recheck_targets(session, now + timedelta(hours=4))
+
+
+def test_reread_answer_that_would_lose_records_is_refused(session):
+    now = datetime.now(UTC)
+    kickoff = now - timedelta(hours=6)
+    both = [{"team": {"id": CITY}}, {"team": {"id": ARSENAL}}]
+    stored = _final(115, kickoff, [_goal(42, 1), _goal(90, 3)], goals=(1, 0))
+    stored["statistics"] = both
+    only_goal = _final(116, kickoff, [_goal(42, 1)], goals=(0, 0))
+    with_card = _final(117, kickoff, [_goal(42, 1), {**_goal(50, 2), "type": "Card"}], goals=(0, 0))
+    store_fixture_records(session, [stored, only_goal, with_card], now - timedelta(hours=4))
+    session.flush()
+    ids = {BASE_ID + n for n in (115, 116, 117)}
+
+    def kept(answer, rechecked=ids):
+        return bool(without_lost_blocks(session, [answer], rechecked))
+
+    good = {**stored, "events": [_goal(42, 1)]}
+    assert kept(good)
+    for key in ("events", "statistics", "lineups", "players"):
+        assert not kept({k: v for k, v in good.items() if k != key})
+    assert not kept({**good, "statistics": both[:1]})  # one side lost
+    assert not kept({**good, "events": []})
+    assert kept({**good, "statistics": []}, rechecked=set())  # only re-reads are held back
+    # 0-0: an empty timeline takes back the only event, a goal; a lost card is refused.
+    assert kept({**only_goal, "events": []})
+    assert not kept({**with_card, "events": []})
 
 
 def _at(day, hour=12, minute=0):  # 12:00 UTC = 21:00 KST the same calendar day

@@ -236,31 +236,42 @@ def shown(match, *events):
     return [e.seq for e in shown_events(match, events)]
 
 
-def test_unnamed_surplus_goal_is_hidden_on_its_side_only():
+def taken_back(seq, at=50, team=HOME, extra=None):
+    return event(seq, "Var", 9, at=at, extra=extra, team=team, detail="Penalty cancelled")
+
+
+def test_unnamed_surplus_goal_by_a_cancelled_penalty_is_hidden():
     # 1570476: a penalty taken back at 4', then a goal at 5' that names nobody.
-    var = event(0, "Var", 9, at=4, detail="Penalty cancelled")
-    events = (var, goal(1, at=5), goal(2, 7, "Gavi"), goal(3, 8, "Swedberg", team=AWAY))
+    events = (taken_back(0, 4), goal(1, at=5), goal(2, 7, "Gavi"), goal(3, 8, "S", team=AWAY))
     assert shown(scored(1, 1), *events) == [0, 2, 3]
-    # The other side's unnamed goal counts when that side's score has it.
-    assert shown(scored(1, 1), goal(1), goal(2, 7, "Gavi"), goal(3, team=AWAY)) == [2, 3]
+    # 1635728: the cancelled penalty may also follow the goal.
+    assert shown(scored(0, 0), goal(1, at=81), taken_back(2, 82)) == [2]
 
 
-def test_unnamed_goal_stays_when_it_may_have_counted():
-    assert shown(scored(2, 0), goal(1), goal(2, 7, "Gavi")) == [1, 2]
-    # One surplus, two unnamed: which one counted is unknown.
-    assert shown(scored(1, 0), goal(1), goal(2)) == [1, 2]
-    # A missed penalty and shootout kicks are no goals, so nothing is surplus.
-    assert shown(
-        scored(1, 0, finish="pen"),
-        goal(1),
-        goal(2, 7, "Gavi", detail="Missed Penalty"),
-        goal(3, 8, "Raphinha", comments="Penalty Shootout"),
-    ) == [1, 2, 3]
+def test_unnamed_goal_that_may_have_counted_stays():
+    # The score has it.
+    assert shown(scored(2, 0), taken_back(0), goal(1), goal(2, 7, "Gavi")) == [0, 1, 2]
+    # Surplus, but nothing says this one was taken back: a later-cancelled named goal.
+    cancelled = event(3, "Var", 7, at=70, detail="Goal cancelled")
+    assert shown(scored(1, 0), goal(1, at=20), goal(2, 7, "Gavi", at=70), cancelled) == [1, 2, 3]
+    # The cancelled penalty is the other side's, or two minutes away.
+    assert shown(scored(0, 0), taken_back(0, team=AWAY), goal(1)) == [0, 1]
+    assert shown(scored(0, 0), taken_back(0, 48), goal(1, at=50)) == [0, 1]
+    assert shown(scored(0, 0), taken_back(0, 90, extra=4), goal(1, at=90)) == [0, 1]
+    # One surplus, two by the cancelled penalty: which one counted is unknown.
+    assert shown(scored(1, 0), taken_back(0), goal(1), goal(2)) == [0, 1, 2]
+    # Missed penalties and shootout kicks are no goals, so nothing is surplus.
+    missed = goal(2, 7, "Gavi", detail="Missed Penalty")
+    kick = goal(3, 8, "Raphinha", comments="Penalty Shootout")
+    assert shown(scored(1, 0), taken_back(0), goal(1), missed, kick) == [0, 1, 2, 3]
 
 
-def test_named_surplus_goal_live_and_awarded_matches_are_left_alone():
-    assert shown(scored(0, 0), goal(1, 7, "Bouaddi")) == [1]
-    assert shown(scored(0, 0), goal(1, name="Bouaddi")) == [1]
-    assert shown(scored(0, 0, status="live", finish=None), goal(1)) == [1]
-    assert shown(scored(0, 3, finish="awarded"), goal(1)) == [1]
-    assert shown(scored(None, None), goal(1)) == [1]
+def test_named_goals_and_matches_without_a_normal_time_score_are_left_alone():
+    var = taken_back(0)
+    assert shown(scored(0, 0), var, goal(1, 7, "Bouaddi")) == [0, 1]
+    assert shown(scored(0, 0), var, goal(1, name="Bouaddi")) == [0, 1]
+    assert shown(scored(0, 0, status="live", finish=None), var, goal(1)) == [0, 1]
+    # Extra-time goals may be missing from the stored score (1485260).
+    for finish in ("aet", "pen", "awarded"):
+        assert shown(scored(0, 0, finish=finish), var, goal(1)) == [0, 1]
+    assert shown(scored(None, None), var, goal(1)) == [0, 1]
