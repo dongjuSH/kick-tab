@@ -25,6 +25,7 @@ from app.schemas.match_detail import (
     TeamLineup,
 )
 from app.services.match_videos import NORMAL_FINISHES
+from app.services.provider_corrections import goal_not_scored
 
 NOT_STARTED = ("scheduled", "postponed", "cancelled")
 
@@ -51,8 +52,12 @@ def is_goal(event: FixtureEvent) -> bool:
     )
 
 
-def _added_minute(event: FixtureEvent) -> int:
-    return (event.elapsed or 0) + (event.extra or 0)
+def _within_a_minute(one: FixtureEvent, other: FixtureEvent) -> bool:
+    """Same half and at most a minute apart: 45+5' is not the 50th minute."""
+    if ((one.elapsed or 0) <= 45) != ((other.elapsed or 0) <= 45):
+        return False
+    minutes = [(e.elapsed or 0) + (e.extra or 0) for e in (one, other)]
+    return abs(minutes[0] - minutes[1]) <= 1
 
 
 def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[FixtureEvent]:
@@ -64,7 +69,8 @@ def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[Fixtu
     only within a minute of a penalty of the same side taken back, when that side has more
     goals than its final score and every such goal is surplus. Only matches decided in normal
     time: a stored score may lack extra-time goals (1485260). A named goal is never hidden;
-    the provider takes those back later (`goal_recheck_targets`).
+    the provider takes those back later (`goal_recheck_targets`). Single matches checked by
+    hand are in `provider_corrections`.
     """
     if fixture.status != "finished" or fixture.finish_type != "normal":
         return list(events)
@@ -78,7 +84,7 @@ def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[Fixtu
         side = [e for e in events if e.team_id == team_id]
         goals = [e for e in side if is_goal(e)]
         taken_back = [
-            _added_minute(e)
+            e
             for e in side
             if e.type.casefold() == "var" and e.detail == "Penalty cancelled"
         ]
@@ -87,7 +93,7 @@ def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[Fixtu
             for e in goals
             if e.player_id is None
             and not e.player_name
-            and any(abs(_added_minute(e) - minute) <= 1 for minute in taken_back)
+            and (goal_not_scored(e) or any(_within_a_minute(e, var) for var in taken_back))
         ]
         if len(phantom) <= len(goals) - score:
             hidden.update(phantom)

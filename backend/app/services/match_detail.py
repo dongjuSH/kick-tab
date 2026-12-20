@@ -371,7 +371,7 @@ def _complete_answer(session: Session, fixture_id: int, item: dict[str, Any]) ->
     """Whether a re-read answer can replace the stored record. Every block must be there (a
     missing key would store the timeline without moving `fetched_at`, so the match would be
     due again at the next run), with every side the stored block has."""
-    if any(key not in item for key in ("events", *_BLOCKS)):
+    if any(not isinstance(item.get(key), list) for key in ("events", *_BLOCKS)):
         return False
     row = session.get(FixtureDetail, fixture_id)
     if row is not None and any(_teams(getattr(row, k)) - _teams(item[k]) for k in _BLOCKS):

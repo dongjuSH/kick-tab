@@ -377,6 +377,7 @@ def test_reread_answer_that_would_lose_records_is_refused(session):
     assert kept(good)
     for key in ("events", "statistics", "lineups", "players"):
         assert not kept({k: v for k, v in good.items() if k != key})
+        assert not kept({**only_goal, key: None})
     assert not kept({**good, "statistics": both[:1]})  # one side lost
     assert not kept({**good, "events": []})
     assert kept({**good, "statistics": []}, rechecked=set())  # only re-reads are held back

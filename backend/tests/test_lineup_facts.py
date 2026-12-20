@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 from app.services.lineup_facts import shown_events, with_match_facts
 from app.services.match_detail import _lineups
+from app.services.provider_corrections import corrected_goals
 
 HOME, AWAY = 10, 20
 
@@ -17,6 +18,7 @@ def fixture(status="finished", finish="normal"):
 def event(seq, kind, player, assist=None, at=50, extra=None, team=HOME, detail=None, comments=None):
     return SimpleNamespace(
         seq=seq,
+        fixture_id=1,
         type=kind,
         player_id=player,
         assist_id=assist,
@@ -258,6 +260,8 @@ def test_unnamed_goal_that_may_have_counted_stays():
     assert shown(scored(0, 0), taken_back(0, team=AWAY), goal(1)) == [0, 1]
     assert shown(scored(0, 0), taken_back(0, 48), goal(1, at=50)) == [0, 1]
     assert shown(scored(0, 0), taken_back(0, 90, extra=4), goal(1, at=90)) == [0, 1]
+    # 45+5' and 50' are five added minutes and a half-time apart.
+    assert shown(scored(0, 0), taken_back(0, 45, extra=5), goal(1, at=50)) == [0, 1]
     # One surplus, two by the cancelled penalty: which one counted is unknown.
     assert shown(scored(1, 0), taken_back(0), goal(1), goal(2)) == [0, 1, 2]
     # Missed penalties and shootout kicks are no goals, so nothing is surplus.
@@ -275,3 +279,26 @@ def test_named_goals_and_matches_without_a_normal_time_score_are_left_alone():
     for finish in ("aet", "pen", "awarded"):
         assert shown(scored(0, 0, finish=finish), var, goal(1)) == [0, 1]
     assert shown(scored(None, None), var, goal(1)) == [0, 1]
+
+
+def test_goal_corrected_by_hand_only_as_the_provider_gives_it():
+    # 1589422: an unnamed 90' goal of the away side nobody scored.
+    def vikingur(name=None, at=90):
+        row = goal(3, name=name, at=at, team=278)
+        row.fixture_id = 1589422
+        return row
+
+    match = scored(2, 0)
+    match.home_team_id, match.away_team_id = 563, 278
+    assert shown(match, vikingur()) == []
+    assert shown(match, vikingur(name="Someone")) == [3]
+    assert shown(match, vikingur(at=89)) == [3]
+    match.goals_away = 1
+    assert shown(match, vikingur()) == [3]
+
+
+def test_score_corrected_by_hand_only_as_the_provider_gives_it():
+    assert corrected_goals(1485260, 0, 0) == (1, 1)
+    assert corrected_goals(1485260, 1, 1) == (1, 1)
+    assert corrected_goals(1485260, None, None) == (None, None)
+    assert corrected_goals(1, 0, 0) == (0, 0)

@@ -17,6 +17,7 @@ from app.models.reference import Competition, CompetitionSeason, Team
 from app.schemas.match import MatchScore, MatchSummary
 from app.seed.competitions import COMPETITION_IDS
 from app.services.match_status import MappedStatus, map_status
+from app.services.provider_corrections import corrected_goals
 from app.services.reference import (
     DetailLookup,
     add_participation,
@@ -311,6 +312,9 @@ def upsert_fixture_items(
         else:
             demoted.discard(fixture["id"])
         goals = item.get("goals") or {}
+        goals_home, goals_away = corrected_goals(
+            fixture["id"], goals.get("home"), goals.get("away")
+        )
         venue = fixture.get("venue") or {}
         accepted[fixture["id"]] = item
         rows[fixture["id"]] = (
@@ -328,8 +332,8 @@ def upsert_fixture_items(
                 "elapsed": status.get("elapsed"),
                 "home_team_id": home["id"],
                 "away_team_id": away["id"],
-                "goals_home": goals.get("home"),
-                "goals_away": goals.get("away"),
+                "goals_home": goals_home,
+                "goals_away": goals_away,
                 "score": item.get("score"),
                 "venue_name": venue.get("name"),
                 "venue_city": venue.get("city"),
