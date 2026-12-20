@@ -26,6 +26,8 @@ const { signupStatus, nicknameValid, nicknameError, NICKNAME_BLOCKED, NICKNAME_R
 test("returnTo keeps internal paths only", () => {
   assert.equal(safeReturnTo("/matches/12?sort=latest#reviews"), "/matches/12?sort=latest#reviews");
   assert.equal(safeReturnTo("/teams"), "/teams");
+  assert.equal(safeReturnTo("/matches/1?note=/../x"), "/matches/1?note=/../x");
+  assert.equal(safeReturnTo("/teams?q=%EB%A7%A8&x=%"), "/teams?q=%EB%A7%A8&x=%");
   for (const bad of [
     null,
     "",
@@ -39,6 +41,19 @@ test("returnTo keeps internal paths only", () => {
     "/login?returnTo=/x",
     "/signup",
     "/password-reset",
+    "/.//evil.example",
+    "/a/..//evil.example",
+    "/%2E%2e//evil.example",
+    "/teams/../login",
+    "/..",
+    "/%6cogin",
+    "/%6Cogin/x",
+    "/log%69n?returnTo=/x",
+    "/signup%2Fsocial",
+    "/%2F/evil.example",
+    "/teams%2F..%2Flogin",
+    "/teams/%",
+    "/teams/%ff",
   ]) {
     assert.equal(safeReturnTo(bad), "/", String(bad));
   }
