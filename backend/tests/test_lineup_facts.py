@@ -2,7 +2,7 @@
 
 from types import SimpleNamespace
 
-from app.services.lineup_facts import with_match_facts
+from app.services.lineup_facts import shown_events, with_match_facts
 from app.services.match_detail import _lineups
 
 HOME, AWAY = 10, 20
@@ -215,3 +215,52 @@ def test_numbers_are_never_invented():
     # Live: the events are newer than the statistics.
     live = facts([goal], [stats(1, 8, None)], match=fixture("live", None))[0].stats
     assert (live.minutes, live.goals) == (8, 1)
+
+
+# ---- goals that never counted (shown_events, 2026-12-20) --------------------------------
+
+
+def goal(seq, player=None, name=None, at=50, team=HOME, detail="Normal Goal", comments=None):
+    row = event(seq, "Goal", player, at=at, team=team, detail=detail, comments=comments)
+    row.player_name = name
+    return row
+
+
+def scored(home, away, status="finished", finish="normal"):
+    match = fixture(status, finish)
+    match.goals_home, match.goals_away = home, away
+    return match
+
+
+def shown(match, *events):
+    return [e.seq for e in shown_events(match, events)]
+
+
+def test_unnamed_surplus_goal_is_hidden_on_its_side_only():
+    # 1570476: a penalty taken back at 4', then a goal at 5' that names nobody.
+    var = event(0, "Var", 9, at=4, detail="Penalty cancelled")
+    events = (var, goal(1, at=5), goal(2, 7, "Gavi"), goal(3, 8, "Swedberg", team=AWAY))
+    assert shown(scored(1, 1), *events) == [0, 2, 3]
+    # The other side's unnamed goal counts when that side's score has it.
+    assert shown(scored(1, 1), goal(1), goal(2, 7, "Gavi"), goal(3, team=AWAY)) == [2, 3]
+
+
+def test_unnamed_goal_stays_when_it_may_have_counted():
+    assert shown(scored(2, 0), goal(1), goal(2, 7, "Gavi")) == [1, 2]
+    # One surplus, two unnamed: which one counted is unknown.
+    assert shown(scored(1, 0), goal(1), goal(2)) == [1, 2]
+    # A missed penalty and shootout kicks are no goals, so nothing is surplus.
+    assert shown(
+        scored(1, 0, finish="pen"),
+        goal(1),
+        goal(2, 7, "Gavi", detail="Missed Penalty"),
+        goal(3, 8, "Raphinha", comments="Penalty Shootout"),
+    ) == [1, 2, 3]
+
+
+def test_named_surplus_goal_live_and_awarded_matches_are_left_alone():
+    assert shown(scored(0, 0), goal(1, 7, "Bouaddi")) == [1]
+    assert shown(scored(0, 0), goal(1, name="Bouaddi")) == [1]
+    assert shown(scored(0, 0, status="live", finish=None), goal(1)) == [1]
+    assert shown(scored(0, 3, finish="awarded"), goal(1)) == [1]
+    assert shown(scored(None, None), goal(1)) == [1]

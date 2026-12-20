@@ -42,11 +42,45 @@ def is_substitution(event: FixtureEvent) -> bool:
     return event.type.casefold() == "subst"
 
 
+def is_goal(event: FixtureEvent) -> bool:
+    """A goal of the match itself, own goals included (filed under the side it counts for)."""
+    return (
+        event.type.casefold() == "goal"
+        and event.detail != "Missed Penalty"
+        and "shootout" not in (event.comments or "").casefold()
+    )
+
+
+def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[FixtureEvent]:
+    """The stored timeline without the goals that never counted (2026-12-20).
+
+    Next to a penalty taken back by VAR the provider may file a "Normal Goal" naming nobody
+    (12 matches of 2026-27, e.g. 1570476 at 5'), and keeps it. Only a finished match is
+    corrected, only on a side with more goals than its final score, and only when every
+    unnamed goal of that side is surplus: otherwise which one counted is unknown. A named goal
+    is never hidden; the provider takes those back later (`goal_recheck_targets`).
+    """
+    if fixture.status != "finished" or fixture.finish_type not in NORMAL_FINISHES:
+        return list(events)
+    hidden: set[int] = set()
+    for team_id, score in (
+        (fixture.home_team_id, fixture.goals_home),
+        (fixture.away_team_id, fixture.goals_away),
+    ):
+        if score is None:
+            continue
+        goals = [e for e in events if e.team_id == team_id and is_goal(e)]
+        unnamed = [e.seq for e in goals if e.player_id is None and not e.player_name]
+        if len(unnamed) <= len(goals) - score:
+            hidden.update(unnamed)
+    return [e for e in events if e.seq not in hidden]
+
+
 def _player_kind(event: FixtureEvent) -> PlayerEventKind | None:
     """What a goal or card event is for its `player` (same rules as the timeline icons)."""
     kind = event.type.casefold()
     if kind == "goal":
-        if event.detail == "Missed Penalty" or "shootout" in (event.comments or "").casefold():
+        if not is_goal(event):
             return None
         return "own_goal" if event.detail == "Own Goal" else "goal"
     if kind == "card" and event.detail:

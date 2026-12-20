@@ -3,7 +3,8 @@
 Collection (guide §6.5):
 - the live sync stores the events of the live answer and every block of `/fixtures?ids=`
   answers (matches that just finished are read that way), at no extra request;
-- the `fixture_details` job reads recently finished matches still missing a final record;
+- the `fixture_details` job reads recently finished matches still missing a final record, and
+  reads again those whose goals do not add up to the score (`goal_recheck_targets`);
 - opening a page fetches `/fixtures?id=` once when nothing usable is stored (see
   `detail_fetch_due`), merging concurrent requests. Nothing is fetched before kickoff: the
   page only reads the lineup stored by the shared `prematch_lineups` job before kickoff.
@@ -54,7 +55,8 @@ from app.services.coach_names import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
-from app.services.lineup_facts import provider_id, with_match_facts
+from app.services.lineup_facts import provider_id, shown_events, with_match_facts
+from app.services.match_videos import NORMAL_FINISHES
 from app.services.name_ko import player_names_ko
 from app.services.reference import managed_seasons
 
@@ -285,6 +287,10 @@ def store_fixture_records(
 # Matches that finished within this window and still lack a final record are read once.
 FINAL_RECORD_WINDOW = timedelta(days=2)
 FINAL_RECORD_RETRY = timedelta(minutes=10)
+# The final record is read right after the whistle, and the provider may take a goal back later
+# (1557524, 2026-12-20: a 90+5' goal nobody scored). Within the same window a match whose goals
+# differ from its score is read again this often, whether the last read succeeded or not.
+GOAL_RECHECK = timedelta(hours=3)
 
 
 def _final_record_query(now: datetime):
@@ -308,8 +314,77 @@ def _final_record_query(now: datetime):
     )
 
 
+def _stored_goals(team_id):
+    """Goals on the stored timeline for one side (the SQL of `lineup_facts.is_goal`)."""
+    return (
+        select(func.count())
+        .where(
+            FixtureEvent.fixture_id == Fixture.id,
+            FixtureEvent.team_id == team_id,
+            func.lower(FixtureEvent.type) == "goal",
+            FixtureEvent.detail.is_distinct_from("Missed Penalty"),
+            func.coalesce(FixtureEvent.comments, "").not_ilike("%shootout%"),
+        )
+        .correlate(Fixture)
+        .scalar_subquery()
+    )
+
+
+def _goal_recheck_query(now: datetime):
+    """Matches with a final record whose goals differ from the score. One without a timeline
+    at all is left out: the provider does not cover its events."""
+    return (
+        select(Fixture.id)
+        .join(FixtureDetail, FixtureDetail.fixture_id == Fixture.id)
+        .where(
+            Fixture.status == "finished",
+            Fixture.finish_type.in_(sorted(NORMAL_FINISHES)),
+            Fixture.kickoff_at >= now - FINAL_RECORD_WINDOW,
+            FixtureDetail.fetched_status == Fixture.status,
+            FixtureDetail.fetched_at < now - GOAL_RECHECK,
+            or_(
+                FixtureDetail.last_failed_at.is_(None),
+                FixtureDetail.last_failed_at < now - GOAL_RECHECK,
+            ),
+            select(FixtureEvent.seq).where(FixtureEvent.fixture_id == Fixture.id).exists(),
+            or_(
+                _stored_goals(Fixture.home_team_id) != Fixture.goals_home,
+                _stored_goals(Fixture.away_team_id) != Fixture.goals_away,
+            ),
+        )
+        .order_by(Fixture.kickoff_at)
+    )
+
+
+def goal_recheck_targets(session: Session, now: datetime) -> list[int]:
+    return list(session.scalars(_goal_recheck_query(now).limit(100)))
+
+
+def without_lost_blocks(
+    session: Session, items: Iterable[dict[str, Any]], rechecked: set[int]
+) -> list[dict[str, Any]]:
+    """Leave out a re-read match whose answer lacks a block that is stored: the job counts it
+    as missing and the stored record stays."""
+    kept = []
+    for item in items:
+        fixture_id = (item.get("fixture") or {}).get("id")
+        if fixture_id in rechecked:
+            row = session.get(FixtureDetail, fixture_id)
+            blocks = ("statistics", "lineups", "players")
+            if not item.get("events") or (
+                row is not None
+                and any(getattr(row, key) and not item.get(key) for key in blocks)
+            ):
+                continue
+        kept.append(item)
+    return kept
+
+
 def needs_final_records(session: Session, now: datetime) -> bool:
-    return session.scalar(_final_record_query(now).limit(1)) is not None
+    return any(
+        session.scalar(query(now).limit(1)) is not None
+        for query in (_final_record_query, _goal_recheck_query)
+    )
 
 
 def final_record_targets(session: Session, now: datetime) -> list[int]:
@@ -857,11 +932,11 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
               and (fixture.status in BEFORE_KICKOFF or row.fetched_status != "scheduled"))
     empty = _empty_status(fixture, full_fetched, failed)
 
-    rows = list(session.scalars(
+    rows = shown_events(fixture, list(session.scalars(
         select(FixtureEvent)
         .where(FixtureEvent.fixture_id == fixture.id)
         .order_by(FixtureEvent.seq)
-    ))
+    )))
     stats = _statistics(fixture, row.statistics or []) if fetched else []
     lineups = _lineups(fixture, row.lineups or []) if fetched else []
     ratings = _ratings(fixture, row.players or []) if fetched else []

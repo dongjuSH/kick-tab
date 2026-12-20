@@ -30,7 +30,13 @@ from app.services.fixtures import (
     schedule_period,
     upsert_fixtures,
 )
-from app.services.match_detail import detail_fetch_due, ensure_records, store_fixture_records
+from app.services.match_detail import (
+    detail_fetch_due,
+    ensure_records,
+    goal_recheck_targets,
+    needs_final_records,
+    store_fixture_records,
+)
 from app.services.reference import managed_seasons
 from app.services.team_search import search_teams
 from app.sync import fixtures as fixture_jobs
@@ -297,6 +303,56 @@ def test_rejected_fixture_keeps_records_and_remains_retryable(
     assert row.last_failed_at is not None
     assert _event_minutes(session, bad_id) == [44]
     assert detail_fetch_due(session.get(Fixture, bad_id), row, now + timedelta(minutes=11))
+
+
+def _goal(minute, player, team=CITY):
+    return {"type": "Goal", "detail": "Normal Goal", "time": {"elapsed": minute},
+            "team": {"id": team}, "player": {"id": player, "name": f"P{player}"}}
+
+
+def _final(n, kickoff, events, goals=(2, 1), **blocks):
+    row = item(n, kickoff, "FT", goals=goals)
+    row.update(events=events, statistics=[], lineups=[], players=[], **blocks)
+    return row
+
+
+def test_goals_that_differ_from_the_score_are_read_again(session, monkeypatch):
+    """1557524 (2026-12-20): the provider took a 90+5' goal back after the final read."""
+    now = datetime.now(UTC)
+    kickoff = now - timedelta(hours=6)
+    good = [_goal(42, 1), _goal(76, 1), _goal(86, 2, ARSENAL)]
+    store_fixture_records(session, [
+        _final(111, kickoff, [*good, _goal(90, 3)]),  # one goal too many
+        _final(112, kickoff, good),  # adds up
+        _final(113, kickoff, []),  # no timeline: not covered
+        _final(114, now - timedelta(days=3), [*good, _goal(90, 3)]),  # outside the window
+    ], now - timedelta(hours=4))
+    ours = {BASE_ID + n for n in (111, 112, 113, 114)}
+    wrong = BASE_ID + 111
+    session.flush()
+    assert ours & set(goal_recheck_targets(session, now)) == {wrong}
+    assert not ours & set(goal_recheck_targets(session, now - timedelta(hours=2)))
+    assert needs_final_records(session, now)
+
+    answers = [[_final(111, kickoff, [])], [_final(111, kickoff, good)]]
+    monkeypatch.setattr(fixture_jobs, "final_record_targets", lambda *_: [])
+    monkeypatch.setattr(fixture_jobs, "goal_recheck_targets", lambda *_: [wrong])
+
+    def respond(request):
+        assert request.url.params["ids"] == str(wrong)
+        return httpx.Response(200, json={"errors": [], "response": answers.pop(0)})
+
+    with _records_client(respond) as client:
+        monkeypatch.setattr(JobContext, "api_football", lambda *args: client)
+        # An answer without the timeline keeps the stored one and waits for the next round.
+        with pytest.raises(JobPartialFailure, match=str(wrong)):
+            fixture_jobs.sync_final_records(JobContext(session=session, params={}))
+        assert _event_minutes(session, wrong) == [42, 76, 86, 90]
+        assert wrong not in goal_recheck_targets(session, now + timedelta(hours=2))
+        assert wrong in goal_recheck_targets(session, now + timedelta(hours=4))
+        fixture_jobs.sync_final_records(JobContext(session=session, params={}))
+    assert _event_minutes(session, wrong) == [42, 76, 86]
+    assert wrong not in goal_recheck_targets(session, now + timedelta(hours=4))
 
 
 def _at(day, hour=12, minute=0):  # 12:00 UTC = 21:00 KST the same calendar day

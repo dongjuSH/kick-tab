@@ -47,12 +47,14 @@ from app.services.fixtures import (
 from app.services.match_detail import (
     FINAL_STATUSES,
     final_record_targets,
+    goal_recheck_targets,
     mark_record_failures,
     needs_final_records,
     needs_prematch_lineups,
     prematch_lineup_targets,
     store_fixture_records,
     store_prematch_lineups,
+    without_lost_blocks,
 )
 from app.services.reference import managed_seasons
 from app.sync.reference import FATAL
@@ -329,12 +331,19 @@ def _named_final_fixtures(session: Session, value: str) -> list[int]:
 )
 def sync_final_records(ctx: JobContext) -> None:
     """Every five minutes: matches finished within the window whose final records are not
-    stored yet. By hand, `fixtures=1,2,3` reads those finished matches again through the same
-    path (the timeline keeps known ids, see `save_events`)."""
+    stored yet, and those whose goals still differ from the score. By hand, `fixtures=1,2,3`
+    reads those finished matches again through the same path (the timeline keeps known ids,
+    see `save_events`)."""
     session = ctx.session
     named = ctx.params.get("fixtures")
-    targets = (_named_final_fixtures(session, str(named)) if named
-               else final_record_targets(session, datetime.now(UTC)))
+    rechecked: set[int] = set()
+    if named:
+        targets = _named_final_fixtures(session, str(named))
+    else:
+        started = datetime.now(UTC)
+        targets = final_record_targets(session, started)
+        rechecked = set(goal_recheck_targets(session, started))
+        targets += sorted(rechecked)
     client = ctx.api_football()
     failed: list[int] = []
     for i in range(0, len(targets), IDS_PER_REQUEST):
@@ -350,7 +359,8 @@ def sync_final_records(ctx: JobContext) -> None:
             if isinstance(exc, FATAL):
                 break
             continue
-        seen = store_fixture_records(session, result.response or [], now)
+        items = without_lost_blocks(session, result.response or [], rechecked)
+        seen = store_fixture_records(session, items, now)
         missing = sorted(set(chunk) - seen)
         mark_record_failures(session, missing, now)
         failed.extend(missing)
