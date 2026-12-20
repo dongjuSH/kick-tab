@@ -68,7 +68,7 @@ IP 주소는 의견 보내기·인증번호 발송·로그인 요청의 과도�
 | --- | --- | --- | --- | --- | --- |
 | Supabase Inc. | 대한민국(서울, AWS ap-northeast-2 리전에 보관) — 국내 보관 처리 위탁 | 제2조의 서버 저장 항목 전체 | 서비스 이용 시 수시로, 암호화된 네트워크로 전송 | 데이터베이스 보관 | 제3조의 기간 또는 위탁 계약 종료 시까지 |
 | Plus Five Five, Inc.(Resend 운영사), 연락처 support@resend.com | 미국(발송 기록 등 데이터 보관), 일본(도쿄, 메일 발송 처리) | 이메일 주소, 인증번호가 담긴 메일 내용 | 인증번호를 요청할 때 암호화된 메일 전송(STARTTLS) | 인증 메일 발송 | 발송한 날부터 30일(메일 내용·발송 기록·로그, Resend 보관 기준) |
-| Google LLC (Gmail), 연락처 https://support.google.com/policies?p=privpol_privts | 미국 등 Google 데이터센터 소재 국가 | 운영자 메일함(kicktab-auth@gmail.com)으로 주고받는 문의·이의 제기·운영 통지(게시물 삭제·이용 제한 안내) 메일의 이메일 주소와 내용 | 메일을 주고받을 때 | 문의 답변, 이의 제기 처리, 운영 통지 | 처리를 마친 날부터 1년(운영자가 직접 삭제) |
+| Google LLC (Gmail), 연락처 https://support.google.com/policies?p=privpol_privts | 미국 등 Google 데이터센터 소재 국가 | 운영자 메일함(kicktab.auth@gmail.com)으로 주고받는 문의·이의 제기·운영 통지(게시물 삭제·이용 제한 안내) 메일의 이메일 주소와 내용 | 메일을 주고받을 때 | 문의 답변, 이의 제기 처리, 운영 통지 | 처리를 마친 날부터 1년(운영자가 직접 삭제) |
 | Cloudflare, Inc. (Turnstile), 연락처 privacyquestions@cloudflare.com | 미국 | IP 주소, 브라우저·기기 정보 등 자동 입력 방지 확인 신호 | 회원 가입·비밀번호 찾기에서 '인증번호 받기'를 누를 때, 암호화된 네트워크(HTTPS)로 전송 | 자동화된 대량 요청 차단(자동 입력 방지) | Cloudflare 개인정보 처리방침에 따라 업무 목적과 법적 의무에 필요한 기간(Cloudflare는 구체적인 기간을 공개하지 않음) |
 | Discord Inc., 연락처 privacy@discord.com | 미국 | 의견 유형·본문·보낸 화면 경로·회원 여부·접수 번호와 시각(이메일·닉네임 제외) | 의견을 보낼 때, 암호화된 네트워크(HTTPS)로 전송 | 운영자의 의견 확인 | 접수일부터 1년(운영자가 알림 메시지를 직접 삭제) |
 | Google LLC (Google Analytics), 연락처 https://support.google.com/policies?p=privpol_privts | 미국 등 Google 데이터센터 소재 국가 | 제2조의 이용 통계 항목 | 화면을 열 때와 이용 중 수시로, 암호화된 네트워크(HTTPS)로 전송 | 방문 통계 분석 | 수집한 날부터 14개월(운영자 설정) |
@@ -120,7 +120,7 @@ IP 주소는 의견 보내기·인증번호 발송·로그인 요청의 과도�
 | --- | --- |
 | 성명 | 신동주 |
 | 직위 | 운영자(개인정보 보호책임자 겸임) |
-| 연락처 | kicktab-auth@gmail.com |
+| 연락처 | kicktab.auth@gmail.com |
 
 개인정보 열람·정정·삭제·처리정지 요구는 위 개인정보 보호책임자가 접수하고 처리합니다.
 

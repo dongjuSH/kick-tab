@@ -16,5 +16,5 @@ export function byRequestText(count: number): string {
 }
 
 export function heldReasonText(reason: string): string {
-  return `사유: ${reason}. 잘못 숨겨졌다면 kicktab-auth@gmail.com으로 다시 확인을 요청해 주세요.`;
+  return `사유: ${reason}. 잘못 숨겨졌다면 kicktab.auth@gmail.com으로 다시 확인을 요청해 주세요.`;
 }

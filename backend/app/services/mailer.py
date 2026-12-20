@@ -32,7 +32,7 @@ SUBJECTS = {
 }
 PURPOSE_TEXT = {"signup": "회원가입", "password_reset": "비밀번호 찾기", "admin": "관리자 확인"}
 SITE_URL = "https://kicktab.app"
-CONTACT_EMAIL = "kicktab-auth@gmail.com"
+CONTACT_EMAIL = "kicktab.auth@gmail.com"
 # A PNG (mail clients do not show SVG) served by the frontend (public/brand).
 LOGO_URL = f"{SITE_URL}/brand/logo-mail.png"
 VALIDITY = "인증번호는 10분 동안 유효하며, 다시 받으면 이전 번호는 사용할 수 없습니다."
