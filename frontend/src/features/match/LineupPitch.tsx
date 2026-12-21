@@ -315,9 +315,10 @@ function TeamHeaders({ lineups, names }: { lineups: TeamLineup[]; names: Names }
 }
 
 const ROW =
-  "flex min-h-11 w-full cursor-pointer items-center rounded-control py-1 text-left hover:bg-surface";
+  "flex w-full cursor-pointer items-center rounded-control text-left hover:bg-surface";
 
-/** Number, name, position, when he came on (and went off), rating or why there is none. */
+/** Number, name, position, when he came on (and went off), rating or why there is none.
+ * Rows are 36px (user decision 2026-12-21): at 44px the players stood further apart than the team name above them. */
 function SubstituteRow({ side, player, onOpen }: { side: Side; player: LineupPlayer; onOpen: OpenRecord }) {
   const absence = absenceText(player);
   return (
@@ -328,9 +329,9 @@ function SubstituteRow({ side, player, onOpen }: { side: Side; player: LineupPla
         aria-label={recordButtonLabel(player)}
         aria-haspopup="dialog"
         onClick={(event) => openFrom(event, () => onOpen(side, player))}
-        className={cx(ROW, "gap-1.5")}
+        className={cx(ROW, "min-h-9 gap-1.5 py-0.5")}
       >
-        <span className="w-5 shrink-0 text-right text-label font-medium text-fg-muted">{player.number ?? MISSING}</span>
+        <span className="w-5 shrink-0 text-center text-label font-medium text-fg-muted">{player.number ?? MISSING}</span>
         <span className={cx("min-w-0 flex-1 truncate text-body font-medium", absence ? "text-fg-secondary" : "text-fg")}>
           {player.name}
         </span>
@@ -369,7 +370,7 @@ function Substitutes({ lineup, name, onOpen }: { lineup: TeamLineup; name: strin
     <section className="flex min-w-0 flex-col rounded-[12px] bg-subtle px-3 pt-3 pb-2 lg:px-4">
       <h4 className="text-body font-bold break-keep [overflow-wrap:anywhere] text-fg">{name}</h4>
       {subs.length ? (
-        <ul>
+        <ul className="mt-2.5">
           {subs.map((player, index) => (
             <SubstituteRow
               key={`${playerKey(lineup.side, player)}-${index}`}
@@ -414,9 +415,9 @@ function Roster({
               aria-label={recordButtonLabel(player)}
               aria-haspopup="dialog"
               onClick={(event) => openFrom(event, () => onOpen(lineup.side, player))}
-              className={cx(ROW, "gap-2 text-body")}
+              className={cx(ROW, "min-h-11 gap-2 py-1 text-body")}
             >
-              <span className="w-6 shrink-0 text-right text-small text-fg-muted">{player.number ?? MISSING}</span>
+              <span className="w-6 shrink-0 text-center text-small text-fg-muted">{player.number ?? MISSING}</span>
               <span className="min-w-0 flex-1 break-keep [overflow-wrap:anywhere] text-fg">{player.name}</span>
               <span className="shrink-0 text-small text-fg-muted">{positionText(player.position)}</span>
               {!prematch && <RatingBadge rating={player.stats.rating} />}
