@@ -138,6 +138,25 @@ def pg_advisory_lock(engine: Engine) -> Callable[[str], AbstractContextManager[b
     return lock
 
 
+@contextmanager
+def waiting_lock(job: str, wait: timedelta) -> Iterator[bool]:
+    """The job's lock for a short piece of other work, waiting for a run to end. False: it was
+    still held after `wait`."""
+    from app.db.session import get_engine
+
+    lock = pg_advisory_lock(get_engine())
+    end = time.monotonic() + wait.total_seconds()
+    while True:
+        with lock(job) as acquired:
+            if acquired:
+                yield True
+                return
+        if time.monotonic() >= end:
+            yield False
+            return
+        time.sleep(2)
+
+
 def _record_session(factory: SessionFactory, acquired: bool | Connection) -> Session:
     if isinstance(acquired, Connection):
         # The advisory lock and admission start in the same database transaction.
@@ -392,7 +411,9 @@ def run_job(
             run = record_session.get(SyncRun, run_id, with_for_update=True)
             if run is not None and run.status == "running":
                 if ctx is not None and ctx.recorded:
-                    run.params = {**merged, **ctx.recorded}
+                    # The row may hold more than the job was started with: what the job saved
+                    # there itself with its rows (video backfill) stays.
+                    run.params = {**(run.params or {}), **ctx.recorded}
                 run.status = status
                 run.finished_at = _db_now(record_session)
                 run.api_requests = api_requests

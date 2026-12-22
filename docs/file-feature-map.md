@@ -74,6 +74,7 @@ apps/
 | `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
 | `app/video_admin.py` | 운영 명령 `python -m app.video_admin` — 영상 채널 등록·공개·수집 켜고 끄기, 잘못 연결된 영상 내리기, 채널별 연결·보류 수 |
 | `app/video_trial.py` | 영상 매칭 비공개 시험 `python -m app.video_trial`(DB 쓰기 없음, 채널별 결과·CSV) |
+| `app/video_backfill.py`, `app/sync/video_backfill.py` | 운영 명령 `python -m app.video_backfill` — 지난 경기 영상 채우기(시즌별 `run`, `status`, 표본 CSV `sample`, 검수 뒤 공개 `approve`, 최근 실행 `undo`). 승인 전에는 공개되지 않음, 예약 없음, 하루 공유 사용량 1,500단위에서 멈춤 |
 | `app/services/youtube_units.py` | YouTube 공유 사용량(태평양 날짜별, 요청 직전 원자적 차감) — 수집·운영 명령·시험·채우기 공통 |
 | `app/news_purge.py` | 운영 명령 `python -m app.news_purge` — 저장 뉴스·팀 연결 전부 삭제(Brave 계약 종료 때만, 확인 문구 입력 필수, 예약 없음) |
 

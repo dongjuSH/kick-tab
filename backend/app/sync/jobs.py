@@ -13,5 +13,6 @@ from app.sync import (  # noqa: F401
     standings,
     team_detail,
     top5,
+    video_backfill,
     videos,
 )

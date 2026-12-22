@@ -28,7 +28,7 @@ Held videos are kept only to improve these rules (no operator work list).
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 # The upload must come within this time after kickoff: a match of up to 3 hours (extra time,
@@ -239,6 +239,12 @@ class ChannelRef:
     channel_id: str
     tier: str
     competition_ids: frozenset[int]
+    # Rights of a season that are recorded on their own (seed SEASON_COMPETITIONS).
+    by_season: Mapping[int, frozenset[int]] = field(default_factory=dict)
+
+    def shows(self, fixture: FixtureRef) -> bool:
+        rights = self.by_season.get(fixture.season, self.competition_ids)
+        return fixture.competition_id in rights
 
 
 @dataclass(frozen=True)
@@ -516,7 +522,7 @@ def decide(
     ]
     if not nearby:
         return Decision("held", None, kind, "no_match_in_window")
-    own = [f for f in nearby if f.competition_id in channel.competition_ids]
+    own = [f for f in nearby if channel.shows(f)]
     if not own:
         return Decision("held", None, kind, "competition_outside_channel")
     first = scan.first

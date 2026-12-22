@@ -1,6 +1,7 @@
 """Official match videos (chat 04, 2026-12-14): matching rules, choice, re-check, YouTube
 client limits and the switch-guarded API. No network, no database."""
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -1202,7 +1203,9 @@ def test_rematch_reads_only_and_applies_only_to_unmoved_rows():
         privacy="public",
         plays_in_korea=True,
     )
-    channel = SimpleNamespace(channel_id="UCc", tier="domestic", competition_ids=[39])
+    channel = SimpleNamespace(
+        channel_id="UCc", handle="@c", tier="domestic", competition_ids=[39]
+    )
     session = MagicMock()
     session.execute.return_value = [(row, "9")]
     session.scalars.return_value = [channel]
@@ -1238,6 +1241,7 @@ def test_rematch_command_saves_the_old_values_and_puts_them_back(tmp_path):
     file = tmp_path / "rematch.json"
     session = MagicMock()
     with (
+        patch.object(video_admin, "waiting_lock", lambda *_: nullcontext(True)),
         patch.object(video_admin, "get_sessionmaker", lambda: lambda: session),
         patch.object(video_admin, "rematch_stored", lambda *a: [change, skipped]),
         patch.object(video_admin, "apply_rematch", return_value=([inverse], ["skipped"])) as apply,

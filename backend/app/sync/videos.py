@@ -41,6 +41,7 @@ from app.config import settings
 from app.models.fixture import Fixture
 from app.models.name_ko import TeamNameKo
 from app.models.reference import Team, TeamAlias
+from app.models.sync_run import SyncRun
 from app.models.video import VideoCandidate, VideoChannel
 from app.providers.youtube import (
     VideoState,
@@ -49,6 +50,7 @@ from app.providers.youtube import (
     YouTubePageTokenInvalid,
     YouTubeStopped,
 )
+from app.seed.video_channels import SEASON_COMPETITIONS
 from app.services.match_videos import (
     AFTER_MATCH,
     EXTRA_ALIASES,
@@ -65,6 +67,9 @@ from app.sync.registry import JobContext, JobPartialFailure, register_job
 
 logger = logging.getLogger(__name__)
 UNITS = "units"
+BACKFILL_JOB = "video_backfill"
+# hold_reason of a backfilled video that fits its match and waits for the operator's approval.
+REVIEW = "backfill_review"
 RECENT = timedelta(days=7)
 RECHECK_RECENT = timedelta(hours=20)
 RECHECK_OLD = timedelta(days=7)
@@ -163,7 +168,14 @@ def _teams(fixtures: Iterable[FixtureRef], until: datetime) -> frozenset[int]:
 
 
 def channel_ref(channel: VideoChannel) -> ChannelRef:
-    return ChannelRef(channel.channel_id, channel.tier, frozenset(channel.competition_ids))
+    """The one rule of what a channel may be linked to: new uploads, renamed videos, `rematch`
+    and the backfill all use it."""
+    return ChannelRef(
+        channel.channel_id,
+        channel.tier,
+        frozenset(channel.competition_ids),
+        SEASON_COMPETITIONS.get(channel.handle or "", {}),
+    )
 
 
 def _playable(state: VideoState) -> bool:
@@ -520,7 +532,11 @@ def rematch_stored(session: Session, now: datetime) -> list[Rematch]:
     Nothing is written, not even to the session's objects (Codex N2): see `apply_rematch`."""
     rows = list(
         session.execute(
-            select(VideoCandidate, _VIDEO_REVISION).where(VideoCandidate.removed.is_(False))
+            select(VideoCandidate, _VIDEO_REVISION).where(
+                VideoCandidate.removed.is_(False),
+                # Backfilled videos become public by their own approval only.
+                VideoCandidate.hold_reason.is_distinct_from(REVIEW),
+            )
         )
     )
     times = [r.published_at for r, _ in rows if r.published_at]
@@ -583,8 +599,25 @@ def _stale_channels(now: datetime):
     return VideoChannel.confirmed_at < now - KEEP_FOR
 
 
+def _old_checkpoints(now: datetime):
+    """Backfill runs whose saved position (video ids and times) holds anything past 30 days,
+    by when it was read: a later run may have copied it (Codex N8)."""
+    return (
+        SyncRun.job == BACKFILL_JOB,
+        SyncRun.params["oldest_read"].astext < (now - KEEP_FOR).isoformat(),
+        SyncRun.params.has_key("channels"),
+    )
+
+
 def purge_expired(session: Session, now: datetime) -> int:
-    """Rows not confirmed for 30 days; channels not confirmed for 30 days go whole (S3)."""
+    """Rows not confirmed for 30 days; channels not confirmed for 30 days go whole (S3); so do
+    the positions saved by the backfill."""
+    session.execute(
+        update(SyncRun)
+        .where(*_old_checkpoints(now))
+        .values(params=SyncRun.params.op("-")("channels"))
+        .execution_options(synchronize_session=False)
+    )
     stale = list(session.scalars(select(VideoChannel.channel_id).where(_stale_channels(now))))
     result = session.execute(delete(VideoCandidate).where(_expired(now)))
     _drop_channels(session, stale)
@@ -609,6 +642,8 @@ def _ready(session: Session, params: Mapping[str, Any]) -> bool:
     expired = select(VideoCandidate.video_id).where(_expired(now)).limit(1)
     stale = select(VideoChannel.channel_id).where(_stale_channels(now)).limit(1)
     if session.scalar(expired) is not None or session.scalar(stale) is not None:
+        return True
+    if session.scalar(select(SyncRun.id).where(*_old_checkpoints(now)).limit(1)) is not None:
         return True
     return bool(_unresolved_to_clean(session, now))
 

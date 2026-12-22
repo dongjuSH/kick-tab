@@ -115,6 +115,8 @@ class Channel:
 class Upload:
     video_id: str
     published_at: datetime | None
+    # Only when asked for (`uploads(titles=True)`); same cost.
+    title: str | None = None
 
 
 @dataclass(frozen=True)
@@ -277,11 +279,11 @@ class YouTubeClient:
         return {c.channel_id: c for c in found}
 
     def uploads(
-        self, playlist_id: str, page_token: str | None = None
+        self, playlist_id: str, page_token: str | None = None, *, titles: bool = False
     ) -> tuple[list[Upload], str | None]:
         """One page (newest first, up to 50) of a channel's uploads and the next page token."""
         params: dict[str, Any] = {
-            "part": "contentDetails",
+            "part": "snippet,contentDetails" if titles else "contentDetails",
             "playlistId": playlist_id,
             "maxResults": 50,
         }
@@ -296,7 +298,13 @@ class YouTubeClient:
             video_id = _text(details.get("videoId"), "playlistItem video id")
             # videoPublishedAt is left out for private or deleted videos (documented).
             published = _timestamp(details.get("videoPublishedAt"), "playlistItem time")
-            uploads.append(Upload(video_id, published))
+            title = None
+            if titles:
+                snippet = item.get("snippet")
+                if not isinstance(snippet, dict):
+                    raise YouTubeError("malformed playlistItem item")
+                title = _text(snippet.get("title"), "playlistItem title")
+            uploads.append(Upload(video_id, published, title))
         token = body.get("nextPageToken")
         if token is not None and not (isinstance(token, str) and token):
             raise YouTubeError("malformed page token")

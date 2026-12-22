@@ -41,3 +41,19 @@ CHANNELS: tuple[ChannelSeed, ...] = (
     ChannelSeed("ligue1", "@Ligue1", "overseas", "fr", (61,), embed=False),
     ChannelSeed("uefa", "@UEFA", "overseas", "en", (2, 3, 848), embed=False),
 )
+
+# What a broadcaster showed in each season, by handle: a match is judged by its own season, so
+# rights that move later never unlink an older season's videos. 2025-26 (checked 2026-12-22):
+# Coupang Play had the Premier League from that season on, with LaLiga, Bundesliga and Ligue 1;
+# SPOTV the UEFA club competitions and Serie A. A season not listed, and every league / UEFA
+# channel, uses the stored channel's `competition_ids`.
+SEASON_COMPETITIONS: dict[str, dict[int, frozenset[int]]] = {
+    "@coupangplaysports": {
+        2025: frozenset((39, 140, 78, 61)),
+        2026: frozenset((39, 140, 78, 61)),
+    },
+    "@SPOTV": {
+        2025: frozenset((2, 3, 848, 135)),
+        2026: frozenset((2, 3, 848, 135)),
+    },
+}
