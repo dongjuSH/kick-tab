@@ -3,10 +3,10 @@
 Every hour at :43 (minutes no other job uses on the hour):
 1. each channel with `collect`: its uploads, newest first, page by page (playlistItems.list,
    1 unit a page) back to an hour before the last upload read without a gap
-   (`scanned_through`, Codex R6·S4) or 51 hours, until a whole page is older; at most
+   (`scanned_through`, Codex R6·S4) or 99 hours, until a whole page is older; at most
    MAX_PAGES pages, a longer list carries on from `scan_token` in the next run; the point
    moves only when the pages and the new videos' states were all read. A video missing from
-   a valid videos.list answer (private, deleted) is asked again for 51 hours (`unresolved`);
+   a valid videos.list answer (private, deleted) is asked again for 99 hours (`unresolved`);
 2. the new videos' states and titles (videos.list, 1 unit per 50) -> linked / pending / held;
 3. pending videos (their match was not finished) are decided again from the stored title;
 4. linked and unavailable videos are confirmed again (videos.list) — uploads of the last 7
@@ -251,7 +251,7 @@ class Scan:
 
 def _scan_channel(client: YouTubeClient, channel: VideoChannel, now: datetime) -> Scan:
     """Uploads after the channel's scan point less an hour (re-read and de-duplicated by id:
-    same-time and late-listed uploads are not lost), never before the 51-hour window (older
+    same-time and late-listed uploads are not lost), never before the 99-hour window (older
     ones can no longer be linked). A run stopped by the page cap keeps the point and leaves its
     token and the newest time it saw (`scan_head`); the next run reads the newest pages only
     down to that head, then carries on down from the token to the point (Codex S4). Raises
@@ -439,7 +439,7 @@ def _still_asked(seen: datetime, now: datetime) -> bool:
 
 def _kept_unresolved(channel: VideoChannel, now: datetime) -> dict[str, datetime]:
     """The channel's unanswered uploads with the time each was first seen. They are asked for
-    51 hours (later they can no longer be linked); the id then stays, unasked, until 30 days,
+    99 hours (later they can no longer be linked); the id then stays, unasked, until 30 days,
     so a private video still on the list does not start over every run (Codex N3). Values that
     are no past time with a zone are dropped."""
     stored = channel.unresolved
@@ -686,7 +686,7 @@ def sync_videos(ctx: JobContext) -> None:
         budget.limit = max(0, full_limit - RECHECK_SHARE)
         found, upload_failed, points = _new_uploads(client, channels, known, now)
         failed.extend(upload_failed)
-        # Uploads not answered before are asked again with the new ones (51 hours at most).
+        # Uploads not answered before are asked again with the new ones (99 hours at most).
         for channel in channels:
             for video_id, seen in _kept_unresolved(channel, now).items():
                 owners = found.get(video_id, [])

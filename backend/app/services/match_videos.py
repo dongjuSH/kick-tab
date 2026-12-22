@@ -6,7 +6,7 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
 - both teams are named in the title (team ids from Korean / English names, unambiguous aliases
   and the extra short names below), and no other team of the candidate matches is;
 - the match is a stored fixture of a competition the channel holds rights for, kicked off
-  before the upload, and the upload came within 48 hours after the match (kickoff + 3 h);
+  before the upload, and the upload came within 4 days after the match (kickoff + 3 h);
 - named competition, season ("25-26") and round ("15R", "Matchweek 15") agree with it;
 - women's, youth, old re-edits, round compilations and non-match videos are held.
 - Codex 교차 검증 N2 (2026-12-14): a name two teams share holds the video, so does a B team
@@ -20,6 +20,11 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   which never rules a rival out. A title with two different scores uses none. A named leg
   counts only for a knockout tie with both legs stored (never a league round), and a leg we
   cannot tell never rules a rival out.
+- 2026-12-22 (first backfill of 2026-27): the window was 48 hours, which Friday matches missed
+  by minutes (Bundesliga and Ligue 1 upload them on Sunday night). After 48 hours the title has
+  to join the two teams ("A - B"): round reviews also come late and only mention them.
+- 2026-12-22: a third name ("리버풀 vs 맨유 플로리안 비르츠" also reads 비르) no longer holds one
+  that joins two teams once, unless it is listed or joined itself ("맨유 vs 코번트리, 맨시티").
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -32,9 +37,13 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 # The upload must come within this time after kickoff: a match of up to 3 hours (extra time,
-# penalties, stoppages) plus the 48 hours the rule allows after the end.
+# penalties, stoppages) plus the 4 days the rule allows after the end. An upload fits one match
+# only by its two teams, so a longer window adds no other pair; other meetings of the same two
+# teams are rivals the title must rule out.
 MATCH_SPAN = timedelta(hours=3)
-AFTER_MATCH = timedelta(hours=48)
+AFTER_MATCH = timedelta(days=4)
+# Later than this the two teams must be joined in the title (`TeamScan.joined`).
+PLAIN_AFTER_MATCH = timedelta(hours=48)
 # Earlier meetings of the same two teams looked at (two legs, league + cup, a replay).
 HISTORY = timedelta(days=60)
 NORMAL_FINISHES = frozenset({"normal", "aet", "pen"})
@@ -58,8 +67,13 @@ EXTRA_ALIASES: Mapping[int, tuple[str, ...]] = {
     3402: ("오모니아", "Omonia"),
     549: ("베식타스", "Besiktas"),
     114: ("Paris Football Club",),  # Paris FC ("PARIS SAINT-GERMAIN - PARIS FOOTBALL CLUB")
-    4665: ("Racing Club",),  # Racing Santander ("R. RACING CLUB")
+    4665: ("Racing Club", "산탄데르"),  # Racing Santander ("R. RACING CLUB")
     13976: ("사바",),  # Sabah FA
+    # 2026-12-22 backfill of 2026-27.
+    1660: ("엘버스베르크",),  # SV Elversberg
+    111: ("Havre AC",),  # Le Havre ("HAVRE AC - ANGERS SCO")
+    563: ("베르셰바",),  # Hapoel Beer Sheva
+    575: ("아테네",),  # AEK Athens (Panathinaikos is never called by the city)
 }
 
 _FLAGS = re.IGNORECASE
@@ -92,7 +106,7 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"모든 ?골|전체 ?골|골 ?모음|모음|베스트|best|top ?\d+|\d+ ?best|all (the )?goals|"
             r"tous les buts|todos los goles|tutti i gol|"
             r"every goal|goals of the|round-?up|주간|이주의|이번 주|weekly|this week|"
-            r"of the (week|month|season)|"
+            r"of the (week|month|season)|jornada de (tres|\d)|"
             r"\d+ ?(라운드|r) ?(전체|모든)|매치데이 ?\d+ ?전",
             _FLAGS,
         ),
@@ -232,6 +246,10 @@ class TeamScan:
     # The team named right before the title's one score (the other named right after it): the
     # order the score follows. None when it cannot be told.
     first: int | None = None
+    # The match of a title with three names, two of them joined ("A vs B"): see `_joined_pair`.
+    pair: frozenset[int] | None = None
+    # The title joins its two teams ("A vs B", "A FC - 1. FC B"), not just mentions both.
+    joined: bool = False
 
 
 @dataclass(frozen=True)
@@ -331,7 +349,10 @@ class TeamIndex:
         )
         ambiguous = ko_ambiguous or en_ambiguous or any(len(g) > 1 for g in single_hits.values())
         hits = [(kept[s], kept[e - 1] + 1, t) for s, e, t in ko if e] + en
-        return TeamScan(teams, ambiguous, reserve, _team_before_score(folded, hits, teams))
+        pair = _joined_pair(folded, hits, teams)
+        first = _team_before_score(folded, hits, set(pair) if pair else teams)
+        joined = bool(pair) or (len(teams) == 2 and _joined(folded, hits))
+        return TeamScan(teams, ambiguous, reserve, first, pair, joined)
 
 
 def video_kind(title: str) -> str | None:
@@ -401,6 +422,44 @@ def _named_score(text: str) -> tuple[int, int] | None:
 
 
 _GAP = re.compile(r"[^0-9a-z가-힣]*")
+# What stands between the two teams of a match.
+_JOIN = re.compile(r"\s*(?:vs?\.?|[-–]|대|\(?\d{1,2}\s*[-–:]\s*\d{1,2}\)?)\s*")
+# The same with the rest of a club's name around it ("BRESTOIS 29 - 1. FC ").
+_JOIN_LOOSE = re.compile(r"[^|,!?]{0,12}(?:(?<![0-9a-z])vs?(?![0-9a-z])|[-–])[^|,!?]{0,12}")
+# A team right after or before one of these is part of a list or of another match.
+_LISTED_BEFORE = re.compile(r"(?:[,&/+·]|(?<![0-9a-z])vs?\.?|[-–]|(?<![가-힣])대)\s*$")
+_LISTED_AFTER = re.compile(r"\s*(?:[,&/+·]|vs?(?![0-9a-z])|[-–]|대(?![가-힣]))")
+
+
+def _joined(folded: str, hits: Sequence[tuple[int, int, int]]) -> bool:
+    return any(
+        a != b and start >= end and _JOIN_LOOSE.fullmatch(folded, end, start)
+        for _, end, a in hits
+        for start, _, b in hits
+    )
+
+
+def _joined_pair(
+    folded: str, hits: Sequence[tuple[int, int, int]], teams: set[int]
+) -> frozenset[int] | None:
+    """The match of a title that names three teams but joins only two of them, once. The third
+    is then part of a player's name ("비르츠", "윌리엄스 바넷") or a passing mention ("맨유전 골이
+    생각나는"). None when it is listed or joined too: the title may show several matches."""
+    if len(teams) != 3 or {t for *_, t in hits} != teams:
+        return None
+    pairs = {
+        frozenset((a, b))
+        for _, end, a in hits
+        for start, _, b in hits
+        if a != b and start >= end and _JOIN.fullmatch(folded, end, start)
+    }
+    if len(pairs) != 1:
+        return None
+    pair = pairs.pop()
+    others = [(s, e) for s, e, t in hits if t not in pair]
+    if any(_LISTED_BEFORE.search(folded[:s]) or _LISTED_AFTER.match(folded, e) for s, e in others):
+        return None
+    return pair
 
 
 def _team_before_score(
@@ -512,6 +571,8 @@ def decide(
         return Decision("held", None, kind, "youth")
     if len(teams) < 2:
         return Decision("held", None, kind, "one_team" if teams else "no_team")
+    if scan.pair:
+        teams = set(scan.pair)
     if len(teams) > 2:
         return Decision("held", None, kind, "many_teams")
     nearby = [
@@ -520,6 +581,10 @@ def decide(
         if {f.home_team_id, f.away_team_id} == teams
         and f.kickoff_at <= published_at <= f.kickoff_at + MATCH_SPAN + AFTER_MATCH
     ]
+    if nearby and not scan.joined:
+        plain = MATCH_SPAN + PLAIN_AFTER_MATCH
+        if all(published_at > f.kickoff_at + plain for f in nearby):
+            return Decision("held", None, kind, "late_mention")
     if not nearby:
         return Decision("held", None, kind, "no_match_in_window")
     own = [f for f in nearby if channel.shows(f)]

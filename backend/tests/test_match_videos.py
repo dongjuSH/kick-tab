@@ -138,7 +138,7 @@ def test_clues_that_disagree_with_the_match_hold_it(title, reason):
 
 
 def test_match_time_channel_rights_and_finish_rules():
-    late = AFTER + timedelta(hours=49)
+    late = AFTER + timedelta(hours=97)
     assert run("맨유 vs 코번트리 하이라이트", published=late).hold_reason == "no_match_in_window"
     before = KICKOFF - timedelta(minutes=5)
     assert run("맨유 vs 코번트리 하이라이트", published=before).hold_reason == "no_match_in_window"
@@ -478,6 +478,69 @@ def test_videos_job_waits_for_a_key_and_a_channel_but_always_purges():
         assert videos._ready(session, {}) is True
 
 
+# --- 2026-12-22: videos the first backfill of 2026-27 missed -------------------------------
+
+
+def test_a_friday_match_uploaded_on_sunday_night_is_linked():
+    # Bundesliga and Ligue 1 upload Friday's match 51.3 to 53 hours after kickoff.
+    sunday = KICKOFF + timedelta(hours=53)
+    assert run("맨유 vs 코번트리 하이라이트", published=sunday).state == "linked"
+    last = KICKOFF + timedelta(hours=99)
+    assert run("맨유 vs 코번트리 하이라이트", published=last).state == "linked"
+    # The two teams met again inside the longer window: the title has to tell which one.
+    cup = fixture(id=99, competition=45, kickoff=KICKOFF - timedelta(hours=72))
+    held = run("맨유 vs 코번트리 하이라이트", [fixture(), cup])
+    assert (held.state, held.hold_reason) == ("held", "several_matches")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "[프리미어리그] 15R 맨유 vs 코번트리 맨시티우스 주요장면",  # part of a player's name
+        "맨시티전 골이 생각나는 추가골 I 프리미어리그 I 맨유 vs 코번트리",  # a passing mention
+        "Man City loanee scores | Manchester United 2-1 Coventry | Highlights",
+    ],
+)
+def test_a_third_name_does_not_hold_the_one_joined_match(title):
+    decision = run(title, [fixture(goals=(2, 1))])
+    assert (decision.state, decision.fixture_id) == ("linked", 1557503)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "맨시티, 맨유 vs 코번트리 하이라이트",
+        "맨유 vs 코번트리 & 맨시티 하이라이트",
+        "맨유 vs 코번트리 | 맨시티 vs 어딘가 하이라이트",
+        "맨유 vs 코번트리 | 어딘가 vs 맨시티 하이라이트",
+        "맨유 vs 코번트리 vs 맨시티 하이라이트",
+        "맨유 코번트리 맨시티 하이라이트",
+    ],
+)
+def test_a_title_of_several_matches_stays_held(title):
+    assert run(title).hold_reason == "many_teams"
+
+
+def test_a_late_title_that_only_mentions_the_two_teams_is_held():
+    late = KICKOFF + timedelta(hours=60)
+    mention = "맨유와 코번트리의 명승부, 해트트릭까지"
+    assert run(mention).state == "linked"
+    assert run(mention, published=late).hold_reason == "late_mention"
+    for title in (
+        "맨유 vs 코번트리 하이라이트",
+        "MANCHESTER UNITED FC - 1. FC COVENTRY | Highlights",
+        "Manchester United 2-1 Coventry | Highlights",
+    ):
+        assert run(title, published=late).state == "linked", title
+    review = "Manchester United y Coventry firman un partidazo de hat-tricks | Jornada de 3"
+    assert run(review).hold_reason == "compilation"
+
+
+def test_the_score_of_the_joined_match_still_has_to_agree():
+    title = "Man City loanee scores | Manchester United 1-2 Coventry | Highlights"
+    assert run(title, [fixture(goals=(2, 1))]).hold_reason == "score_mismatch"
+
+
 # --- Codex 교차 검증 2026-12-14 (N2): wrong links found with made-up titles ---------------
 
 REAL_MADRID, BARCELONA, INTER, AC_MILAN = 541, 529, 505, 489
@@ -606,7 +669,7 @@ def test_broken_or_refused_answers_never_read_as_gone_videos():
 def test_a_replay_needs_a_clue_the_first_meeting_does_not_share():
     cup_only = ChannelRef("UCcup", "domestic", frozenset({45}))
     old = fixture(id=4, competition=45, kickoff=KICKOFF, goals=(2, 1))
-    replay = fixture(id=5, competition=45, kickoff=KICKOFF + timedelta(days=3), goals=(1, 2))
+    replay = fixture(id=5, competition=45, kickoff=KICKOFF + timedelta(days=5), goals=(1, 2))
     late = replay.kickoff_at + timedelta(hours=5)
     both = [old, replay]
     # "FA Cup" names both matches: it tells nothing apart.
@@ -778,9 +841,9 @@ def test_uploads_are_read_back_to_the_last_scan_point():
     # A failed second page: nothing moves.
     found, failed, points = _new_uploads(_Pages(pages, now, fail_at=1), [channel], set(), now)
     assert failed == ["UCc"] and points == {}
-    # Without a point (first run) the 51-hour window bounds the scan.
+    # Without a point (first run) the 99-hour window bounds the scan.
     first = _channel_ns()
-    client = _Pages([[("a", 1), ("b", 60)], [("never", 70)]], now)
+    client = _Pages([[("a", 1), ("b", 100)], [("never", 110)]], now)
     found, _, points = _new_uploads(client, [first], {"a"}, now)
     assert found == {} and client.calls == 2 and points["UCc"].point == now - timedelta(hours=1)
 
@@ -1031,11 +1094,11 @@ def test_undated_items_never_stop_the_scan_alone():
     assert "fresh" in found and {"p1", "p2"} <= set(found)
 
 
-def test_unanswered_uploads_are_asked_for_51_hours_and_never_start_over():
+def test_unanswered_uploads_are_asked_for_99_hours_and_never_start_over():
     from app.sync.videos import _kept_unresolved, _new_uploads, _store_unresolved
 
-    now = KICKOFF + timedelta(days=3)
-    given_up = (now - timedelta(hours=52)).isoformat()
+    now = KICKOFF + timedelta(days=5)
+    given_up = (now - timedelta(hours=100)).isoformat()
     channel = _channel_ns(now - timedelta(hours=5))
     channel.unresolved = {
         "private": given_up,
@@ -1047,7 +1110,7 @@ def test_unanswered_uploads_are_asked_for_51_hours_and_never_start_over():
     }
     pages = [[("private", None), ("fresh", None), ("new", 1)]]
     found, _, _ = _new_uploads(_Pages(pages, now), [channel], {"saved"}, now)
-    assert set(found) == {"fresh", "new"}  # still listed, but asked for 51 hours already
+    assert set(found) == {"fresh", "new"}  # still listed, but asked for 99 hours already
     _store_unresolved(channel, ["fresh", "private"], {"saved", "new"}, now)
     assert channel.unresolved == {"private": given_up, "fresh": now.isoformat()}
     # Published at last: it has a time now and is asked again.

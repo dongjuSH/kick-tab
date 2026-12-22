@@ -121,7 +121,7 @@ def _rules():
         yield
 
 
-SEASON_LIST = uploads(STAMP - timedelta(days=3), 80, step=4)  # back to February 2026
+SEASON_LIST = uploads(STAMP - timedelta(days=5), 80, step=4)  # back to February 2026
 
 
 def test_a_season_is_read_down_to_three_old_pages_and_links_only_are_asked():
@@ -146,7 +146,7 @@ def test_a_season_is_read_down_to_three_old_pages_and_links_only_are_asked():
 
 
 def test_two_old_pages_never_complete_a_season():
-    late = uploads(STAMP - timedelta(days=3), 5)
+    late = uploads(STAMP - timedelta(days=5), 5)
     old = uploads(season_start(2026) - timedelta(days=30), 10, first=100)
     more = uploads(STAMP - timedelta(days=20), 5, first=200)
     end = uploads(season_start(2026) - timedelta(days=60), 25, first=300)
@@ -200,7 +200,7 @@ def _half_read(pages=4):
 @pytest.mark.parametrize("new", [0, 3, 12])
 def test_new_uploads_push_the_saved_page_down(new):
     rows, saved = _half_read()
-    pushed = [*uploads(STAMP - timedelta(days=2, hours=12), new, first=900, step=0), *SEASON_LIST]
+    pushed = [*uploads(STAMP - timedelta(days=4, hours=12), new, first=900, step=0), *SEASON_LIST]
     client = FakeClient(pushed)
     Memory(client, rows, saved).channel(CHANNEL)
     assert client.pages[:3] == [None, "5", "15"] and None not in client.pages[1:]
@@ -304,7 +304,7 @@ def test_an_answered_title_or_channel_that_does_not_fit_is_not_stored():
 
 def test_held_highlights_go_to_the_review_file(tmp_path):
     file = tmp_path / "held.csv"
-    items = uploads(STAMP - timedelta(days=3), 5, title="H")
+    items = uploads(STAMP - timedelta(days=5), 5, title="H")
     Memory(FakeClient(items), {}, {}, held_file=str(file)).channel(CHANNEL)
     lines = file.read_text(encoding="utf-8").splitlines()
     assert len(lines) == 5 and lines[0].startswith("UCc,H0,")
@@ -337,7 +337,7 @@ def test_a_page_cap_never_stands_still():
     rows, saved = _half_read(pages=2)
     seen, pushed = [], list(SEASON_LIST)
     for step in range(3):
-        new = uploads(STAMP - timedelta(days=2, hours=12), 15, first=900 + 20 * step, step=0)
+        new = uploads(STAMP - timedelta(days=4, hours=12), 15, first=900 + 20 * step, step=0)
         pushed = [*new, *pushed]
         Memory(FakeClient(pushed), rows, saved, max_pages=1).channel(CHANNEL)
         seen.append(saved["UCc"]["oldest"])
@@ -359,7 +359,7 @@ def test_pages_with_few_dated_uploads_move_the_position_on():
 
 def test_undated_or_out_of_order_pages_never_complete_a_season():
     """Codex N3: old, old, undated, old, then a video of the season."""
-    late = uploads(STAMP - timedelta(days=3), 5)
+    late = uploads(STAMP - timedelta(days=5), 5)
     old = uploads(season_start(2026) - timedelta(days=30), 25, first=100)
     undated = [Upload(f"P{i}", None, "Private video") for i in range(5)]
     found = uploads(STAMP - timedelta(days=60), 5, first=200)
