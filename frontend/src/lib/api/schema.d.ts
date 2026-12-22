@@ -1824,6 +1824,16 @@ export interface components {
              * @default false
              */
             videoAvailable: boolean;
+            /**
+             * Videotabshown
+             * @default false
+             */
+            videoTabShown: boolean;
+            /**
+             * Videodirectopen
+             * @default false
+             */
+            videoDirectOpen: boolean;
         };
         /** MatchInfoResponse */
         MatchInfoResponse: {

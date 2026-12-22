@@ -95,6 +95,9 @@ class Settings(BaseSettings):
     # after the visitor presses play.
     video_links_enabled: bool = False
     video_player_enabled: bool = False
+    # 2026-12-30 (privacy policy of that day, docs/youtube-video-drafts.md 6.5): no consent
+    # buttons; the player loads when the visitor opens the video tab. Off: the consent screen.
+    video_direct_open: bool = False
 
     api_football_key: SecretStr = SecretStr("")
     brave_search_api_key: SecretStr = SecretStr("")

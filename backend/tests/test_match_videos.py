@@ -29,6 +29,7 @@ from app.services.match_videos import (
     decide,
     rank,
     video_tab_open,
+    video_tab_shown,
 )
 from app.services.youtube_units import DailyUnitsReached
 from app.sync.registry import OwnershipLost
@@ -169,6 +170,11 @@ def test_preference_order_and_video_tab():
     assert not video_tab_open("finished", "normal", False)
     assert not video_tab_open("finished", "walkover", True)
     assert not video_tab_open("abandoned", None, True)
+    # 2026-12-22: a dimmed tab wherever the record tabs are, none while the switch is off.
+    assert video_tab_shown("live", True) and video_tab_shown("finished", True)
+    assert not video_tab_shown("scheduled", True)
+    assert not video_tab_shown("abandoned", True)
+    assert not video_tab_shown("finished", False)
 
 
 def state(**overrides):

@@ -1,12 +1,13 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
 import { PlayerPhoto, TeamCrest } from "@/components/common/TeamCrest";
 import { Button } from "@/components/ui/Button";
 import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
-import { Tabs, tabId, tabPanelId } from "@/components/ui/Tabs";
+import { Tabs, tabId, tabPanelId, type TabItem } from "@/components/ui/Tabs";
 import { cx } from "@/components/ui/cx";
 import type {
   BlockStatus,
@@ -31,11 +32,11 @@ import {
   timelineRows,
 } from "./model";
 import { LineupState, LineupsView } from "./LineupPitch";
-import { MatchVideoPanel } from "./MatchVideoPanel";
+import { MatchVideoPanel, type DirectOpen } from "./MatchVideoPanel";
 import { matchRecordsQuery } from "./queries";
 
 // Tab order (2026-12-14, Figma 963:21865): lineup, timeline, team stats, video. Player ratings
-// live in the lineup tab; the video tab exists only for a normal finish with videos on.
+// live in the lineup tab; the video tab is drawn while videos are on, open only with a video.
 export const RECORD_TABS = [
   { value: "lineups", label: "라인업" },
   { value: "timeline", label: "타임라인" },
@@ -45,10 +46,45 @@ export const RECORD_TABS = [
 export type RecordTab = (typeof RECORD_TABS)[number]["value"];
 type BlockTab = Exclude<RecordTab, "video">;
 
-/** The tabs a match shows: no video tab unless the server opened it (normal finish, switch on,
- * a video to show — Codex N8). */
-export function recordTabsFor(info: MatchInfo) {
-  return RECORD_TABS.filter((item) => item.value !== "video" || info.videoAvailable);
+/** The tabs a match shows (2026-12-22, Codex N3): the video tab wherever the server draws it
+ * (switch on, live or finished), dimmed unless a video can be shown (normal finish, a published
+ * video). A server from before then sends only `videoAvailable`. */
+export function recordTabsFor(info: MatchInfo): TabItem<RecordTab>[] {
+  const drawn = info.videoTabShown ?? info.videoAvailable;
+  return RECORD_TABS.flatMap((item): TabItem<RecordTab>[] =>
+    item.value !== "video" ? [{ ...item }] : drawn ? [{ ...item, disabled: !info.videoAvailable }] : [],
+  );
+}
+
+/** A `?tab=` that may be shown: in the list and not dimmed (a dimmed tab never opens by address). */
+export function openRecordTab(tabs: readonly TabItem<RecordTab>[], tab: RecordTab | null): tab is RecordTab {
+  return tab !== null && tabs.some((item) => item.value === tab && !item.disabled);
+}
+
+const NOTE = "pt-4 break-keep text-small text-fg-muted";
+const NOTE_LINK = "underline underline-offset-2";
+
+/** Under the record tabs (Figma 963:21860): why the video tab is dimmed (focus never reaches
+ * it), or, without consent buttons, what opening it does (privacy policy 2026-12-30, 6.5 N1). */
+function VideoNote({ info, tabs }: { info: MatchInfo; tabs: readonly TabItem<RecordTab>[] }) {
+  const video = tabs.find((item) => item.value === "video");
+  if (!video) return null;
+  if (video.disabled) return <p className={NOTE}>영상: 공개된 공식 영상이 없습니다</p>;
+  if (!info.videoDirectOpen) return null;
+  return (
+    <p className={NOTE}>
+      &lsquo;영상&rsquo; 탭을 열면 YouTube 플레이어를 불러오며, Google이 이용 정보를 직접 수집할 수 있습니다. 영상
+      탭을 여는 것은{" "}
+      <a href="https://www.youtube.com/t/terms" target="_blank" rel="noopener noreferrer" className={NOTE_LINK}>
+        YouTube 서비스 약관
+      </a>
+      과{" "}
+      <Link href="/privacy#article-6" className={NOTE_LINK}>
+        KickTab 개인정보 처리방침(제6조)
+      </Link>
+      에 동의하는 것으로 봅니다.
+    </p>
+  );
 }
 
 /** Without a usable `?tab=`: the lineup when it is provided, otherwise the timeline. */
@@ -339,6 +375,7 @@ function Panel({
   names,
   teams,
   onRetry,
+  direct = null,
 }: {
   tab: RecordTab;
   info: MatchInfo;
@@ -346,8 +383,9 @@ function Panel({
   names: Names;
   teams: Teams;
   onRetry: () => void;
+  direct?: DirectOpen | null;
 }) {
-  if (tab === "video") return <MatchVideoPanel fixtureId={info.match.id} />;
+  if (tab === "video") return <MatchVideoPanel fixtureId={info.match.id} direct={direct} />;
   if (tab === "lineups") return <LineupsPanel info={info} records={records} names={names} onRetry={onRetry} />;
   const block = records[BLOCK_OF[tab]];
   if (block.status !== "available" || !block.data) {
@@ -385,12 +423,15 @@ export function MatchRecords({
   infoUpdatedAt,
   tab,
   onTab,
+  onTabReset,
 }: {
   info: MatchInfo;
   infoUpdatedAt: number;
   /** From `?tab=`; null when the URL names no tab (or an unknown one). */
   tab: RecordTab | null;
   onTab: (tab: RecordTab) => void;
+  /** Drops `?tab=` from the address (replace), leaving the other parameters. */
+  onTabReset: () => void;
 }) {
   const query = useQuery(matchRecordsQuery(info.match));
   const status = info.match.status;
@@ -417,6 +458,34 @@ export function MatchRecords({
   const records0 = query.data?.data;
   if (records0 && firstDefault === null) setFirstDefault(defaultRecordTab(records0));
 
+  // Without consent buttons the player loads only for a tab the visitor picked here (6.5 N1):
+  // the tabs then select on Enter, Space or a click, never on an arrow key.
+  const [pickedVideo, setPickedVideo] = useState(false);
+  const pick = (value: RecordTab) => {
+    setPickedVideo(value === "video");
+    onTab(value);
+  };
+  const direct: DirectOpen | null = info.videoDirectOpen
+    ? { picked: pickedVideo, onOpen: () => setPickedVideo(true) }
+    : null;
+  const activation = info.videoDirectOpen ? "manual" : "auto";
+  // `?tab=video` with no video to show — by address, or the one being watched was taken down or
+  // the switch turned off (Codex N3): the address loses only that value and, when focus was in
+  // the card (the now dimmed tab or the panel that went away), it returns to the selected tab.
+  const videoClosed = tab === "video" && !info.videoAvailable;
+  const watched = useRef(false);
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (tab === "video" && info.videoAvailable) watched.current = true;
+    if (!videoClosed) return;
+    onTabReset();
+    const active = watched.current ? document.activeElement : undefined;
+    if (active !== undefined && (!active || active === document.body || card.current?.contains(active))) {
+      card.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+    }
+    watched.current = false;
+  }, [tab, info.videoAvailable, videoClosed, onTabReset]);
+
   if (!query.data) {
     const failure = (
       <DataState
@@ -432,11 +501,19 @@ export function MatchRecords({
       return <section className={CARD}>{failure}</section>;
     }
     const failedTabs = recordTabsFor(info);
-    const failedShown: RecordTab = tab && failedTabs.some((item) => item.value === tab) ? tab : "timeline";
+    const failedShown: RecordTab = openRecordTab(failedTabs, tab) ? tab : "timeline";
     return (
-      <section className={cx(CARD, "gap-0")} aria-labelledby={`${idBase}-title`}>
+      <section ref={card} className={cx(CARD, "gap-0")} aria-labelledby={`${idBase}-title`}>
         <h2 id={`${idBase}-title`} className="pb-3 text-subtitle font-bold">경기 기록</h2>
-        <Tabs items={failedTabs} value={failedShown} onChange={onTab} label="경기 기록" idBase={idBase} fill="mobile" />
+        <Tabs
+          items={failedTabs}
+          value={failedShown}
+          onChange={pick}
+          label="경기 기록"
+          idBase={idBase}
+          fill="mobile"
+          activation={activation}
+        />
         <div
           role="tabpanel"
           id={tabPanelId(idBase, failedShown)}
@@ -444,8 +521,9 @@ export function MatchRecords({
           tabIndex={0}
           className="pt-4"
         >
-          {failedShown === "video" ? <MatchVideoPanel fixtureId={info.match.id} /> : failure}
+          {failedShown === "video" ? <MatchVideoPanel fixtureId={info.match.id} direct={direct} /> : failure}
         </div>
+        <VideoNote info={info} tabs={failedTabs} />
       </section>
     );
   }
@@ -464,7 +542,7 @@ export function MatchRecords({
 
   const tabs = recordTabsFor(info);
   const fallback = firstDefault ?? defaultRecordTab(records);
-  const shown: RecordTab = tab && tabs.some((item) => item.value === tab) ? tab : fallback;
+  const shown: RecordTab = openRecordTab(tabs, tab) ? tab : fallback;
 
   const statuses = [records.events, records.statistics, records.lineups, records.players].map((b) => b.status);
   if (statuses.every((s) => s === "not_provided") && !info.videoAvailable) {
@@ -480,14 +558,22 @@ export function MatchRecords({
   const updatedAt = query.data.meta.updatedAt;
 
   return (
-    <section className={cx(CARD, "gap-0")} aria-labelledby={`${idBase}-title`}>
+    <section ref={card} className={cx(CARD, "gap-0")} aria-labelledby={`${idBase}-title`}>
       <div className="flex items-baseline justify-between gap-3 pb-3">
         <h2 id={`${idBase}-title`} className="text-subtitle font-bold">경기 기록</h2>
         {info.match.status === "live" && updatedAt && (
           <p className="text-small text-fg-muted">{`마지막 갱신 ${formatKstTime(updatedAt)}`}</p>
         )}
       </div>
-      <Tabs items={tabs} value={shown} onChange={onTab} label="경기 기록" idBase={idBase} fill="mobile" />
+      <Tabs
+        items={tabs}
+        value={shown}
+        onChange={pick}
+        label="경기 기록"
+        idBase={idBase}
+        fill="mobile"
+        activation={activation}
+      />
       {query.isError && <RefreshFailure onRetry={retry} />}
       {partial && (
         <p className="mt-4 rounded-control bg-subtle px-3 py-2 text-small text-fg-secondary">
@@ -501,8 +587,9 @@ export function MatchRecords({
         tabIndex={0}
         className="pt-4"
       >
-        <Panel tab={shown} info={info} records={records} names={names} teams={teams} onRetry={retry} />
+        <Panel tab={shown} info={info} records={records} names={names} teams={teams} onRetry={retry} direct={direct} />
       </div>
+      <VideoNote info={info} tabs={tabs} />
     </section>
   );
 }

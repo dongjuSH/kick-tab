@@ -553,6 +553,12 @@ def rank(tier: str, kind: str | None) -> int:
     return (0 if tier == "domestic" else 2) + (0 if kind == "highlight" else 1)
 
 
+def video_tab_shown(status: str, links_enabled: bool) -> bool:
+    """The video tab is drawn, dimmed unless `video_tab_open`, wherever the record tabs are
+    (2026-12-22): live and finished matches; before kickoff there is no tab row."""
+    return links_enabled and status in ("live", "finished")
+
+
 def video_tab_open(status: str, finish_type: str | None, links_enabled: bool) -> bool:
     """The video tab exists for a normal finish only, and only while the switch is on."""
     return links_enabled and status == "finished" and finish_type in NORMAL_FINISHES

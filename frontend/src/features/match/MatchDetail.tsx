@@ -174,6 +174,7 @@ export function MatchDetail({ id }: { id: number }) {
               tab={tab}
               // The default depends on the records, so a chosen tab always stays in the URL.
               onTab={(value) => setParam("tab", value, "")}
+              onTabReset={() => setParam("tab", "", "")}
             />
           </div>
         )}

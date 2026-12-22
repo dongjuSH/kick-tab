@@ -36,6 +36,11 @@ class MatchInfo(ApiModel):
     # switch (VIDEO_LINKS_ENABLED) is on, and only when a video can be shown (Codex N8); the
     # tab then reads GET /fixtures/{id}/video.
     video_available: bool = False
+    # The video tab is drawn (dimmed when `video_available` is false) while the switch is on
+    # (2026-12-22 user decision: a disabled tab instead of none, Codex N3).
+    video_tab_shown: bool = False
+    # Video screen without consent buttons (VIDEO_DIRECT_OPEN, from 2026-12-30).
+    video_direct_open: bool = False
 
 
 class UpdatedMeta(ApiModel):
