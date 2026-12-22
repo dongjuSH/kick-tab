@@ -1,7 +1,7 @@
 """Official YouTube channels read for match videos (chat 04, 2026-12-14).
 
-Order of preference on a match page: domestic Korean highlights > domestic key moments >
-overseas official. Domestic rights 2026-27 (official announcements and the broadcasters'
+Order of preference on a match page: domestic Korean highlights > overseas highlights >
+key moments. Domestic rights 2026-27 (official announcements and the broadcasters'
 schedules, checked 2026-12-14): Coupang Play — Premier League, LaLiga, Bundesliga, Ligue 1;
 SPOTV — UEFA club competitions (to 2026-27) and Serie A. Club channels are not read: about
 100 channels would cost ~2,400 units a day for one page an hour (over the 2,000 cap).

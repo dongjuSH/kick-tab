@@ -165,8 +165,8 @@ def test_preference_order_and_video_tab():
         key=lambda pair: rank(*pair),
     )
     assert order[0] == ("domestic", "highlight")
-    assert order[1] == ("domestic", "key_moments")
-    assert order[2] == ("overseas", "highlight")
+    assert order[1] == ("overseas", "highlight")  # a whole match before one domestic goal
+    assert order[2] == ("domestic", "key_moments")
     assert video_tab_open("finished", "aet", True)
     assert not video_tab_open("finished", "normal", False)
     assert not video_tab_open("finished", "walkover", True)
@@ -534,6 +534,53 @@ def test_a_late_title_that_only_mentions_the_two_teams_is_held():
         assert run(title, published=late).state == "linked", title
     review = "Manchester United y Coventry firman un partidazo de hat-tricks | Jornada de 3"
     assert run(review).hold_reason == "compilation"
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "First Win Of The Season",
+        "First Goals Of The Season",
+        "Goal Of The Season?!",
+        "Rashford Strikes First of the Season",
+        "This Is Premier League HISTORY!",
+    ],
+)
+def test_a_headline_about_the_season_is_no_compilation(headline):
+    match = "MANCHESTER UNITED - COVENTRY | Highlights | Matchday 15"
+    assert run(f"{headline} | {match}").state == "linked"
+    assert run(f"{headline} | MANCHESTER UNITED-COVENTRY | HIGHLIGHTS").state == "linked"
+    # Without the highlight form, or of another match, it stays held.
+    assert run(f"{headline} | Manchester United v Coventry goals").state == "held"
+    assert run(f"{headline} | {match}".replace("15", "14")).hold_reason == "round_mismatch"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "ALL THE BEST GOALS OF THE SEASON | MANCHESTER UNITED - COVENTRY | Highlights",
+        "Every Goal Of The Month | MANCHESTER UNITED - COVENTRY | Highlights",
+        "Best of Rashford | Goal Of The Month: November 2025 | Highlights",
+        "On This Day In History | MANCHESTER UNITED - COVENTRY | Highlights",
+    ],
+)
+def test_real_compilations_and_old_matches_stay_held(title):
+    assert run(title).hold_reason in {"compilation", "re_edit"}
+
+
+def test_a_city_name_links_only_the_match_its_club_played():
+    """아테네 is AEK here: a Panathinaikos match called by the city stays held."""
+    aek, panathinaikos = 575, 617
+    names = [("코모", 895), ("AEK 아테네", aek), ("아테네", aek), ("파나티나이코스", panathinaikos)]
+    spotv = ChannelRef("UCspotv", "domestic", frozenset({2, 3, 848}))
+
+    def at(away):
+        match = fixture(competition=2, round_=5, home=895, away=away)
+        title = "[25-26 UCL] 코모 vs 아테네 하이라이트"
+        return decide(title, AFTER, spotv, [match], TeamIndex(names))
+
+    assert at(aek).state == "linked"
+    assert at(panathinaikos).hold_reason == "no_match_in_window"
 
 
 def test_the_score_of_the_joined_match_still_has_to_agree():
@@ -1031,6 +1078,11 @@ def test_a_video_that_plays_here_comes_first_and_blocked_channels_are_links():
         session.execute.return_value.all.return_value = [blocked]
         only = video_read.published_video(session, 1)
         assert (only.video_id, only.playable) == ("laliga", False)
+        # Schalke 2-1 Gladbach showed one goal although two whole highlights were linked.
+        goal = row("coupang", "domestic", "key_moments", True, 1)
+        whole = row("bundesliga", "overseas", "highlight", True, 9)
+        session.execute.return_value.all.return_value = [goal, whole]
+        assert video_read.published_video(session, 1).video_id == "bundesliga"
 
 
 # --- Codex 4차 재검증 2026-12-14 (A1~A3) ------------------------------------------------------

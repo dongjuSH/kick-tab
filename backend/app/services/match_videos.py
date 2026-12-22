@@ -25,6 +25,8 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   to join the two teams ("A - B"): round reviews also come late and only mention them.
 - 2026-12-22: a third name ("리버풀 vs 맨유 플로리안 비르츠" also reads 비르) no longer holds one
   that joins two teams once, unless it is listed or joined itself ("맨유 vs 코번트리, 맨시티").
+- 2026-12-22 (check of all published videos): the headline of one match's highlights may talk
+  about the season ("First Win Of The Season | A - B | Highlights"); that is no compilation.
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -122,6 +124,12 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+# "Headline | A - B | Highlights ...": the video of one match, whatever its headline says about
+# the season or history. Only these words are passed over; "BEST GOALS OF THE SEASON" is held.
+_MATCH_HIGHLIGHT = re.compile(
+    r"\|[^|]+[-–][^|]+\|\s*(?:extended |cinematic )?highlights\b", _FLAGS
+)
+_HEADLINE_TALK = re.compile(r"\bof the (?:week|month|season)\b|\bhistory\b", _FLAGS)
 # Spanish / French / Italian highlight words, and the Ligue 1 form "A - B (1-2) | Week 14".
 HIGHLIGHT = re.compile(
     r"하이라이트|highlights?\b|\bh/?l\b|extended|\bresumen\b|\br[ée]sum[ée]\b|\bsintesi\b|"
@@ -364,6 +372,8 @@ def video_kind(title: str) -> str | None:
 
 
 def hold_reason_of(title: str) -> str | None:
+    if _MATCH_HIGHLIGHT.search(title):
+        title = _HEADLINE_TALK.sub(" ", title)
     for reason, pattern in HOLD_RULES:
         if pattern.search(title):
             return reason
@@ -620,8 +630,9 @@ def decide(
 
 
 def rank(tier: str, kind: str | None) -> int:
-    """Lower is better: domestic highlight, domestic key moments, overseas highlight, ..."""
-    return (0 if tier == "domestic" else 2) + (0 if kind == "highlight" else 1)
+    """Lower is better: highlights before key moments (one goal is not the match), domestic
+    before overseas within each (2026-12-22)."""
+    return (0 if kind == "highlight" else 2) + (0 if tier == "domestic" else 1)
 
 
 def video_tab_shown(status: str, links_enabled: bool) -> bool:

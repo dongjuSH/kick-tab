@@ -35,7 +35,7 @@ def published_video(
 ) -> MatchVideo | None:
     """Best linked video of a publishing channel that is public and plays in Korea: one that
     plays in KickTab first (the tab's purpose; a channel that blocks embedding is link only),
-    then domestic highlights > domestic key moments > overseas, then the earliest upload."""
+    then highlights > key moments, domestic first within each, then the earliest upload."""
     rows = session.execute(
         select(VideoCandidate, VideoChannel)
         .join(VideoChannel, VideoChannel.channel_id == VideoCandidate.channel_id)
