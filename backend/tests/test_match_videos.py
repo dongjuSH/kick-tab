@@ -39,6 +39,7 @@ from app.sync.videos import apply_check
 KICKOFF = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
 AFTER = KICKOFF + timedelta(hours=3)
 MAN_UTD, COVENTRY, MAN_CITY, ARSENAL = 33, 1346, 50, 42
+WEEK = timedelta(days=7)
 COUPANG = ChannelRef("UCcoupang", "domestic", frozenset({39, 45, 140, 78, 61}))
 INDEX = TeamIndex(
     [
@@ -1406,3 +1407,93 @@ def test_a_video_listed_by_two_channels_goes_to_the_one_the_answer_names():
         videos.sync_videos(SimpleNamespace(session=session, guard=None, recorded={}))
     assert used == ["UCa"] and session.add.call_count == 1
     assert first.unresolved == second.unresolved == {}
+
+
+# --- 2026-12-23: first half of 2025-26 -------------------------------------------------------
+
+
+def test_the_home_team_named_first_rules_the_other_leg_out():
+    from dataclasses import replace
+
+    cup = ChannelRef("UCspotv", "domestic", frozenset({2}))
+    first = replace(
+        fixture(id=1, competition=2, home=LIVERPOOL, away=ARSENAL, kickoff=KICKOFF),
+        round="Round of 16",
+    )
+    second = replace(
+        first, id=2, home_team_id=ARSENAL, away_team_id=LIVERPOOL, kickoff_at=KICKOFF + WEEK
+    )
+    late = second.kickoff_at + timedelta(hours=8)
+    both = [first, second]
+    title = "[25/26 UCL] 아스널 vs Liverpool 3분 하이라이트｜SPOTV FOOTBALL"
+    assert LEAGUE_INDEX.scan(title).home == ARSENAL
+    assert decide(title, late, cup, both, LEAGUE_INDEX).fixture_id == 2
+    # The other order: maybe the first leg shown again.
+    title = "[25/26 UCL] Liverpool vs 아스널 3분 하이라이트｜SPOTV FOOTBALL"
+    assert decide(title, late, cup, both, LEAGUE_INDEX).hold_reason == "needs_clue"
+    # Not joined, or joined both ways: no order.
+    for loose in ("Arsenal beat Liverpool", "Arsenal vs Liverpool | Liverpool vs Arsenal"):
+        assert LEAGUE_INDEX.scan(loose).home is None
+        assert decide(f"{loose} | Highlights", late, cup, both, LEAGUE_INDEX).state == "held"
+    # The same home team in both meetings: the order tells nothing.
+    again = replace(second, id=3, kickoff_at=second.kickoff_at - timedelta(days=30))
+    title = "Arsenal vs Liverpool Highlights"
+    assert decide(title, late, cup, [again, second], LEAGUE_INDEX).hold_reason == "needs_clue"
+
+
+def test_a_round_written_as_an_ordinal_is_read():
+    from app.services.match_videos import _named_round
+
+    assert _named_round("JUVENTUS-NAPOLI 3-0 | HIGHLIGHTS | 22ª GIORNATA | SERIE A") == 22
+    assert _named_round("Lens CARTONNE à Lyon | 34ème journée - Ligue 1") == 34
+    assert _named_round("Monaco S’ÉCLATE face au Havre | 1ère journée - Ligue 1") == 1
+    assert _named_round("Rennes FRAPPE FORT à Lille | 17e journée - Ligue 1") == 17
+    assert _named_round("3e VICTOIRE CONSÉCUTIVE pour Rennes") is None
+
+
+def test_ligue_1_headlines_are_matched_by_round_and_club():
+    lens, lyon, psg, paris_fc, monaco = 116, 80, 85, 114, 91
+    index = TeamIndex(
+        [
+            ("Lens", lens),
+            ("Lyon", lyon),
+            ("PSG", psg),
+            ("Paris FC", paris_fc),
+            ("Monaco", monaco),
+            ("Tottenham", 47),
+        ]
+    )
+    ligue_1 = ChannelRef("UCligue1", "overseas", frozenset({61}))
+    played = [
+        fixture(id=1, competition=61, home=lyon, away=lens),
+        fixture(id=2, competition=61, home=psg, away=monaco),
+        fixture(id=3, competition=61, home=monaco, away=lens, kickoff=KICKOFF - WEEK, round_=14),
+    ]
+    end = "| 15ème journée - Ligue 1 McDonald's 25/26"
+
+    def held(title, channel=ligue_1):
+        decision = decide(title, AFTER, channel, played, index)
+        return decision.fixture_id or decision.hold_reason
+
+    assert held(f"Lens CARTONNE à Lyon {end}") == 1
+    assert held(f"Thauvin DÉCISIF, Lens GARDE la place de LEADER {end}") == 1
+    assert held(f"Tolisso SAUVE l'OL en TOUTE FIN de match {end}") == 1
+    # A comeback is no second leg; a club of another competition is no match of the round.
+    assert held(f"Monaco PLONGE malgré le RETOUR de Pogba {end}") == 2
+    assert held(f"Lee et Barcola ASSURENT, le PSG ATTEND Tottenham {end}") == 2
+    # Clubs of two matches of the round; none; another round or season.
+    assert held(f"Lens passe DEVANT le PSG {end}") == "several_matches"
+    assert held(f"João Neves fait le SHOW {end}") == "no_team"
+    assert held("Lens ENCHAINE | 13ème journée - Ligue 1 McDonald's") == "no_match_in_window"
+    assert held("Lens ENCHAINE | 15ème journée - Ligue 1 24/25") == "no_match_in_window"
+    # Round reviews and skills keep out, and the form is read on Ligue 1's own channel only.
+    for other in (
+        "TOUS LES BUTS de la 15ème journée | Ligue 1 McDonald's 25/26",
+        "Le FESTIVAL d'Oyedele à Lens | Top Skills - 15e journée - Ligue 1 McDonald's 25/26",
+        "Résumé 15ème journée | Ligue 1 McDonald's 25/26",
+    ):
+        assert decide(other, AFTER, ligue_1, played, index).state == "held"
+    assert held(f"Lens CARTONNE à Lyon {end}", COUPANG) == "not_highlight"
+    # The title alone (before the upload time is asked for) is not passed over as no highlight.
+    title = f"Lens CARTONNE à Lyon {end}"
+    assert decide(title, None, ligue_1, (), TeamIndex([])).hold_reason == "no_upload_time"

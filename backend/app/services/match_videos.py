@@ -27,6 +27,10 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   that joins two teams once, unless it is listed or joined itself ("맨유 vs 코번트리, 맨시티").
 - 2026-12-22 (check of all published videos): the headline of one match's highlights may talk
   about the season ("First Win Of The Season | A - B | Highlights"); that is no compilation.
+- 2026-12-23 (backfill of 2025-26): "A vs B" names the home team first (all 3,454 linked videos
+  whose order can be read), so it rules out the return match of a match A played at home.
+  Ligue 1's own 2025-26 titles ("Lens CARTONNE à Lyon | 34ème journée - Ligue 1") name a round
+  and one or both teams: linked when just one match of that round fits (`_decide_headline`).
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -166,7 +170,29 @@ ROUND_PATTERNS = (
         r"\b(?:matchweek|matchday|gameweek|md|gw|round|jornada|giornata|spieltag|journée)\s*(\d{1,2})\b",
         _FLAGS,
     ),
+    # "22ª GIORNATA", "34ème journée", "1ère journée".
+    re.compile(
+        r"(?<!\d)(\d{1,2}) ?(?:ª|[èe]me|[èe]?re|e) (?:giornata|jornada|journ[ée]e)\b", _FLAGS
+    ),
 )
+# The highlights of one match on Ligue 1's own channel in 2025-26: a headline, then the round.
+# "TOUS LES BUTS de la 26ème journée | Ligue 1" and "... | Top Skills - 25e journée" are not.
+LIGUE_1 = 61
+_ROUND_HEADLINE = re.compile(
+    r"^[^|]+\|\s*\d{1,2} ?(?:[èe]me|[èe]?re|e) journ[ée]e\s*-\s*ligue ?1(?!\d)[^|]*$", _FLAGS
+)
+# Club initials of those headlines; read there only (elsewhere they are words or other clubs).
+_HEADLINE_INITIALS: Mapping[str, int] = {
+    "OM": 81,
+    "OL": 80,
+    "LOSC": 79,
+    "PFC": 114,
+    "AJA": 108,
+    "HAC": 111,
+    "TFC": 96,
+    "RCSA": 95,
+    "ASM": 91,
+}
 # "25-26", "26/27" and "2016/17" (an old match re-edited with the same two teams).
 SEASON_PATTERN = re.compile(r"(?<!\d)(?:20)?(\d{2})\s*[-/]\s*(\d{2})(?!\d)")
 FIXTURE_ROUND = re.compile(r"^Regular Season - (\d+)$")
@@ -258,6 +284,8 @@ class TeamScan:
     pair: frozenset[int] | None = None
     # The title joins its two teams ("A vs B", "A FC - 1. FC B"), not just mentions both.
     joined: bool = False
+    # The team named first where the title joins the two: the home team. None when not told.
+    home: int | None = None
 
 
 @dataclass(frozen=True)
@@ -360,7 +388,8 @@ class TeamIndex:
         pair = _joined_pair(folded, hits, teams)
         first = _team_before_score(folded, hits, set(pair) if pair else teams)
         joined = bool(pair) or (len(teams) == 2 and _joined(folded, hits))
-        return TeamScan(teams, ambiguous, reserve, first, pair, joined)
+        home = _team_joined_first(folded, hits, set(pair) if pair else teams)
+        return TeamScan(teams, ambiguous, reserve, first, pair, joined, home)
 
 
 def video_kind(title: str) -> str | None:
@@ -447,6 +476,21 @@ def _joined(folded: str, hits: Sequence[tuple[int, int, int]]) -> bool:
         for _, end, a in hits
         for start, _, b in hits
     )
+
+
+def _team_joined_first(
+    folded: str, hits: Sequence[tuple[int, int, int]], teams: set[int]
+) -> int | None:
+    """The team before the "vs" / "-" of a title joining its two teams, None when both are."""
+    if len(teams) != 2:
+        return None
+    firsts = {
+        a
+        for _, end, a in hits
+        for start, _, b in hits
+        if {a, b} == teams and start >= end and _JOIN_LOOSE.fullmatch(folded, end, start)
+    }
+    return firsts.pop() if len(firsts) == 1 else None
 
 
 def _joined_pair(
@@ -565,6 +609,8 @@ def decide(
 ) -> Decision:
     """Where one video belongs. `fixtures` are the stored matches around the upload time
     (any status); the decision itself makes no request."""
+    if channel.competition_ids == {LIGUE_1} and _ROUND_HEADLINE.match(title):
+        return _decide_headline(title, published_at, fixtures, index)
     kind = video_kind(title)
     reason = hold_reason_of(title)
     if reason:
@@ -616,17 +662,65 @@ def decide(
         and {f.home_team_id, f.away_team_id} == teams
         and (f in nearby or fixture.kickoff_at - HISTORY <= f.kickoff_at < fixture.kickoff_at)
     ]
+    if scan.home == fixture.home_team_id:
+        rivals = [f for f in rivals if f.home_team_id == scan.home]
     # A leg we cannot tell for the rival does not rule it out.
     if any(
         _clues_disagree(title, r, fixtures, first, unordered_score=False) in (None, "leg_unknown")
         for r in rivals
     ):
         return Decision("held", None, kind, "needs_clue")
+    return _by_status(fixture, kind)
+
+
+def _by_status(fixture: FixtureRef, kind: str | None) -> Decision:
     if fixture.status in UNDECIDED:
         return Decision("pending", None, kind, "match_not_finished")
     if fixture.status != "finished" or fixture.finish_type not in NORMAL_FINISHES:
         return Decision("held", None, kind, "not_normal_finish")
     return Decision("linked", fixture.id, kind, None)
+
+
+def _decide_headline(
+    title: str,
+    published_at: datetime | None,
+    fixtures: Sequence[FixtureRef],
+    index: TeamIndex,
+) -> Decision:
+    """A `_ROUND_HEADLINE` title: the one match of the named round a named team played. A club
+    of another match of that round named too ("passe DEVANT le PSG") leaves two: held."""
+    kind = "highlight"
+    reason = hold_reason_of(title)
+    if reason:
+        return Decision("held", None, kind, reason)
+    if published_at is None:
+        return Decision("held", None, kind, "no_upload_time")
+    scan = index.scan(title)
+    if scan.ambiguous:
+        return Decision("held", None, kind, "ambiguous_team")
+    teams = scan.teams | {
+        team
+        for initials, team in _HEADLINE_INITIALS.items()
+        if re.search(rf"(?<!\w){initials}(?!\w)", title)
+    }
+    if not teams:
+        return Decision("held", None, kind, "no_team")
+    season, title_round = _named_season(title), _named_round(title)
+    # No leg is read: "le RETOUR de Pogba" is a comeback.
+    matches = [
+        f
+        for f in fixtures
+        if f.competition_id == LIGUE_1
+        and season in (None, f.season)
+        and f.round == f"Regular Season - {title_round}"
+        and teams & {f.home_team_id, f.away_team_id}
+        and f.kickoff_at <= published_at <= f.kickoff_at + MATCH_SPAN + AFTER_MATCH
+    ]
+    if not matches:
+        return Decision("held", None, kind, "no_match_in_window")
+    if len(matches) > 1:
+        return Decision("held", None, kind, "several_matches")
+    return _by_status(matches[0], kind)
 
 
 def rank(tier: str, kind: str | None) -> int:
