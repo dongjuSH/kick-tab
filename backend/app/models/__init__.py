@@ -31,6 +31,7 @@ from app.models.reference import (
     TeamCompetitionSeason,
 )
 from app.models.review import Review, ReviewReaction
+from app.models.social import KakaoUnlinkNotice, SocialSignup
 from app.models.standings import (
     LeagueSync,
     Player,
@@ -79,6 +80,7 @@ __all__ = [
     "FixtureEvent",
     "HeadToHead",
     "ImageAsset",
+    "KakaoUnlinkNotice",
     "LeagueSync",
     "LineupRecordDay",
     "LineupTeamStat",
@@ -98,6 +100,7 @@ __all__ = [
     "ReviewReaction",
     "ReviewRemoval",
     "ReviewStrike",
+    "SocialSignup",
     "SquadMember",
     "Standing",
     "SyncRun",

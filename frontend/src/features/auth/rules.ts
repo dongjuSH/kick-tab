@@ -67,10 +67,25 @@ export function signupStatus(input: {
   }
   if (!verified) return { ready: false, message: "이메일 인증을 완료해 주세요." };
   if (!inputOk) return { ready: false, message: "닉네임과 비밀번호 입력을 확인해 주세요." };
+  return confirmationStatus(confirmations);
+}
+
+function confirmationStatus(confirmations: Confirmations): { ready: boolean; message: string } {
   if (!confirmations.termsOfService) return { ready: false, message: "서비스 이용약관 동의를 확인해 주세요." };
   if (!confirmations.privacyCollection) return { ready: false, message: "개인정보 수집·이용 동의를 확인해 주세요." };
   if (!confirmations.age14OrOlder) return { ready: false, message: "만 14세 이상인지 확인해 주세요." };
   return { ready: true, message: "가입하면 바로 로그인됩니다." };
+}
+
+/** The same line on the Kakao/Google signup page: no password, a code only when asked for. */
+export function socialSignupStatus(input: {
+  codeReady: boolean;
+  nickname: string;
+  confirmations: Confirmations;
+}): { ready: boolean; message: string } {
+  if (!input.codeReady) return { ready: false, message: "이메일 인증번호를 받아 입력해 주세요." };
+  if (!nicknameValid(input.nickname)) return { ready: false, message: "닉네임 입력을 확인해 주세요." };
+  return confirmationStatus(input.confirmations);
 }
 
 /** Field-level hints after the member typed something (empty fields stay quiet). */

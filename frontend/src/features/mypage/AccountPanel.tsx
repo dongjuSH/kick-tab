@@ -65,7 +65,11 @@ export function AccountPanel({ member }: { member: Member }) {
           }}
         />
       )}
-      <WithdrawDialog open={dialog === "withdraw"} onClose={() => setDialog(null)} />
+      <WithdrawDialog
+        loginMethod={member.loginMethod}
+        open={dialog === "withdraw"}
+        onClose={() => setDialog(null)}
+      />
     </div>
   );
 }

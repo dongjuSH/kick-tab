@@ -16,8 +16,10 @@ from sqlalchemy.orm import Session
 from app.api.errors import ApiError
 from app.config import settings
 from app.core.locks import advisory_key
+from app.models.social import SocialSignup
 from app.models.user import (
     AGREEMENT_ITEMS,
+    AuthIdentity,
     EmailVerification,
     RefreshToken,
     TermsAgreement,
@@ -272,6 +274,10 @@ class RefreshRejected(Exception):
     """No usable refresh token: the client becomes a guest."""
 
 
+class AccountWithdrawing(RefreshRejected):
+    """The member is leaving (`withdrawal.py`): no session continues or starts."""
+
+
 def refresh_session(db: Session, token: str, now: datetime) -> tuple[User, SessionTokens | None]:
     """Rotate a refresh token. A rotated token presented again outside the grace window is
     treated as stolen: the whole family is revoked. `None` tokens = concurrent rotation,
@@ -300,6 +306,9 @@ def refresh_session(db: Session, token: str, now: datetime) -> tuple[User, Sessi
     if user is None or row is None:
         db.rollback()
         raise RefreshRejected
+    if user.withdrawal_started_at is not None:
+        db.rollback()
+        raise AccountWithdrawing
     if row.revoked_at is not None:
         live = db.scalar(
             select(func.count())
@@ -400,6 +409,28 @@ AGREEMENT_FIELDS = {
 }
 
 
+def agreement_fields(agreements: dict[str, bool | None]) -> dict[str, str]:
+    """The message for every required confirmation that is not given (only True counts)."""
+    return {
+        AGREEMENT_FIELDS[item]: AGREEMENT_MESSAGES[item]
+        for item in AGREEMENT_ITEMS
+        if agreements.get(item) is not True
+    }
+
+
+def record_agreements(db: Session, user: User, now: datetime) -> None:
+    for item in AGREEMENT_ITEMS:
+        db.add(
+            TermsAgreement(
+                user_id=user.id,
+                item_id=item,
+                item_version=settings.terms_version,
+                confirmed=True,
+                agreed_at=now,
+            )
+        )
+
+
 def _password_fields(password: str, confirm: str, field: str, confirm_field: str) -> dict[str, str]:
     fields: dict[str, str] = {}
     if error := sec.password_error(password):
@@ -417,14 +448,13 @@ def signup(db: Session, data: SignupInput, now: datetime) -> tuple[User, Session
     if error := sec.nickname_error(data.nickname):
         fields["nickname"] = error
     fields |= _password_fields(data.password, data.password_confirm, "password", "passwordConfirm")
-    agreements = {
-        "terms_of_service": data.terms_of_service,
-        "privacy_collection": data.privacy_collection,
-        "age_14_or_older": data.age_14_or_older,
-    }
-    for item, value in agreements.items():
-        if value is not True:
-            fields[AGREEMENT_FIELDS[item]] = AGREEMENT_MESSAGES[item]
+    fields |= agreement_fields(
+        {
+            "terms_of_service": data.terms_of_service,
+            "privacy_collection": data.privacy_collection,
+            "age_14_or_older": data.age_14_or_older,
+        }
+    )
     if fields:
         raise _validation(fields)
 
@@ -453,16 +483,7 @@ def signup(db: Session, data: SignupInput, now: datetime) -> tuple[User, Session
     except IntegrityError:
         db.rollback()
         raise _nickname_conflict() from None
-    for item in AGREEMENT_ITEMS:
-        db.add(
-            TermsAgreement(
-                user_id=user.id,
-                item_id=item,
-                item_version=settings.terms_version,
-                confirmed=True,
-                agreed_at=now,
-            )
-        )
+    record_agreements(db, user, now)
     _spend(verification)
     tokens = start_session(db, user, now)
     db.commit()
@@ -547,12 +568,22 @@ def change_password(
 def delete_account(db: Session, user: User) -> None:
     """P-03 withdrawal: the account and (by cascade) its favourite teams, reviews, reactions,
     agreements, refresh tokens and identities are deleted; feedback only loses the link.
-    Pending codes for the address go too, so the same email can sign up as a new account.
+    Pending codes for the address go too, so the same email can sign up as a new account, and
+    so do the sign-up rows of the member's Kakao or Google account. A Kakao member leaves
+    through `withdrawal.withdraw`, which ends Kakao's link first.
 
     Lock order is the account row first, then the code rows — the same as a password reset
     (Codex 3차 참고), so the two never wait on each other in a cycle."""
     user = _lock_user(db, user.id) or user
     db.execute(delete(EmailVerification).where(EmailVerification.email == user.email))
+    linked = select(AuthIdentity.id).where(
+        AuthIdentity.user_id == user.id,
+        AuthIdentity.provider == SocialSignup.provider,
+        AuthIdentity.provider_user_id == SocialSignup.provider_user_id,
+    )
+    db.execute(
+        delete(SocialSignup).where(linked.exists()).execution_options(synchronize_session=False)
+    )
     db.delete(user)
     db.commit()
 

@@ -1,5 +1,5 @@
 """Puts the review terms of 2027-01-16 into the published documents (run once, that day, after
-the 2026-12-21 and 2026-12-22 versions are in): `backend/.venv/Scripts/python
+`social_terms_release.py` put the 2026-12-29 version in): `backend/.venv/Scripts/python
 docs/review_terms_release.py` from `apps`. The texts come from `review-moderation-drafts.md`.
 Every place has to be found exactly once, or nothing is written. Prints what is left to do.
 
@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-DAY, VERSION, BEFORE = "2027년 1월 16일", "2027-01-16", "2026-12-22"
+DAY, VERSION, BEFORE = "2027년 1월 16일", "2027-01-16", "2026-12-29"
 DRAFTS = (Path(__file__).parent / "review-moderation-drafts.md").read_text(encoding="utf-8")
 
 
@@ -68,7 +68,7 @@ def terms(path: Path) -> Document:
     )
     fourth = d.line("4. 이용 제한 중에도")
     d.swap(fourth, f"{fourth}\n" + quoted("**제9조 5항(더함, 4항 뒤)**"))
-    last = d.line("3. 바뀐 약관은 2026년 12월 22일부터")
+    last = d.line("4. 바뀐 약관은 2026년 12월 29일부터")
     d.swap(last, f"{last}\n" + quoted("**부칙(바꿈)**"))
     return d
 
@@ -85,8 +85,8 @@ def privacy(path: Path) -> Document:
     made = "이용약관 제9조에 따른 평가 작성 제한 기간(해당 회원만)"
     d.swap(made, f"{made}, " + coded("**제2조 '서비스 이용 중 자동 생성'에 더함:**"))
     d.swap(
-        "8. 기간이 지난 기록은 매일 1회",
-        f"8. {coded('**제3조에 더함:**')}\n9. 기간이 지난 기록은 매일 1회",
+        "10. 기간이 지난 기록은 매일 1회",
+        f"10. {coded('**제3조에 더함:**')}\n11. 기간이 지난 기록은 매일 1회",
     )
     d.swap(
         "해당 이메일의 인증 기록을 함께 삭제하며",
@@ -124,7 +124,7 @@ def privacy(path: Path) -> Document:
         "직접 로그아웃하면 즉시 삭제" + coded("**제9조 2항의 초안 설명에 더함:**"),
     )
     d.swap(
-        "이 개인정보 처리방침은 2026년 12월 22일부터 시행합니다.",
+        "이 개인정보 처리방침은 2026년 12월 29일부터 시행합니다.",
         f"이 개인정보 처리방침은 {DAY}부터 시행합니다.",
     )
     row = d.line(f"| {BEFORE} | {BEFORE} |")

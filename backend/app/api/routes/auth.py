@@ -1,6 +1,7 @@
 """Auth APIs (chat 02, AUTH-001~004, guide §6.2): email codes, signup, login, refresh,
 logout, password reset and the current member."""
 
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Request, Response, status
@@ -33,7 +34,13 @@ from app.schemas.auth import (
 from app.schemas.common import DataResponse
 from app.services import accounts
 from app.services import auth_security as sec
-from app.services.accounts import RESEND_WAIT, RefreshRejected, SignupInput, utcnow
+from app.services.accounts import (
+    RESEND_WAIT,
+    AccountWithdrawing,
+    RefreshRejected,
+    SignupInput,
+    utcnow,
+)
 from app.services.mail_quota import MAIL_QUOTA_KEY, mail_quota
 from app.services.mailer import EmailSender, get_email_sender
 from app.services.turnstile import code_action, verify_human
@@ -70,12 +77,36 @@ class _AcceptedMail:
         self.accepted = True
 
 
-def _hit(limiter: RateLimiter, key: str) -> None:
+def hit(limiter: RateLimiter, key: str) -> None:
     wait = limiter.hit(key)
     if wait is not None:
         raise ApiError(
             429, "RATE_LIMITED", TOO_MANY, headers={"Retry-After": retry_after_header(wait)}
         )
+
+
+def mail_with_quota[T](sender: EmailSender, send: Callable[[EmailSender], T]) -> T:
+    """Run `send` with one slot of the service-wide mail quota.
+
+    The slot is reserved atomically (check + record under one lock), so concurrent sends can
+    never pass the quota together (Codex 10 N1). A request that ends without a mail (taken
+    address, resend wait, send failure) gives its slot back; a mail the server already accepted
+    keeps it even if a later step (the DB commit) fails (Codex 10 N8)."""
+    wait, slot = mail_quota.reserve(MAIL_QUOTA_KEY)
+    if slot is None:
+        raise ApiError(
+            429,
+            "RATE_LIMITED",
+            MAIL_QUOTA_FULL,
+            headers={"Retry-After": retry_after_header(wait or 1)},
+        )
+    tracked = _AcceptedMail(sender)
+    try:
+        return send(tracked)
+    except BaseException:
+        if not tracked.accepted:
+            mail_quota.release(MAIL_QUOTA_KEY, slot)
+        raise
 
 
 @router.post("/email-codes", dependencies=[Depends(code_send_limit)])
@@ -89,29 +120,12 @@ def send_email_code(
         code_action(payload.purpose),
     )
     if not sec.email_error(payload.email):
-        _hit(code_email_limiter, f"{payload.purpose}:{sec.normalize_email(payload.email)}")
-    # Reserve a quota slot atomically (check + record under one lock), so concurrent sends can
-    # never pass the quota together (Codex 10 N1). A request that ends without a mail (taken
-    # address, resend wait, send failure) gives its slot back: only accepted mails stay counted.
-    wait, slot = mail_quota.reserve(MAIL_QUOTA_KEY)
-    if slot is None:
-        raise ApiError(
-            429,
-            "RATE_LIMITED",
-            MAIL_QUOTA_FULL,
-            headers={"Retry-After": retry_after_header(wait or 1)},
-        )
+        hit(code_email_limiter, f"{payload.purpose}:{sec.normalize_email(payload.email)}")
     now = utcnow()
-    tracked = _AcceptedMail(sender)
-    try:
-        expires_at = accounts.request_code(db, payload.email, payload.purpose, tracked, now)
-    except BaseException:
-        # A mail the server already accepted keeps its slot even if a later step (the DB
-        # commit) fails; only a request that ended before that gives its own slot back
-        # (Codex 10 N8).
-        if not tracked.accepted:
-            mail_quota.release(MAIL_QUOTA_KEY, slot)
-        raise
+    expires_at = mail_with_quota(
+        sender,
+        lambda tracked: accounts.request_code(db, payload.email, payload.purpose, tracked, now),
+    )
     return DataResponse(data=EmailCodeSent(expires_at=expires_at, resend_at=now + RESEND_WAIT))
 
 
@@ -148,7 +162,7 @@ def signup(payload: SignupRequest, db: Db, response: Response) -> MemberResponse
 
 @router.post("/login", dependencies=[Depends(login_limit)])
 def login(payload: LoginRequest, db: Db, response: Response) -> MemberResponse:
-    _hit(login_email_limiter, sec.normalize_email(payload.email))
+    hit(login_email_limiter, sec.normalize_email(payload.email))
     user, tokens = accounts.login(db, payload.email, payload.password, utcnow())
     set_session_cookies(response, tokens)
     return MemberResponse(data=member_schema(user))
@@ -163,10 +177,11 @@ def refresh(request: Request, db: Db, response: Response) -> MemberResponse | JS
         if not token:
             raise RefreshRejected
         user, tokens = accounts.refresh_session(db, token, utcnow())
-    except RefreshRejected:
-        rejected = error_response(
-            401, "AUTH_REQUIRED", "로그인 세션이 만료되었습니다. 다시 로그인해 주세요."
-        )
+    except RefreshRejected as refused:
+        message = "로그인 세션이 만료되었습니다. 다시 로그인해 주세요."
+        if isinstance(refused, AccountWithdrawing):
+            message = "탈퇴 처리 중인 계정입니다. 완료되면 계정 정보가 삭제됩니다."
+        rejected = error_response(401, "AUTH_REQUIRED", message)
         clear_session_cookies(rejected)
         return rejected
     if tokens is not None:

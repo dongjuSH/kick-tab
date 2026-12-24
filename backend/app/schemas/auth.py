@@ -56,6 +56,41 @@ class SignupRequest(ApiModel):
     agreements: Agreements = Field(default_factory=Agreements)
 
 
+class SocialOptions(ApiModel):
+    enabled: bool
+
+
+class SocialPending(ApiModel):
+    """A first Kakao/Google sign-in that still needs the signup page (15 minutes)."""
+
+    provider: Literal["kakao", "google"]
+    email: str
+    # Sent back with the form: another tab may have started a different sign-up meanwhile.
+    signup_id: str
+    # The provider does not vouch for the address: confirm it with a code first.
+    code_required: bool
+    return_to: str
+    expires_at: datetime
+
+
+class SocialCodeRequest(ApiModel):
+    signup_id: str = Field(min_length=1, max_length=64)
+    turnstile_token: str | None = Field(default=None, max_length=2048)
+
+
+class SocialSignupRequest(ApiModel):
+    signup_id: str = Field(min_length=1, max_length=64)
+    nickname: str = Field(min_length=1, max_length=64)
+    agreements: Agreements = Field(default_factory=Agreements)
+    code: str | None = Field(default=None, max_length=12)
+
+
+class WithdrawalPending(ApiModel):
+    """Kakao has not ended its link yet: the account is deleted once it has."""
+
+    processing: Literal[True] = True
+
+
 class LoginRequest(ApiModel):
     email: str = Email
     password: str = Secret

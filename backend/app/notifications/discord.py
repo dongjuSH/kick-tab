@@ -218,6 +218,31 @@ def notify_moderation(
     return _post(url, payload, "Moderation", transport)
 
 
+def notify_social(
+    detail: str,
+    at: datetime,
+    *,
+    webhook_url: SecretStr | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> bool:
+    """Operator alert when Kakao did not end a link, in the feedback channel. Counts only: no
+    member, no member number."""
+    url = webhook_url if webhook_url is not None else settings.feedback_discord_webhook_url
+    payload = {
+        "username": "KickTab 소셜 로그인",
+        "allowed_mentions": {"parse": []},
+        "embeds": [
+            {
+                "title": "카카오 연결 해제 확인 필요",
+                "description": detail,
+                "color": EMBED_COLOR,
+                "timestamp": at.isoformat(),
+            }
+        ],
+    }
+    return _post(url, payload, "Social", transport)
+
+
 NEWS_ALERT_COLOR = 0xB45309  # status/warning
 
 

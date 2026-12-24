@@ -24,6 +24,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base
@@ -86,10 +87,18 @@ class User(Base):
     review_mail_count: Mapped[int] = mapped_column(SmallInteger, nullable=False, server_default="0")
     # The one operator account (`python -m app.moderation grant-admin`, never by a request).
     is_admin: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    # A Kakao member is leaving and Kakao has not ended its link yet: every session is over and
+    # no new one starts; the account is deleted once Kakao answered (`services/withdrawal.py`).
+    withdrawal_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    # {"by": "member" | "operator", "failures": n}: an operator's closing was checked against
+    # the terms when it began and is not checked again on a later attempt.
+    withdrawal_state: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True), nullable=True)
 
 
 class AuthIdentity(Base):
-    """Social sign-in link (later work, P-02). Never linked automatically by email."""
+    """Kakao or Google sign-in link (P-02). Never linked automatically by email."""
 
     __tablename__ = "auth_identities"
     __table_args__ = (

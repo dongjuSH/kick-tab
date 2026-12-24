@@ -24,6 +24,10 @@ are the steps that must not be reachable from the web, and a fallback for the pa
   uv run python -m app.moderation cancel-closing-notice <email>
   uv run python -m app.moderation appeal <email> open|done
   uv run python -m app.moderation close-account <email> --confirm
+  uv run python -m app.moderation withdrawals                  leaving, waiting for Kakao
+  uv run python -m app.moderation finish-withdrawal <email> --confirm
+                                                               after ending the link by hand in
+                                                               Kakao's console
   uv run python -m app.moderation restrict <email> --days 7|30
   uv run python -m app.moderation lift <email>                 the one set by hand only
   uv run python -m app.moderation review-terms <email> applied|old|refused
@@ -48,7 +52,7 @@ from datetime import UTC, datetime
 from app.core.kst import KST
 from app.db.session import get_sessionmaker
 from app.models.moderation import REMOVAL_REASONS
-from app.services import moderation
+from app.services import moderation, withdrawal
 
 
 def _kst(value: str) -> datetime:
@@ -115,6 +119,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     close = member("close-account", "delete the account (as withdrawal)")
     close.add_argument("--confirm", action="store_true", help="required: cannot be undone")
+    commands.add_parser("withdrawals", help="members leaving whose Kakao link has not ended")
+    hand = member("finish-withdrawal", "delete a leaving member after ending the link at Kakao")
+    hand.add_argument("--confirm", action="store_true", help="required: cannot be undone")
 
     text = commands.add_parser("notice-text", help="address and text of a notice to send by hand")
     text.add_argument("violation_id", type=int)
@@ -136,8 +143,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    if args.command == "close-account" and not args.confirm:
-        print("close-account deletes the account for good; add --confirm", file=sys.stderr)
+    if args.command in ("close-account", "finish-withdrawal") and not args.confirm:
+        print(f"{args.command} deletes the account for good; add --confirm", file=sys.stderr)
         return 2
     now = datetime.now(UTC)
     with get_sessionmaker()() as db:
@@ -297,8 +304,25 @@ def _run(db, args: argparse.Namespace, now: datetime) -> None:
             left = moderation.lift_restriction(db, args.email)
             print(f"Lifted; a counted one runs until {_show(left)}" if left else "Lifted")
         case "close-account":
-            moderation.close_account(db, args.email, now)
-            print("Account closed")
+            if moderation.close_account(db, args.email, now):
+                print("Account closed")
+            else:
+                print(
+                    "Every session is over, but Kakao did not end its link yet: the account is "
+                    "deleted by the daily clean-up once it has (see `withdrawals`)"
+                )
+        case "withdrawals":
+            for user in withdrawal.waiting(db):
+                state = user.withdrawal_state or {}
+                print(
+                    f"{user.email}: since {_show(user.withdrawal_started_at)}, by "
+                    f"{state.get('by')}, {state.get('failures', 0)} failed attempt(s)"
+                )
+        case "finish-withdrawal":
+            user = moderation._member(db, args.email)
+            if not withdrawal.finish_by_hand(db, user):
+                raise moderation.ModerationError("This member is not leaving")
+            print("Account deleted")
 
 
 if __name__ == "__main__":

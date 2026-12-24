@@ -9,11 +9,30 @@ import { Field } from "./AuthForm";
 import { emailValid } from "./rules";
 import { useHumanCheck } from "./useHumanCheck";
 
-const HUMAN_CHECK_FAILED = "자동 입력 방지 확인을 마치지 못했습니다. 잠시 후 다시 눌러 주세요.";
+export const HUMAN_CHECK_FAILED = "자동 입력 방지 확인을 마치지 못했습니다. 잠시 후 다시 눌러 주세요.";
 
 export interface Verified {
   email: string;
   token: string;
+}
+
+/** Moments of the last code that was mailed (ms). */
+export interface SentCode {
+  sentAt: number;
+  expiresAt: number;
+  resendAt: number;
+}
+
+/** How long the code still counts and when another may be asked for. */
+export function CodeTiming({ sent, now }: { sent: SentCode; now: number }) {
+  const resend = now >= sent.resendAt ? "재발송 가능" : `${Math.ceil((sent.resendAt - now) / 1000)}초 뒤 재발송 가능`;
+  return (
+    <span aria-live="off">
+      {now >= sent.expiresAt
+        ? "인증번호가 만료되었습니다 · 다시 받아 주세요"
+        : `남은 시간 ${mmss(sent.expiresAt - now)} · ${resend}`}
+    </span>
+  );
 }
 
 /** Seconds ticking while a code is live (countdown and the 1-minute resend wait). Starts at
@@ -63,7 +82,7 @@ export function EmailCodeStep({
   const steps = purpose === "password_reset";
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [sent, setSent] = useState<{ email: string; sentAt: number; expiresAt: number; resendAt: number } | null>(null);
+  const [sent, setSent] = useState<(SentCode & { email: string }) | null>(null);
   const [pending, setPending] = useState<"check" | "send" | "verify" | null>(null);
   const [error, setError] = useState<{ field: "email" | "code"; text: string } | null>(null);
   const clock = useSecondClock(sent !== null && verified === null);
@@ -146,11 +165,6 @@ export function EmailCodeStep({
 
   const expired = sent !== null && now >= sent.expiresAt;
   const canResend = sent !== null && now >= sent.resendAt;
-  const timing = sent
-    ? expired
-      ? "인증번호가 만료되었습니다 · 다시 받아 주세요"
-      : `남은 시간 ${mmss(sent.expiresAt - now)} · ${canResend ? "재발송 가능" : `${Math.ceil((sent.resendAt - now) / 1000)}초 뒤 재발송 가능`}`
-    : null;
 
   const editEmail = () => {
     setSent(null);
@@ -187,7 +201,7 @@ export function EmailCodeStep({
         <>
           <Field
             label="인증번호 6자리"
-            hint={<span aria-live="off">{timing}</span>}
+            hint={<CodeTiming sent={sent} now={now} />}
             inputMode="numeric"
             autoComplete="one-time-code"
             maxLength={6}

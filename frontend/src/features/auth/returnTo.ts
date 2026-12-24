@@ -1,17 +1,34 @@
 /**
  * Login return (AUTH-005, guide §6.2): `/login?returnTo=<internal path>&intent=review:<id>`.
  * Only same-site paths are followed; anything else (other sites, `//host`, `/\host`,
- * schemes, the auth pages themselves) goes to the main page. The only intent is a review
- * (news saving was dropped 2026-11-21); it never submits anything by itself.
+ * schemes, "." and ".." segments, the auth pages themselves) goes to the main page. The only
+ * intent is a review (news saving was dropped 2026-11-21); it never submits anything by itself.
  */
 
 const BASE = "http://kicktab.invalid";
 const AUTH_PAGES = ["/login", "/signup", "/password-reset"];
+// Resolving these can leave a path like "//host", which is another site (same rule on the server).
+const DOT_SEGMENT = /\/\.{1,2}(\/|$)/;
+
+/** The router also matches the decoded path ("/%6cogin"), so the rules look at that one. */
+function refusedPath(value: string): boolean {
+  let path: string;
+  try {
+    path = decodeURIComponent(value.split(/[?#]/, 1)[0]);
+  } catch {
+    return true;
+  }
+  return (
+    path.startsWith("//") ||
+    DOT_SEGMENT.test(path) ||
+    AUTH_PAGES.some((page) => path === page || path.startsWith(`${page}/`))
+  );
+}
 
 export function safeReturnTo(value: string | null | undefined): string {
   if (!value || !value.startsWith("/") || value.startsWith("//") || value.startsWith("/\\")) return "/";
   // Control characters (tabs, line breaks) are dropped by URL parsing and could hide a host.
-  if (/[\u0000-\u001f\u007f\\]/.test(value)) return "/";
+  if (/[\u0000-\u001f\u007f\\]/.test(value) || refusedPath(value)) return "/";
   let url: URL;
   try {
     url = new URL(value, BASE);
@@ -19,7 +36,6 @@ export function safeReturnTo(value: string | null | undefined): string {
     return "/";
   }
   if (url.origin !== BASE) return "/";
-  if (AUTH_PAGES.some((page) => url.pathname === page || url.pathname.startsWith(`${page}/`))) return "/";
   return `${url.pathname}${url.search}${url.hash}`;
 }
 

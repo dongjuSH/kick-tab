@@ -14,6 +14,7 @@ from app.api.routes import (
     reviews,
     schedule,
     sitemap,
+    social,
     standings,
     teams,
     top_matches,
@@ -30,6 +31,7 @@ api_router = APIRouter(
     },
 )
 api_router.include_router(auth.router)
+api_router.include_router(social.router)
 api_router.include_router(me.router)
 api_router.include_router(reviews.router)
 api_router.include_router(admin.router)

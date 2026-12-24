@@ -2,14 +2,10 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useState, type FormEvent } from "react";
-import { Button, ButtonLink } from "@/components/ui/Button";
-import { StateMessage } from "@/components/ui/DataState";
-import { LegalLink } from "@/features/legal/LegalLink";
-import type { LegalDocumentId } from "@/features/legal/documents";
+import { Button } from "@/components/ui/Button";
 import { apiFetch } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { Member } from "@/lib/api/types";
-// SocialButtons: deferred, see the note in the form below.
 import { AuthCard, Field, FormMessage } from "./AuthForm";
 import { EmailCodeStep, type Verified } from "./EmailCodeStep";
 import { rememberReviewIntent, reviewIntent, safeReturnTo } from "./returnTo";
@@ -22,12 +18,8 @@ import {
   type Confirmations,
 } from "./rules";
 import { checkSession, useAuth } from "./session";
-
-const CONFIRMATIONS: { key: keyof Confirmations; label: string; document?: LegalDocumentId }[] = [
-  { key: "termsOfService", label: "[필수] 서비스 이용약관 동의", document: "terms" },
-  { key: "privacyCollection", label: "[필수] 개인정보 수집·이용 동의", document: "privacy-consent" },
-  { key: "age14OrOlder", label: "[필수] 만 14세 이상입니다" },
-];
+import { ConfirmationFields, NO_CONFIRMATIONS, SignupDone } from "./SignupParts";
+import { SocialButtons } from "./SocialButtons";
 
 type Phase = "form" | "checking" | "failed";
 
@@ -45,20 +37,14 @@ export function SignupForm() {
   const returnTo = safeReturnTo(params.get("returnTo"));
   const intent = reviewIntent(params.get("intent"));
   const [verified, setVerified] = useState<Verified | null>(null);
-  // Figma 134:5398 · 134:5623: the social buttons belong to the first step only. Kept for
-  // the deferred social sign-in (buttons commented out below until that work).
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  // Figma 134:5398 · 134:5623: the social buttons belong to the first step only.
   const [codeSent, setCodeSent] = useState(false);
   // Remounts the email/code step so a later signup on this kept page starts empty.
   const [flow, setFlow] = useState(0);
   const [nickname, setNickname] = useState("");
   const [password, setPassword] = useState("");
   const [passwordConfirm, setPasswordConfirm] = useState("");
-  const [confirmations, setConfirmations] = useState<Confirmations>({
-    termsOfService: false,
-    privacyCollection: false,
-    age14OrOlder: false,
-  });
+  const [confirmations, setConfirmations] = useState<Confirmations>(NO_CONFIRMATIONS);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -86,7 +72,7 @@ export function SignupForm() {
       setNickname("");
       setPassword("");
       setPasswordConfirm("");
-      setConfirmations({ termsOfService: false, privacyCollection: false, age14OrOlder: false });
+      setConfirmations(NO_CONFIRMATIONS);
       router.replace(returnTo);
     } else {
       setPhase("failed");
@@ -127,37 +113,7 @@ export function SignupForm() {
     await confirmSession();
   };
 
-  if (phase !== "form") {
-    return (
-      <AuthCard title="회원가입 완료" description="계정이 생성되었습니다.">
-        {phase === "checking" ? (
-          <StateMessage
-            title="자동 로그인 확인 중"
-            description="로그인 상태를 확인하고 있습니다. 잠시만 기다려 주세요."
-            action={
-              <Button variant="primary" fullWidth disabled>
-                자동 로그인 확인 중
-              </Button>
-            }
-          />
-        ) : (
-          <StateMessage
-            tone="error"
-            title="자동 로그인을 완료하지 못했습니다"
-            description="다시 가입하지 않고 생성된 계정으로 로그인해 주세요."
-            action={
-              <ButtonLink href={`/login?returnTo=${encodeURIComponent(returnTo)}`} variant="secondary" className="w-[200px]">
-                로그인하기
-              </ButtonLink>
-            }
-          />
-        )}
-        <ButtonLink href="/" variant="text">
-          경기 일정 보기
-        </ButtonLink>
-      </AuthCard>
-    );
-  }
+  if (phase !== "form") return <SignupDone phase={phase} returnTo={returnTo} />;
 
   return (
     <AuthCard title="회원가입" description="이메일을 인증하고 KickTab을 시작하세요.">
@@ -207,30 +163,7 @@ export function SignupForm() {
           onChange={(event) => setPasswordConfirm(event.target.value)}
           error={fieldErrors.passwordConfirm ?? local.confirm}
         />
-        <fieldset className="flex flex-col gap-2">
-          <legend className="sr-only">필수 확인</legend>
-          {CONFIRMATIONS.map(({ key, label, document }) => (
-            // '보기' sits at the end of its own row, a link-looking target (2026-12-04 검수: on
-            // a line of its own under the box it read as loose grey text).
-            <div key={key} className="flex items-center justify-between gap-2">
-              <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 text-body text-fg lg:min-h-6">
-                <input
-                  type="checkbox"
-                  className="size-4 accent-[var(--kt-text-primary)]"
-                  checked={confirmations[key]}
-                  onChange={(event) => setConfirmations({ ...confirmations, [key]: event.target.checked })}
-                />
-                {label}
-              </label>
-              {document && (
-                <LegalLink
-                  document={document}
-                  className="inline-flex min-h-11 shrink-0 items-center px-1 text-small text-fg-secondary underline underline-offset-2 hover:text-action lg:min-h-6"
-                />
-              )}
-            </div>
-          ))}
-        </fieldset>
+        <ConfirmationFields value={confirmations} onChange={setConfirmations} />
         {error && <FormMessage tone="error">{error}</FormMessage>}
         <Button type="submit" variant="primary" fullWidth disabled={!status.ready || pending}>
           {pending ? "가입하는 중…" : "가입하기"}
@@ -239,8 +172,7 @@ export function SignupForm() {
           {status.message}
         </p>
       </form>
-      {/* Social sign-in (Kakao/Google) is deferred until after launch (user decision 2026-11-26, guide P-02): the buttons are hidden until that work.
-      {!verified && !codeSent && <SocialButtons />} */}
+      {!verified && !codeSent && <SocialButtons returnTo={returnTo} intent={intent} />}
     </AuthCard>
   );
 }

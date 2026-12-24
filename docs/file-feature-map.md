@@ -50,6 +50,7 @@ apps/
 | 팀 탐색 `/teams` | `features/teams/` | `routes/teams.py` | `services/team_browse.py`, `team_search.py` | `sync/reference.py` |
 | 팀 상세 `/teams/[id]` | `features/team-detail/` | `routes/teams.py` | `services/team_detail.py` | `sync/team_detail.py` |
 | 로그인·회원가입·비밀번호 찾기 | `features/auth/` | `routes/auth.py`, `api/auth.py` | `services/accounts.py`, `auth_security.py`, `mailer.py` | `sync/retention.py`(보관 기간 정리) |
+| 카카오·구글 로그인, 첫 가입 `/signup/social` | `features/auth/` | `routes/social.py`, `api/social_cookies.py` | `services/social.py`, `withdrawal.py`, `providers/social_login.py` | `sync/retention.py`(대기 정리·카카오 연결 해제 재시도) |
 | 마이페이지 `/mypage` | `features/mypage/` | `routes/me.py`, `routes/reviews.py` | `services/accounts.py`, `member_favorites.py`, `reviews.py` | — |
 | 관리 `/admin`(운영자 전용) | `features/admin/` | `routes/admin.py` | `services/moderation.py`, `review_mail.py`, `admin_access.py` | `sync/review_notices.py`(메일 발송·임시조치 30일 종료·운영 알림) |
 | 의견 보내기(푸터) | `features/feedback/` | `routes/feedback.py` | `services/feedback.py`, `notifications/discord.py` | — |
@@ -69,7 +70,7 @@ apps/
 | `app/main.py` | FastAPI 앱 생성, 오류 처리·CORS·`/api/v1` 라우터·`/health`, 스케줄러 시작·종료 |
 | `app/config.py` | 환경 변수 설정(`.env`) — CORS, 스케줄러, API 한도, 현재 시즌, 비밀 값, TOP 5 모델, 뉴스 대회별 갱신 주기(경기 있는 날·없는 날)·하루 호출 상한·월 사용액 기준 |
 | `app/database.py`, `app/check_database.py` | psycopg 직접 연결(검증 TLS), `python -m app.check_database` 연결 확인 |
-| `app/moderation.py` | 운영 명령 `python -m app.moderation` — 관리자 권한, 평가 숨김·해제·삭제, 권리침해 통지 기록, 이의 인용과 정정 확인, 직접 보낼 안내문, 해지 예고 메일 전달 확인, 직접 보낸 해지 예고, 작성 제한, 회원별 약관 적용, 계정 해지 |
+| `app/moderation.py` | 운영 명령 `python -m app.moderation` — 관리자 권한, 평가 숨김·해제·삭제, 권리침해 통지 기록, 이의 인용과 정정 확인, 직접 보낼 안내문, 해지 예고 메일 전달 확인, 직접 보낸 해지 예고, 작성 제한, 회원별 약관 적용, 계정 해지, 끝나지 않은 카카오 탈퇴 목록·마무리 |
 | `app/coach_names.py` | 운영 명령 `python -m app.coach_names` — 감독 한글명 후보 목록(Wikidata, 저장 없음), 사용자가 확정한 목록 반영 |
 | `app/sync/news.py`의 `news_expire` | 매시 30분, 보관 기간 지난 뉴스 삭제(외부 호출 없음) |
 | `app/video_admin.py` | 운영 명령 `python -m app.video_admin` — 영상 채널 등록·공개·수집 켜고 끄기, 잘못 연결된 영상 내리기, 채널별 연결·보류 수 |
@@ -99,6 +100,7 @@ apps/
 | `router.py` | `/api/v1` 라우터 묶음, 모든 변경 요청에 CSRF 검사 |
 | `deps.py` | CSRF(헤더·Origin) 검사, 클라이언트별·전체 요청 제한 `RateLimit`, 저장 데이터 전용 요청 판정(`X-KickTab-Stored-Only`, 서버 렌더링) |
 | `auth.py` | 로그인 쿠키(`kt_access`·`kt_refresh`) 읽기·쓰기, 현재 회원 확인 |
+| `social_cookies.py` | 소셜 로그인 쿠키 — 요청 확인(`kt_social_tx`, 10분)·가입 대기(`kt_social_signup`, 15분) |
 | `errors.py` | 공통 오류 형식, 예외 처리기(미처리 예외는 500, 로그에 내용 미노출) |
 
 ### `app/api/routes/` API 목록
@@ -116,6 +118,7 @@ apps/
 | `image_credits.py` | 이미지 출처 목록·선수 검색 후보 |
 | `top_matches.py` | 이번 주 TOP 5 공개 결과·공개 버전 |
 | `auth.py` | 인증번호 발송·확인, 가입, 로그인·갱신·로그아웃, 비밀번호 찾기, 세션 확인 |
+| `social.py` | 카카오·구글 로그인 시작·콜백, 첫 가입(조회·인증번호·완료), 카카오 연결 해제 웹훅 |
 | `me.py` | 회원 관심 팀, 내 평가, 비밀번호 변경, 회원 탈퇴 |
 | `reviews.py` | 평가 수정·삭제, 좋아요·싫어요 |
 | `feedback.py` | 의견 보내기(요청 제한·허니팟·중복 거부) |
@@ -139,8 +142,9 @@ apps/
 | `api_quota.py` | API-Football 공유 예산(UTC 날짜·단계별 사용량, 다음 전송 가능 시각) |
 | `image_asset.py` | 화면용 이미지 자산(엠블럼·국기·선수 사진, 해시·내림 상태) |
 | `player_photo.py` | 선수 사진 대조·출처(Wikidata·Commons·라이선스), 선수 검색 이름(한글·영문·별칭) |
+| `name_ko.py` | 선수·팀 한글 이름(`player_names`·`team_names_ko` — 출처·상태·잠금), Gemini 일괄 요청 장부(`player_name_batches`) |
+| `lineup_records.py` | 라인업에 나온 5대 리그 밖 팀의 선수 기록·수집 상태·하루 사용량, 감독 한글명(번호 기준 `coach_names_ko`·이름 기준 `coach_names_by_name`) |
 | `__init__.py` | 모든 모델 import(마이그레이션 인식용) |
-| `lineup_records.py` | 라인업에 나온 5대 리그 밖 팀의 선수 기록·수집 상태·하루 사용량, 감독 한글명 |
 
 ### `app/schemas/` API 형식
 
@@ -174,7 +178,9 @@ apps/
 | `news.py`, `news_classify.py` | 뉴스 조회(제목·출처·시각·링크, 설명 없음), 규칙 기반 대회·팀 분류 |
 | `news_link.py` | 뉴스 원문 주소가 살아 있는지 확인(공개 주소만) |
 | `reviews.py` | 평가 목록·작성 가능 판정·작성·반응 |
-| `accounts.py` | 인증번호, 가입, 로그인·세션 회전, 비밀번호 찾기·변경, 탈퇴 |
+| `accounts.py` | 인증번호, 가입, 로그인·세션 회전, 비밀번호 찾기·변경, 계정 삭제 |
+| `social.py` | 소셜 로그인 판정(기존 회원·거부·첫 가입), 가입 대기와 인증번호, 카카오 연결 해제 알림 처리, 매일 정리 |
+| `withdrawal.py` | 탈퇴 단계 처리 — 카카오는 연결을 끊은 뒤 삭제, 실패하면 처리 중으로 두고 재시도, 회원번호별 잠금 |
 | `auth_security.py` | 비밀번호 해시, 접근 토큰, 인증번호 해시, 닉네임·비밀번호 규칙·금칙어 |
 | `mailer.py` | 인증번호 메일 발송(Resend SMTP, 텍스트 본문 + 사이트 디자인 HTML — 로고는 `public/brand/logo-mail.png`) |
 | `turnstile.py` | 인증번호 요청 전 Cloudflare Turnstile 토큰 확인(Siteverify, 비밀 키가 없으면 로컬은 건너뛰고 운영은 거절) |
@@ -192,7 +198,9 @@ apps/
 | `images.py` | 이미지 자산 저장(Supabase Storage 비공개 버킷, 교체·내림 경합에도 원자적)·디스크 캐시·내리기, 이미지 내려받기(형식 먼저 확인, 2MB 넘으면 즉시 중단 `fetch_image`), 응답용 주소 목록(`crest_image`·`flag_image`·`player_image`) |
 | `player_photos.py` | Wikidata 대조, Commons 라이선스 판정, 썸네일·이름(한글·영문·위키백과 넘겨주기) 조회 클라이언트 |
 | `image_credits.py` | 화면에 나오는 사진 목록, 선수 이름 검색(팀 검색과 같은 순서) |
+| `name_ko.py` | 한글 이름 조회(화면 노출 선수 `shown_players`, 표시 상태), AI 요청 프롬프트·응답 검사(등록명·이니셜 규칙) |
 | `lineup_facts.py`, `player_season.py`, `lineup_records.py`, `coach_names.py` | 라인업 선수별 이벤트·출전 상태 판정, 기록 창의 시즌 기록 조회, 5대 리그 밖 팀 기록의 수집 대상·저장·하루 한도, 감독 한글명 조회·저장 |
+| `provider_corrections.py` | 규칙으로 가릴 수 없는 공급사 오류의 경기별 정정(골 1건·스코어 1건, 출처 포함) |
 
 ### `app/sync/` 정기 수집
 
@@ -211,16 +219,19 @@ apps/
 | `retention.py` | 보관 기간 정리 작업 |
 | `images.py` | 엠블럼·국기 복사(매일, 공급사 대체 그림 내리기), 이미지 내리기·되돌리기(수동) |
 | `player_photos.py` | 선수 사진 대조·저장과 검색 이름 조회(매일, 생년월일 40개 묶음마다 저장까지 마침, `audit=1` 보이는 사진 재점검, `before=` 멈춘 재점검 이어서 실행) |
+| `name_ko.py` | 선수 이름 한글화 — 선수 프로필(`player_profiles`), Wikidata 한글명(`player_names_wikidata`), Gemini 일괄 음역 승인·제출·수집(`player_names_ai`), 매일 신규 선수·감독(`player_names_daily`, 16:20 KST), 운영자 지정(`player_name_set`), 이벤트 선수 ID 보강(`fixture_event_ids`) |
 | `lineup_records.py` | 5대 리그 밖 팀의 선수 시즌 기록(`lineup_team_records`, 11:37·17:37 KST, 스위치 기본 꺼짐, 팀 지정 수동 실행) |
 
 ### `app/providers/`, `app/notifications/` 외부 연동
 
 | 파일 | 기능 |
 | --- | --- |
+| `providers/social_login.py` | 카카오·구글 로그인 주소, 코드 교환, 구글 ID 토큰 검증, 카카오 회원 정보·연결 해제·연결 상태 조회 |
 | `providers/api_football.py` | API-Football 호출(공유 예산 확인 뒤 전송, 인증·한도 오류 시 중단, 페이지 보충용 `view_client`) |
 | `providers/api_quota.py` | API-Football 공유 예산 — 모든 프로세스가 DB에서 함께 세는 하루 예산·단계별 정지선·전송 간격(테스트용 `MemoryQuota`) |
 | `providers/brave_news.py` | Brave Search API 뉴스 검색(키·요금제·한도 오류 시 그 실행의 호출 중지, 시간 초과·연결·5xx는 재시도 가능 오류로 구분, 요청 간격 대기 `pace`), 출처 목록 26곳(`NEWS_SOURCES`, Goggles) |
 | `providers/gemini.py` | Gemini 구조화 응답 요청 |
+| `providers/gemini_batch.py` | Gemini 일괄 요청(이름 음역 — 제출은 재시도하지 않고 표시 이름으로 작업을 다시 찾음) |
 | `notifications/discord.py` | 의견 도착·TOP 5 지연·뉴스 수집 중지/연속 실패 디스코드 알림 |
 
 ### `app/seed/` 기준 데이터
@@ -232,6 +243,7 @@ apps/
 | `uefa_team_names.json` | UEFA 참가 팀 한국어 이름 |
 | `countries.json` | 국가명 → 국기 이미지 |
 | `top5_curation.json` | TOP 5 판단 기준(더비·팀 관심도) |
+| `video_channels.py` | 경기 영상을 읽는 공식 YouTube 채널과 우선순위 |
 
 ### `migrations/` DB 구조 변경
 
@@ -252,7 +264,12 @@ apps/
 | `versions/0022`~`0024` | 이미지 자산, 선수 사진 출처, 선수 검색 이름 |
 | `versions/0025` | 뉴스 `description` 열 삭제(Brave 전환) |
 | `versions/0026` | API-Football 공유 예산(`api_quota_days`, `api_send_pace`) |
+| `versions/0027`~`0028` | 선수·팀 한글 이름, 이벤트 선수 ID 열, 이름 일괄 요청 장부 |
+| `versions/0029` | 수집 실행 생존 신호(`heartbeat_at`) |
+| `versions/0030`~`0032` | 경기 영상 채널·후보, YouTube 공유 사용량, 영상 설명 열 삭제 |
 | `versions/0033` | 경기 평가 검수(공개 여부, 위반 횟수·안내 메일, 삭제 기록, 관리자 인증) |
+| `versions/0034`~`0035` | 라인업 팀 기록·감독 한글명 표, 이름 기준 감독 한글명·AI 출처 |
+| `versions/…_0036_social_signups` | 소셜 가입 대기·카카오 연결 해제 알림 표, 탈퇴 처리 중 열 |
 
 ### `tests/` 백엔드 테스트
 
@@ -275,7 +292,10 @@ apps/
 | `test_server_render_reads_db.py` | 서버 렌더가 부르는 조회(경기·지난 경기·시즌·대회·사이트맵)의 공급사 호출 시도 0회(SEO D) |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
+| `test_social_rules.py`, `test_social_db.py`, `social_fakes.py` | 카카오·구글 로그인, 탈퇴 단계·웹훅·정리(제공자는 흉내 냄) |
 | `test_review_rules.py`, `test_review_moderation_db.py` | 평가 판정 문장, 검수·횟수·메일·관리자 접근 |
+| `test_name_ko.py`, `test_name_ko_db.py` | 이름 한글화(프로필 해석, 일괄 요청 제출·정산·상한, 매일 작업, 표시) |
+| `test_match_videos.py`, `test_youtube_units_db.py` | 경기 영상 매칭·선택·스위치, YouTube 공유 사용량(임시 스키마) |
 | `test_images.py`, `test_images_db.py`, `test_player_photos.py` | 이미지 저장·제공·내리기, 출처 목록·검색, 사진 대조·라이선스 판정 |
 
 ## 프런트엔드 `frontend/`
@@ -303,7 +323,7 @@ apps/
 | `matches/[id]/page.tsx` | `/matches/[id]` 경기 상세 |
 | `mypage/page.tsx` | `/mypage` 마이페이지 |
 | `admin/page.tsx` | `/admin` 관리(검색 제외, 운영자가 아니면 404 화면) |
-| `login`·`signup`·`password-reset/page.tsx` | 로그인·회원가입·비밀번호 찾기 |
+| `login`·`signup`·`signup/social`·`password-reset/page.tsx` | 로그인·회원가입·소셜 첫 가입·비밀번호 찾기 |
 | `news/original/page.tsx` | 뉴스 원문 확인 후 이동 |
 | `terms`·`privacy`·`privacy/consent/page.tsx` | `/terms`·`/privacy`·`/privacy/consent` 약관·처리방침·동의 문구(`LegalPage`, 공개 전에는 개발 환경에서만 열리고 운영 빌드는 404) |
 | `image-credits/page.tsx` | `/image-credits` 이미지 출처(권리 안내·선수 사진 출처·검색) |
@@ -363,9 +383,9 @@ apps/
 | `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
-| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 3탭(타임라인·팀 통계·라인업 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
+| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 탭(라인업·타임라인·팀 통계·영상 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
 | | `LineupPitch.tsx`, `LineupIcon.tsx`, `PlayerRecordDialog.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 아이콘, 선수 기록 창(이 경기·시즌), 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
-| | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한 |
+| | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx`, `heldReview.ts` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한, 작성자에게만 보이는 '검토 중' 문구 |
 | | `model.ts`, `queries.ts` | 표기 규칙(타임라인 문장 `eventText`와 종류·사람 나누기 `eventParts` — 이름 줄바꿈 ④), 조회 |
 | `results/` | `ResultsSection.tsx`, `useResultsParams.ts`, `url.ts`, `queries.ts` | 지난 경기 화면, URL 조건(주소 해석은 `url.ts` — 화면·메타데이터 공통), 조회 |
 | `standings/` | `StandingsSection.tsx`, `StandingsTable.tsx`, `LeaguePhaseTable.tsx`, `KnockoutStage.tsx`, `PlayerRankings.tsx` | 리그 순위 화면, 리그 순위표, UEFA 리그 페이즈, 토너먼트 대진, 선수 순위 |
@@ -375,11 +395,13 @@ apps/
 | `image-credits/` | `ImageCreditsSection.tsx`, `useImageCreditsParams.ts`, `url.ts`, `queries.ts` | 이미지 출처 화면(안내 카드·선수 검색·출처 표/목록), URL 조건, 조회 |
 | `team-detail/` | `TeamDetail.tsx`, `TeamMatches.tsx`, `SquadTable.tsx`, `SeasonRecords.tsx`, `TeamNews.tsx` | 팀 상세 조립, 경기, 선수단 표, 시즌 기록·이적, 팀 뉴스 |
 | | `model.ts`, `queries.ts` | 정렬·표기 규칙, 조회 |
-| `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸·소셜 버튼(소셜 로그인은 배포 이후 작업이라 버튼 사용을 주석 처리) |
+| `auth/` | `LoginForm.tsx`, `SignupForm.tsx`, `PasswordResetForm.tsx`, `EmailCodeStep.tsx`, `useHumanCheck.ts`(Turnstile 위젯·토큰), `AuthForm.tsx` | 로그인, 회원가입, 비밀번호 찾기, 이메일 인증번호, 공용 카드·입력칸 |
+| | `SocialButtons.tsx`, `SocialSignupForm.tsx`, `SignupParts.tsx`, `social.ts` | 카카오·구글 버튼, 소셜 첫 가입, 두 가입 화면 공용(필수 확인·완료), 시작 주소와 `?error=` 문구 |
 | | `session.ts`, `AuthSync.tsx`, `returnTo.ts`, `rules.ts` | 로그인 상태·자동 갱신, 로그인 후 돌아갈 곳, 입력 규칙·닉네임 금칙어 |
 | `mypage/` | `MyPage.tsx`, `FavoriteTeams.tsx`, `MyReviews.tsx`, `AccountPanel.tsx` | 마이페이지 조립, 관심 팀·팀별 다음 경기, 내 평가, 계정 관리 |
-| `admin/` | `AdminPage.tsx`, `AdminCodeCard.tsx`, `AdminReviewList.tsx`, `RemoveReviewDialog.tsx`, `model.ts`, `queries.ts` | 관리 페이지 조립, 인증번호 확인, 검수·메일 확인 목록, 삭제 창(경기 상세와 공용) |
 | | `PasswordDialog.tsx`, `WithdrawDialog.tsx`, `MyCard.tsx`, `model.ts`, `queries.ts` | 비밀번호 변경 창, 탈퇴 확인 창, 영역 카드, 화면 규칙, 조회 |
+| | `ReviewRemovals.tsx` | 운영자가 삭제한 내 평가 안내(경기·사유·날짜, 처음 본 날부터 이의 기간) |
+| `admin/` | `AdminPage.tsx`, `AdminCodeCard.tsx`, `AdminReviewList.tsx`, `RemoveReviewDialog.tsx`, `model.ts`, `queries.ts` | 관리 페이지 조립, 인증번호 확인, 검수·메일 확인 목록, 삭제 창(경기 상세와 공용) |
 | `feedback/` | `FeedbackProvider.tsx`, `FeedbackButton.tsx`, `FeedbackDialog.tsx`, `draft.ts` | 의견 보내기 창과 임시 저장 |
 | `legal/` | `documents.ts`, `LegalLink.tsx`, `LegalPage.tsx`, `markdown.ts`, `CookieSettings.tsx` | 약관·개인정보 문서 목록(`published`·원문 파일)과 링크(공개 전 '준비 중'), 문서 페이지(빌드 때 `frontend/content/legal/*.md`를 읽어 표시 — 실행 중인 `next dev`는 읽은 내용을 캐시하므로 원문을 고친 뒤에는 개발 서버를 다시 시작해야 화면에 반영됨), 문서가 쓰는 마크다운 일부(제목·목록·표·굵게·코드·링크) 해석, 푸터 '쿠키 설정' 대화상자(필수 쿠키·방문 통계 켜고 끄기) |
 
@@ -405,6 +427,7 @@ apps/
 
 | 파일 | 기능 |
 | --- | --- |
+| `brand/google-g.png` | Google 공식 버튼 자산(`signin-assets.zip`, Light @4x)에서 변형 없이 잘라낸 G(80×80, 화면 20px) |
 | `brand/logo-header.svg`, `brand/logo-mail.png` | 헤더 로고, 메일 로고(308×72, 투명 배경) |
 | `placeholder.svg` | 엠블럼·사진이 없을 때의 대체 이미지 |
 
@@ -415,8 +438,9 @@ apps/
 | `top5.test.mjs` | TOP 5 띠·목록 |
 | `theme.test.mjs` | 화면 모드 스크립트(저장값·기기 설정·저장소 오류·다른 탭) |
 | `match-regressions.test.mjs` | 경기 상세·평가·타임라인 |
+| `schedule-calendar.test.mjs` | 경기일 달력 날짜 계산, 날짜 막대 그리기 범위 |
 | `results.test.mjs`, `standings.test.mjs`, `teams.test.mjs`, `team-detail.test.mjs` | 지난 경기·리그 순위·팀 탐색·팀 상세 |
-| `auth.test.mjs`, `auth-session.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 마이페이지 |
+| `auth.test.mjs`, `auth-session.test.mjs`, `social-login.test.mjs`, `mypage.test.mjs` | 회원 입력 규칙·세션, 카카오·구글 로그인 화면, 마이페이지 |
 | `admin.test.mjs` | 관리 페이지와 삭제 창 |
 | `legal.test.mjs` | 실제 `content/legal` 문서를 문서 페이지 해석기로 읽어 조항·표·중첩 목록 확인 |
 | `analytics.test.mjs` | GA 주소 정제·페이지 조회와 이벤트 주소, GPC·거부·재허용·다른 탭·제목 대기 중 설정 변경, 수집 요청 차단 |
@@ -432,6 +456,10 @@ apps/
 | `guide.md` | 작업할 때 지킬 규칙과 공통 설계, 진행 상태, 배포 확인 목록 |
 | `daily-work-log.md` | 날짜별 작업 내역 |
 | `file-feature-map.md` | 이 문서 — 폴더·파일별 기능 |
+| `youtube-video-drafts.md` | 경기 영상 약관·처리방침 문안과 2026-12-22 시행 순서 |
+| `social_terms_release.py` | 카카오·구글 로그인 약관·처리방침·가입 동의 문안, 2026-12-29 시행일 문서 적용 스크립트 |
+| `review-moderation-drafts.md`, `review_terms_release.py` | 평가 검수 문안·구현 기준, 2027-01-16 시행일 문서 적용 스크립트 |
+| `social-login-plan.md` | 소셜 로그인(카카오·구글)과 운영자 계정 2차 인증(TOTP) 작업안·결정·준비물(2026-12-18 확정, Codex 2차 반영) |
 | `personal-data-inventory.md` | 코드 기준 개인정보 처리 목록(무엇을 어느 표에 얼마나 보관하는지, 외부 업체에 무엇을 보내는지) — 처리방침의 근거 |
 
 `docs/`에는 문서 파일만 두고 하위 폴더를 만들지 않는다(2026-11-28 사용자 결정, `legal/` 폴더 삭제). 사이트에 공개되는 이용약관·처리방침·동의 문구는 `frontend/content/legal/`에 있다. `docs/`는 Git에는 올리지만 배포 서버에는 올리지 않는다.

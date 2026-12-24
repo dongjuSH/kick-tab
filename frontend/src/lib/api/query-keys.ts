@@ -7,6 +7,10 @@
  * - Member-only data goes under "me" so logout can drop it with queryKeys.me.all.
  */
 export const queryKeys = {
+  auth: {
+    /** Whether the Kakao/Google buttons are shown. */
+    socialOptions: ["auth", "social-options"] as const,
+  },
   topMatches: {
     all: ["top-matches"] as const,
     current: () => ["top-matches", "current"] as const,

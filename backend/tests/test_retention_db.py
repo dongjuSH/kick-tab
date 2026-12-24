@@ -113,7 +113,7 @@ TABLES = (
 
 
 @contextmanager
-def isolated_schema():
+def isolated_schema(tables=TABLES):
     from app.db.session import get_engine
 
     engine = get_engine()
@@ -133,7 +133,7 @@ def isolated_schema():
         # exception or KeyboardInterrupt reaches the caller.
         with engine.connect() as admin:
             admin.execute(text(f"CREATE SCHEMA {schema}"))
-            for table in TABLES:
+            for table in tables:
                 admin.execute(
                     text(f"CREATE TABLE {schema}.{table} (LIKE public.{table} INCLUDING ALL)")
                 )

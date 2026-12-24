@@ -7,6 +7,7 @@ can only read or change their own account, favourite teams and reviews (COM-002)
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Path, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.api.auth import Member, clear_session_cookies, member_schema, set_session_cookies
@@ -18,13 +19,15 @@ from app.schemas.auth import (
     MemberFavoritesResponse,
     MemberResponse,
     PasswordChangeRequest,
+    WithdrawalPending,
 )
+from app.schemas.common import DataResponse
 from app.schemas.match_detail import (
     MyReviewsResponse,
     ReviewRemovalsResponse,
     ReviewRemovalsSeen,
 )
-from app.services import accounts, member_favorites, moderation
+from app.services import accounts, member_favorites, moderation, withdrawal
 from app.services.accounts import utcnow
 from app.services.reviews import my_reviews
 
@@ -56,13 +59,23 @@ def change_password(
     return MemberResponse(data=member_schema(user))
 
 
-@router.delete("", status_code=status.HTTP_204_NO_CONTENT)
-def withdraw(user: Member, db: Db, response: Response) -> None:
+@router.delete(
+    "",
+    status_code=status.HTTP_204_NO_CONTENT,
+    responses={202: {"model": DataResponse[WithdrawalPending]}},
+)
+def withdraw(user: Member, db: Db) -> Response:
     """P-03 withdrawal (MY-004 rule 3): no extra password step; the valid session is the
     proof. Deletes the account, favourite teams, reviews and reactions (they leave every
-    count), keeps feedback without the link, ends every session and clears the cookies."""
-    accounts.delete_account(db, user)
+    count), keeps feedback without the link, ends every session and clears the cookies.
+    202 = every session is over, but Kakao has not ended its link yet (`withdrawal.py`)."""
+    if withdrawal.withdraw(db, user, utcnow()):
+        response = Response(status_code=status.HTTP_204_NO_CONTENT)
+    else:
+        waiting = DataResponse(data=WithdrawalPending())
+        response = JSONResponse(waiting.model_dump(by_alias=True), status.HTTP_202_ACCEPTED)
     clear_session_cookies(response)
+    return response
 
 
 @router.get("/favorites")

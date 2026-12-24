@@ -154,6 +154,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/social/options": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Options
+         * @description Whether the login and signup pages show the Kakao and Google buttons.
+         */
+        get: operations["read_options_api_v1_auth_social_options_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/{provider}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Start */
+        get: operations["start_api_v1_auth__provider__start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Callback */
+        get: operations["callback_api_v1_auth__provider__callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/social/pending": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Pending */
+        get: operations["read_pending_api_v1_auth_social_pending_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/social/code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Code
+         * @description Only to the address the provider gave for this browser's open sign-up.
+         */
+        post: operations["send_code_api_v1_auth_social_code_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/social/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["complete_api_v1_auth_social_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/password": {
         parameters: {
             query?: never;
@@ -192,6 +300,7 @@ export interface paths {
          * @description P-03 withdrawal (MY-004 rule 3): no extra password step; the valid session is the
          *     proof. Deletes the account, favourite teams, reviews and reactions (they leave every
          *     count), keeps feedback without the link, ends every session and clears the cookies.
+         *     202 = every session is over, but Kakao has not ended its link yet (`withdrawal.py`).
          */
         delete: operations["withdraw_api_v1_me_delete"];
         options?: never;
@@ -1358,6 +1467,30 @@ export interface components {
         /** DataResponse[FeedbackReceipt] */
         DataResponse_FeedbackReceipt_: {
             data: components["schemas"]["FeedbackReceipt"];
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /** DataResponse[SocialOptions] */
+        DataResponse_SocialOptions_: {
+            data: components["schemas"]["SocialOptions"];
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /** DataResponse[SocialPending] */
+        DataResponse_SocialPending_: {
+            data: components["schemas"]["SocialPending"];
+            /** Meta */
+            meta?: {
+                [key: string]: unknown;
+            };
+        };
+        /** DataResponse[WithdrawalPending] */
+        DataResponse_WithdrawalPending_: {
+            data: components["schemas"]["WithdrawalPending"];
             /** Meta */
             meta?: {
                 [key: string]: unknown;
@@ -2671,6 +2804,52 @@ export interface components {
             /** Stages */
             stages: string[];
         };
+        /** SocialCodeRequest */
+        SocialCodeRequest: {
+            /** Signupid */
+            signupId: string;
+            /** Turnstiletoken */
+            turnstileToken?: string | null;
+        };
+        /** SocialOptions */
+        SocialOptions: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
+         * SocialPending
+         * @description A first Kakao/Google sign-in that still needs the signup page (15 minutes).
+         */
+        SocialPending: {
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "kakao" | "google";
+            /** Email */
+            email: string;
+            /** Signupid */
+            signupId: string;
+            /** Coderequired */
+            codeRequired: boolean;
+            /** Returnto */
+            returnTo: string;
+            /**
+             * Expiresat
+             * Format: date-time
+             */
+            expiresAt: string;
+        };
+        /** SocialSignupRequest */
+        SocialSignupRequest: {
+            /** Signupid */
+            signupId: string;
+            /** Nickname */
+            nickname: string;
+            agreements?: components["schemas"]["Agreements"];
+            /** Code */
+            code?: string | null;
+        };
         /** SquadCompetitionLine */
         SquadCompetitionLine: {
             competition: components["schemas"]["CompetitionRef"];
@@ -3184,6 +3363,18 @@ export interface components {
             /** Capacity */
             capacity: number | null;
         };
+        /**
+         * WithdrawalPending
+         * @description Kakao has not ended its link yet: the account is deleted once it has.
+         */
+        WithdrawalPending: {
+            /**
+             * Processing
+             * @default true
+             * @constant
+             */
+            processing: true;
+        };
     };
     responses: never;
     parameters: never;
@@ -3515,6 +3706,248 @@ export interface operations {
             };
         };
     };
+    read_options_api_v1_auth_social_options_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_SocialOptions_"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    start_api_v1_auth__provider__start_get: {
+        parameters: {
+            query?: {
+                returnTo?: string | null;
+            };
+            header?: never;
+            path: {
+                provider: "kakao" | "google";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    callback_api_v1_auth__provider__callback_get: {
+        parameters: {
+            query?: {
+                code?: string | null;
+                state?: string | null;
+                error?: string | null;
+            };
+            header?: never;
+            path: {
+                provider: "kakao" | "google";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_pending_api_v1_auth_social_pending_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_SocialPending_"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    send_code_api_v1_auth_social_code_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_EmailCodeSent_"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    complete_api_v1_auth_social_complete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SocialSignupRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemberResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     change_password_api_v1_me_password_patch: {
         parameters: {
             query?: never;
@@ -3566,6 +3999,15 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataResponse_WithdrawalPending_"];
+                };
+            };
             /** @description Successful Response */
             204: {
                 headers: {

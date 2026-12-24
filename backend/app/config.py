@@ -144,6 +144,18 @@ class Settings(BaseSettings):
     review_mail_daily_limit: int = 20
     # Stops the notice mails alone (a fault in them); whatever waits goes out afterwards.
     review_mails_paused: bool = False
+    # Kakao and Google sign-in (docs/social-login-plan.md). Off = no buttons, and starting,
+    # finishing or signing up that way answers 404; leaving, ending Kakao's link and Kakao's
+    # own notices work either way. The callback address is built from the base below only.
+    social_login_enabled: bool = False
+    social_redirect_base: str = "http://localhost:3000"
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
+    kakao_rest_api_key: str = ""
+    kakao_client_secret: SecretStr = SecretStr("")
+    # The app's primary admin key: ends links, and is what Kakao shows us in its notices.
+    kakao_admin_key: SecretStr = SecretStr("")
+    kakao_app_id: str = ""
     # Cloudflare Turnstile secret for the human check before a code is mailed (10 deploy).
     # Empty = no check in local/test; outside local the request is refused instead (503).
     turnstile_secret_key: SecretStr = SecretStr("")

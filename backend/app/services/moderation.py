@@ -38,7 +38,7 @@ from app.models.review import Review
 from app.models.user import User
 from app.schemas.admin import Uncounted
 from app.schemas.match_detail import ReviewRemovalItem
-from app.services import accounts, review_mail
+from app.services import accounts, review_mail, withdrawal
 from app.services.auth_security import normalize_email
 from app.services.fixtures import to_summary
 from app.services.reference import team_detail_lookup
@@ -796,10 +796,13 @@ def set_review_terms(db: Session, email: str, state: str, now: datetime) -> tupl
     return ended, shown
 
 
-def close_account(db: Session, email: str, now: datetime) -> None:
+def close_account(db: Session, email: str, now: datetime) -> bool:
     """Terms 제9조 last step: the same deletion as a withdrawal (P-03). There is one way only:
     a notice with the facts of now, known to have arrived seven whole days ago, no explanation left
-    to look at and no mail with facts that the member was not corrected on."""
+    to look at and no mail with facts that the member was not corrected on.
+
+    False = a Kakao member whose link Kakao has not ended yet: the account is closed, and the
+    daily clean-up deletes it without checking these conditions again."""
     user = _locked_member(db, email)
     grounds = _closing_grounds(db, user)
     arrivals = [
@@ -823,7 +826,7 @@ def close_account(db: Session, email: str, now: datetime) -> None:
     if problem:
         db.rollback()
         raise ModerationError(problem)
-    accounts.delete_account(db, user)
+    return withdrawal.withdraw(db, user, now, by="operator")
 
 
 def history(

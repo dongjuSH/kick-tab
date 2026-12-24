@@ -12,6 +12,8 @@ from app.core.rate_limit import Limit, RateLimiter, client_ip, rate_key, retry_a
 
 CSRF_HEADER = "X-KickTab-Client"
 CSRF_HEADER_VALUE = "web"
+# Kakao's server calls this one path; it proves itself with the admin key instead (§6.2).
+KAKAO_NOTICE_PATH = "/api/v1/auth/kakao/unlinked"
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # Server rendering asks for stored data only (10 SEO B): a crawler opening pages must not
 # start provider supplements. Sent by a browser it only skips the supplement (no access change).
@@ -28,7 +30,7 @@ def require_csrf(request: Request) -> None:
     A missing Origin is accepted (non-browser clients); the custom header already forces a
     CORS preflight for cross-site browser requests.
     """
-    if request.method not in UNSAFE_METHODS:
+    if request.method not in UNSAFE_METHODS or request.url.path == KAKAO_NOTICE_PATH:
         return
     if request.headers.get(CSRF_HEADER) != CSRF_HEADER_VALUE:
         raise ApiError(403, "FORBIDDEN", "허용되지 않은 요청입니다.", details={"reason": "csrf"})

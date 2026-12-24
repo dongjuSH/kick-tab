@@ -6,15 +6,17 @@ import { Button, ButtonLink } from "@/components/ui/Button";
 import { apiFetch } from "@/lib/api/client";
 import { isApiError } from "@/lib/api/errors";
 import type { Member } from "@/lib/api/types";
-// SocialButtons: deferred, see the note in the form below.
 import { AuthCard, Field, FormMessage } from "./AuthForm";
 import { rememberReviewIntent, reviewIntent, safeReturnTo } from "./returnTo";
 import { checkSession, useAuth } from "./session";
+import { socialError, withoutError } from "./social";
+import { SocialButtons } from "./SocialButtons";
 
 /**
  * Login (AUTH-002, Figma 52:2116 / 52:2265). Success is shown only after GET /auth/me
  * confirms the session; then the page returns to `returnTo` (internal paths only). A review
- * intent reopens that match's review area without submitting anything (AUTH-005).
+ * intent reopens that match's review area without submitting anything (AUTH-005). A Kakao or
+ * Google sign-in that did not work comes back here with `?error=`.
  */
 export function LoginForm() {
   const router = useRouter();
@@ -26,6 +28,9 @@ export function LoginForm() {
   const [password, setPassword] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Why a Kakao/Google sign-in came back here; gone once the form is used.
+  const [tried, setTried] = useState(false);
+  const notice = tried ? null : socialError(params.get("error"));
 
   // Already signed in (e.g. back button): continue to where the login was going.
   useEffect(() => {
@@ -35,6 +40,7 @@ export function LoginForm() {
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (pending) return;
+    setTried(true);
     if (!email.trim() || !password) {
       setError("이메일과 비밀번호를 입력해 주세요.");
       return;
@@ -59,10 +65,11 @@ export function LoginForm() {
     }
   };
 
-  const signupHref = params.toString() ? `/signup?${params.toString()}` : "/signup";
+  const signupHref = `/signup${withoutError(params.toString())}`;
 
   return (
     <AuthCard title="로그인" description="관심 팀과 나의 축구 기록을 이어가세요.">
+      {notice && <FormMessage tone={notice.tone}>{notice.text}</FormMessage>}
       <form className="flex flex-col gap-4" onSubmit={submit} noValidate>
         <Field
           label="이메일"
@@ -95,8 +102,7 @@ export function LoginForm() {
           회원가입
         </ButtonLink>
       </div>
-      {/* Social sign-in (Kakao/Google) is deferred until after launch (user decision 2026-11-26, guide P-02): the buttons are hidden until that work.
-      <SocialButtons /> */}
+      <SocialButtons returnTo={returnTo} intent={intent} />
     </AuthCard>
   );
 }
