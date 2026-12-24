@@ -66,14 +66,27 @@ def _within_a_minute(one: FixtureEvent, other: FixtureEvent) -> bool:
     return abs(minutes[0] - minutes[1]) <= 1
 
 
+def _added_time_lost(goal: FixtureEvent, var: FixtureEvent) -> bool:
+    """The goal is filed right after the taken-back penalty of added time, at the bare last
+    minute of that half (1552744: cancelled at 90+13', then a goal at 90')."""
+    return (
+        goal.elapsed in (45, 90)
+        and goal.elapsed == var.elapsed
+        and not goal.extra
+        and bool(var.extra)
+        and goal.seq > var.seq
+    )
+
+
 def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[FixtureEvent]:
     """The stored timeline without the goals that never counted (2026-12-20).
 
     Next to a penalty taken back by VAR the provider may file a "Normal Goal" naming nobody
     (11 matches of 2026-27, e.g. 1570476: cancelled at 4', goal at 5'), and keeps it. An
     unnamed goal alone proves nothing: 7 of the 19 stored ones did count. So one is hidden
-    only within a minute of a penalty of the same side taken back, when that side has more
-    goals than its final score and every such goal is surplus. Only matches decided in normal
+    only within a minute of a penalty of the same side taken back (or after it without its
+    added time, `_added_time_lost`), when that side has more goals than its final score and
+    every such goal is surplus. Only matches decided in normal
     time: a stored score may lack extra-time goals (1485260). A named goal is never hidden;
     the provider takes those back later (`goal_recheck_targets`). Single matches checked by
     hand are in `provider_corrections`.
@@ -99,7 +112,10 @@ def shown_events(fixture: Fixture, events: Sequence[FixtureEvent]) -> list[Fixtu
             for e in goals
             if e.player_id is None
             and not e.player_name
-            and (goal_not_scored(e) or any(_within_a_minute(e, var) for var in taken_back))
+            and (
+                goal_not_scored(e)
+                or any(_within_a_minute(e, v) or _added_time_lost(e, v) for v in taken_back)
+            )
         ]
         if len(phantom) <= len(goals) - score:
             hidden.update(phantom)

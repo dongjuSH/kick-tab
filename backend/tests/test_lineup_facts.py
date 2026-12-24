@@ -265,6 +265,22 @@ def test_unnamed_surplus_goal_by_a_cancelled_penalty_is_hidden():
     assert shown(scored(0, 0), goal(1, at=81), taken_back(2, 82)) == [2]
 
 
+def test_a_goal_filed_without_its_added_time_after_the_cancelled_penalty_is_hidden():
+    # 1552744 (3-2): cancelled at 90+13', then a goal at 90' that names nobody.
+    events = (
+        goal(0, 7, "M", at=30, team=AWAY), goal(1, 7, "M", at=54, team=AWAY),
+        taken_back(2, 90, AWAY, extra=13), goal(3, 8, "L", at=90), goal(4, at=90, team=AWAY),
+    )
+    assert shown(scored(1, 2), *events) == [0, 1, 2, 3]
+    assert shown(scored(1, 3), *events) == [0, 1, 2, 3, 4]  # the score has it
+    # Another minute, or its own added time: no proof.
+    assert shown(scored(0, 0), taken_back(0, 90, extra=4), goal(1, at=88)) == [0, 1]
+    late = goal(1, at=90)
+    late.extra = 9
+    assert shown(scored(0, 0), taken_back(0, 90, extra=4), late) == [0, 1]
+    assert shown(scored(0, 0), taken_back(0, 45, extra=4), goal(1, at=90)) == [0, 1]
+
+
 def test_unnamed_goal_that_may_have_counted_stays():
     # The score has it.
     assert shown(scored(2, 0), taken_back(0), goal(1), goal(2, 7, "Gavi")) == [0, 1, 2]
@@ -274,7 +290,8 @@ def test_unnamed_goal_that_may_have_counted_stays():
     # The cancelled penalty is the other side's, or two minutes away.
     assert shown(scored(0, 0), taken_back(0, team=AWAY), goal(1)) == [0, 1]
     assert shown(scored(0, 0), taken_back(0, 48), goal(1, at=50)) == [0, 1]
-    assert shown(scored(0, 0), taken_back(0, 90, extra=4), goal(1, at=90)) == [0, 1]
+    # Filed before the added-time cancellation: a goal of the 90th minute.
+    assert shown(scored(0, 0), goal(0, at=90), taken_back(1, 90, extra=4)) == [0, 1]
     # 45+5' and 50' are five added minutes and a half-time apart.
     assert shown(scored(0, 0), taken_back(0, 45, extra=5), goal(1, at=50)) == [0, 1]
     # One surplus, two by the cancelled penalty: which one counted is unknown.
