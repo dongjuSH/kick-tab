@@ -86,6 +86,7 @@ apps/
 | `kst.py` | 한국 시간(KST) 오늘·날짜 계산 |
 | `locks.py` | 같은 보충 조회를 한 번으로 합치는 잠금(`single_flight`) |
 | `rate_limit.py` | 요청 횟수 제한기(분·일 단위), 신뢰 프록시 기준 클라이언트 IP, 제한 키(IPv6는 /64 회선 단위로 묶음) |
+| `access_log.py` | 백엔드 접속 기록에서 인증 API(`/api/v1/auth/*`)의 쿼리 숨김(소셜 로그인 콜백의 코드·`state`) |
 
 ### `app/db/` DB 연결
 
@@ -137,6 +138,7 @@ apps/
 | `video.py` | YouTube 영상 채널, 영상 후보(연결·대기·보류·재생 불가), 공유 사용량(`youtube_units`) |
 | `review.py` | 경기 평가, 평가 반응 |
 | `user.py` | 회원, 인증번호, 갱신 토큰, 약관 확인 기록, 회원 관심 팀 |
+| `social.py` | 소셜 가입 대기(`social_signups`, 15분), 카카오 연결 해제 알림(`kakao_unlink_notices`) |
 | `top_matches.py` | TOP 5 주간 상태·선정 시도·공개 버전·주간 결과 |
 | `feedback.py` | 의견 |
 | `sync_run.py` | 수집 작업 실행 기록 |
@@ -200,7 +202,7 @@ apps/
 | `player_photos.py` | Wikidata 대조, Commons 라이선스 판정, 썸네일·이름(한글·영문·위키백과 넘겨주기) 조회 클라이언트 |
 | `image_credits.py` | 화면에 나오는 사진 목록, 선수 이름 검색(팀 검색과 같은 순서) |
 | `name_ko.py` | 한글 이름 조회(화면 노출 선수 `shown_players`, 표시 상태), AI 요청 프롬프트·응답 검사(등록명·이니셜 규칙) |
-| `lineup_facts.py`, `player_season.py`, `lineup_records.py`, `coach_names.py` | 라인업 선수별 이벤트·출전 상태 판정, 기록 창의 시즌 기록 조회, 5대 리그 밖 팀 기록의 수집 대상·저장·하루 한도, 감독 한글명 조회·저장 |
+| `lineup_facts.py`, `player_season.py`, `lineup_records.py`, `coach_names.py` | 라인업 선수별 이벤트·출전 상태 판정(승부차기 킥 구분 `in_shootout`, 이름 없는 남는 골 숨김), 기록 창의 시즌 기록 조회, 5대 리그 밖 팀 기록의 수집 대상·저장·하루 한도, 감독 한글명 조회·저장 |
 | `provider_corrections.py` | 규칙으로 가릴 수 없는 공급사 오류의 경기별 정정(골 1건·스코어 1건, 출처 포함) |
 
 ### `app/sync/` 정기 수집
@@ -384,7 +386,7 @@ apps/
 | `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
-| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 탭(라인업·타임라인·팀 통계·영상 — 평점은 라인업 안), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
+| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 탭(라인업·타임라인·팀 통계·영상 — 평점은 라인업 안, 타임라인 끝의 승부차기 영역은 순번별 한 줄·'PK' 표기 `model.ts`), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
 | | `LineupPitch.tsx`, `LineupIcon.tsx`, `PlayerRecordDialog.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 아이콘, 선수 기록 창(이 경기·시즌), 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx`, `heldReview.ts` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한, 작성자에게만 보이는 '검토 중' 문구 |
 | | `model.ts`, `queries.ts` | 표기 규칙(타임라인 문장 `eventText`와 종류·사람 나누기 `eventParts` — 이름 줄바꿈 ④), 조회 |
