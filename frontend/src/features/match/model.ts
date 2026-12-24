@@ -179,9 +179,24 @@ export function formItems(teamName: string, matches: readonly FormMatch[]): Form
     .reverse();
 }
 
-/** A timeline row: one provider event, or a period row on the centre line (Figma 161:4161). */
+/** One kick of a shootout: `player` is null when the provider left the name out. */
+export interface ShootoutKick {
+  player: string | null;
+  scored: boolean;
+}
+
+/** The nth kick of each side; null = that side has no such kick (yet). */
+export interface ShootoutRound {
+  round: number;
+  home: ShootoutKick | null;
+  away: ShootoutKick | null;
+}
+
+/** A timeline row: one provider event, a period row on the centre line (Figma 161:4161), or the
+ * shootout as one block (Figma 1064:32550). */
 export type TimelineRow =
   | { kind: "event"; event: MatchEvent }
+  | { kind: "shootout"; score: string | null; rounds: ShootoutRound[] }
   | { kind: "period"; minute: string; label: string };
 
 // Status row at the top: where the match is now (live) or how it ended. Half time (HT) is
@@ -201,6 +216,8 @@ const STATUS_ROW: Record<string, string> = {
 const PAST_FIRST_HALF = new Set(["HT", "2H", "BT", "ET", "P", "FT", "AET", "PEN"]);
 const EXTRA_TIME = new Set(["ET", "P", "AET", "PEN"]);
 const REGULAR_END: Record<string, number> = { FT: 90, AET: 120 };
+const isPenalty = (event: MatchEvent) =>
+  event.type === "goal" && (event.detail === "Penalty" || event.detail === "Missed Penalty");
 /** In place of the minute for a shootout: its kicks have none (the provider counts on from 90). */
 export const SHOOTOUT = "PK";
 
@@ -220,6 +237,24 @@ function halfTimeSubstitutions(events: MatchEvent[]): Set<MatchEvent> {
   return subs;
 }
 
+/** A kick that can stand in a round: a goal event of the shootout with its team known. */
+const isKick = (event: MatchEvent) => Boolean(event.shootout && event.type === "goal" && event.side);
+
+/** The kicks paired by their order within each side, latest round first. */
+export function shootoutRounds(kicks: readonly MatchEvent[]): ShootoutRound[] {
+  const of = (side: "home" | "away") =>
+    kicks
+      .filter((event) => event.side === side)
+      .map((event): ShootoutKick => ({ player: event.player, scored: event.detail !== "Missed Penalty" }));
+  const home = of("home");
+  const away = of("away");
+  return Array.from({ length: Math.max(home.length, away.length) }, (_, index) => ({
+    round: index + 1,
+    home: home[index] ?? null,
+    away: away[index] ?? null,
+  })).reverse();
+}
+
 /**
  * Timeline rows, latest first: the events with period rows on the centre line — '전반 종료'
  * from half time on (half-time substitutions above it), '후반 종료' before extra time, and
@@ -227,24 +262,27 @@ function halfTimeSubstitutions(events: MatchEvent[]): Set<MatchEvent> {
  * no stoppage minutes of a finished period (`periods`/`extra` are empty), so a period end
  * shows its regular minute (45′, 90′); the top row takes the status minute, or the latest
  * event's minute when that is later (e.g. 90+3′).
- * Shootout kicks come after the match and have no minute. Extra time shows as played ('120′
- * 연장 종료') only when an event of it is stored: many cups go from 90 minutes straight to the
+ * Shootout kicks come after the match and have no minute: they form one block between the end
+ * row and the last period, under the provider's shootout score (never counted from the kicks).
+ * A score without kicks still makes the block; with neither there is none. Extra time shows as played ('120′
+ * 연장 종료') only when an event of it is stored other than a penalty (which may be a kick the
+ * provider did not mark): many cups go from 90 minutes straight to the
  * shootout, and the provider's score and status do not tell them apart.
  */
 export function timelineRows(
   all: MatchEvent[],
-  info: Pick<MatchInfo, "statusCode"> & { match: Pick<MatchInfo["match"], "elapsed"> },
+  info: Pick<MatchInfo, "statusCode"> & { match: Pick<MatchInfo["match"], "elapsed" | "score"> },
 ): TimelineRow[] {
   const code = info.statusCode;
   const elapsed = info.match.elapsed;
   const events = all.filter((event) => !event.shootout);
-  const kicks = all.filter((event) => event.shootout);
+  const kicks = all.filter(isKick);
   const marks: { after: number; minute: string; label: string }[] = [];
   if (PAST_FIRST_HALF.has(code) || ((code === "SUSP" || code === "INT") && (elapsed ?? 0) > 45)) {
     marks.push({ after: 45, minute: "45′", label: "전반 종료" });
   }
   if (EXTRA_TIME.has(code)) marks.push({ after: 90, minute: "90′", label: "후반 종료" });
-  if ((code === "P" || code === "PEN") && events.some((event) => (event.elapsed ?? 0) > 90)) {
+  if ((code === "P" || code === "PEN") && events.some((event) => (event.elapsed ?? 0) > 90 && !isPenalty(event))) {
     marks.push({ after: 120, minute: "120′", label: "연장 종료" });
   }
   const breakSubs = marks.length ? halfTimeSubstitutions(events) : new Set<MatchEvent>();
@@ -262,7 +300,13 @@ export function timelineRows(
     rows.push({ kind: "event", event });
   }
   for (const { minute, label } of marks.slice(next)) rows.push({ kind: "period", minute, label });
-  for (const event of kicks) rows.push({ kind: "event", event });
+  if (code === "P" || code === "PEN" || kicks.length > 0) {
+    const { penaltyHome, penaltyAway } = info.match.score;
+    const score = penaltyHome !== null && penaltyAway !== null ? `${penaltyHome} : ${penaltyAway}` : null;
+    if (score || kicks.length > 0) rows.push({ kind: "shootout", score, rounds: shootoutRounds(kicks) });
+  }
+  // A shootout record without a team (or not a kick) belongs to no round: it keeps its own row.
+  for (const event of all) if (event.shootout && !isKick(event)) rows.push({ kind: "event", event });
   const label = STATUS_ROW[code];
   if (label && (code === "P" || code === "PEN")) {
     rows.push({ kind: "period", minute: SHOOTOUT, label });

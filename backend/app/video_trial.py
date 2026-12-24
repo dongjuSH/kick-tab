@@ -63,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             ref = ChannelRef(
                 channel.channel_id, seed.tier, frozenset(seed.competition_ids),
-                round_headlines=seed.round_headlines,
+                round_headlines=seed.round_headlines, own_super_cup=seed.own_super_cup,
             )
             counts: Counter[str] = Counter()
             for state in states.values():

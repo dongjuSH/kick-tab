@@ -679,8 +679,9 @@ def test_the_daily_run_refuses_past_the_month_and_a_backlog(session, monkeypatch
     step = ctx.recorded["steps"]["ai"]
     assert (step["players"], step["players_waiting"]) == (1, 2)
     [first] = [r.metadata["ids"] for r in batches.created[0][2]]
-    left = [p["id"] for p in job.daily_targets(session, datetime.now(UTC) + timedelta(days=30))]
-    assert len(left) == 2 and int(first) not in left  # still waiting long after NEW_WINDOW
+    # The two not sent come first now, the one sent without an answer yet last.
+    left = [p["id"] for p in job.daily_targets(session, job.times_asked(session))]
+    assert len(left) == 3 and left[-1] == int(first)
 
     from contextlib import contextmanager
 
@@ -1181,7 +1182,7 @@ def _coach_answer(names):
 
 
 def _quiet_daily(monkeypatch):
-    monkeypatch.setattr(job, "daily_targets", lambda s, n: [])
+    monkeypatch.setattr(job, "daily_targets", lambda s, asks: [])
     monkeypatch.setattr(job, "sync_player_profiles", lambda c, *, without_name_row: None)
     monkeypatch.setattr(job, "sync_player_names_wikidata", lambda c, w: None)
     assert job.DAILY_MONTHLY_USD == 2.0  # the fixed cap, on an empty ledger

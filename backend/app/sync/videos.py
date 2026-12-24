@@ -50,7 +50,7 @@ from app.providers.youtube import (
     YouTubePageTokenInvalid,
     YouTubeStopped,
 )
-from app.seed.video_channels import ROUND_HEADLINE_HANDLES, SEASON_COMPETITIONS
+from app.seed.video_channels import OWN_SUPER_CUPS, ROUND_HEADLINE_HANDLES, SEASON_COMPETITIONS
 from app.services.match_videos import (
     AFTER_MATCH,
     EXTRA_ALIASES,
@@ -106,6 +106,11 @@ def team_names(session: Session, team_ids: Iterable[int]) -> list[tuple[str, int
     return names
 
 
+def _penalties(score: dict | None) -> tuple[int | None, int | None]:
+    given = (score or {}).get("penalty") or {}
+    return given.get("home"), given.get("away")
+
+
 def fixtures_around(session: Session, start: datetime, end: datetime) -> list[FixtureRef]:
     """Stored matches that an upload between `start` and `end` may show, with the 60 days
     before and after them (the other meetings of the same teams: legs, replays)."""
@@ -128,6 +133,7 @@ def fixtures_around(session: Session, start: datetime, end: datetime) -> list[Fi
             f.away_team_id,
             f.goals_home,
             f.goals_away,
+            *_penalties(f.score),
         )
         for f in rows
     ]
@@ -176,6 +182,7 @@ def channel_ref(channel: VideoChannel) -> ChannelRef:
         frozenset(channel.competition_ids),
         SEASON_COMPETITIONS.get(channel.handle or "", {}),
         round_headlines=(channel.handle or "") in ROUND_HEADLINE_HANDLES,
+        own_super_cup=OWN_SUPER_CUPS.get(channel.handle or ""),
     )
 
 

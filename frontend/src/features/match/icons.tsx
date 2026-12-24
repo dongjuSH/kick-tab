@@ -105,6 +105,12 @@ export function EventIcon({ kind }: { kind: EventKind }) {
   }
 }
 
+/** A shoot-out kick, unlike the black ball of a goal in the match (Figma 1068:7921 / 1068:7927):
+ * green ball = scored, red crossed circle = missed. */
+export function KickIcon({ scored }: { scored: boolean }) {
+  return scored ? <SoccerBall size={16} panels="var(--color-live)" /> : <Missed className="text-error" />;
+}
+
 export function ThumbIcon({ down = false }: { down?: boolean }) {
   // Down is the up shape mirrored vertically only, so the thumb stays on the same side.
   return (

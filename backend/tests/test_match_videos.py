@@ -1508,13 +1508,13 @@ ITALY = TeamIndex([("Inter", INTER), ("Lazio", LAZIO), ("라치오", LAZIO), ("�
 SERIE_A = ChannelRef("UCseriea", "overseas", frozenset({135, 137, 547}))
 
 
-def italy(id, competition, kickoff=KICKOFF, round_="Final", finish="normal", home=INTER):
+def italy(id, competition, kickoff=KICKOFF, round_="Final", finish="normal", home=INTER, **kw):
     from dataclasses import replace
 
     away = LAZIO if home == INTER else INTER
     match = fixture(id=id, competition=competition, kickoff=kickoff, finish=finish,
                     home=home, away=away, goals=(1, 2))
-    return replace(match, round=round_)
+    return replace(match, round=round_, **kw)
 
 
 def judged(title, matches, published=AFTER, channel=SERIE_A):
@@ -1573,3 +1573,66 @@ def test_every_listed_cup_can_be_named():
     for seed in CHANNELS:
         for ids in SEASON_COMPETITIONS.get(seed.handle, {}).values():
             assert ids == set(seed.competition_ids)
+
+
+# --- Codex 2026-12-24, second review (N9~N12) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("title", "result"),
+    [
+        ("Inter vs Lazio | Super Coppa Italiana | Highlights", 1),
+        ("Inter vs Lazio | EA SPORTSFC Supercup | Highlights", 1),
+        ("Inter vs Lazio | Supercoppa di Serie C | Highlights", "lower_league"),
+        ("Inter vs Lazio | Friendly | Coppa Italia Highlights", "friendly"),
+        # A cup that is not told apart fits neither the cup's match nor the league's.
+        ("Inter vs Lazio | Supercoppa | Highlights", "unclear_cup"),
+        ("Inter vs Lazio | Super Cup | Highlights", "unclear_cup"),
+        ("[리그컵] 인테르 vs 라치오 하이라이트", "unclear_cup"),
+        ("Inter vs Lazio | Coppa Italia, Supercoppa Italiana | Highlights", "unclear_cup"),
+    ],
+)
+def test_a_cup_is_known_by_its_own_name_only(title, result):
+    cups = [italy(1, 547), italy(2, 137, KICKOFF - timedelta(days=30), "Round of 16")]
+    assert judged(title, cups) == result
+    if result == "unclear_cup":
+        league = italy(3, 135, round_="Regular Season - 15")
+        assert judged(title, [league]) == result
+
+
+def test_the_bundesliga_channel_calls_its_super_cup_supercup():
+    channel = ChannelRef("UCbl", "overseas", frozenset({78, 529}), own_super_cup=529)
+    cup, title = italy(1, 529), "Inter vs Lazio | Highlights | Supercup 2026"
+    assert judged(title, [cup], channel=channel) == 1
+    assert judged(title, [cup]) == "unclear_cup"  # another channel's
+    other = "Inter vs Lazio | Highlights | UEFA Super Cup"
+    assert judged(other, [cup], channel=channel) == "competition_mismatch"
+    league = italy(2, 78, round_="Regular Season - 1")
+    assert judged(title, [league], channel=channel) == "competition_mismatch"
+
+
+def test_a_shootout_is_told_from_its_denial_and_by_its_score():
+    normal = italy(1, 137, round_="Round of 16")
+    pens = italy(2, 137, round_="Round of 16", finish="pen", pens_home=7, pens_away=6)
+    end = "| Inter vs Lazio | Coppa Italia Highlights"
+    assert judged(f"No shootout needed {end}", [normal]) == 1
+    assert judged(f"A goal shootout at San Siro {end}", [normal]) == 1
+    assert judged(f"Penalty shootout drama {end}", [normal]) == "no_shootout"
+    assert judged(f"FULL Uncut Shootout {end}", [normal]) == "no_shootout"
+    assert judged(f"Pens 7-6 {end}", [pens]) == 2
+    assert judged(f"Pens 5-4 {end}", [pens]) == "score_mismatch"
+    # In the title's team order when the score stands between the teams, else in either.
+    assert judged(f"Pens 6-7 {end}", [pens]) == 2
+    both = "Inter 1-2 (6-7 pens) Lazio | Coppa Italia Highlights"
+    assert judged(both, [pens]) == "score_mismatch"
+    assert judged(both.replace("6-7", "7-6"), [pens]) == 2
+    assert judged(f"Shootout (7-6) {end}", [pens]) == 2
+    assert judged(f"Decided on penalties {end}", [pens]) == 2
+
+
+def test_one_match_stored_twice_is_not_two_legs():
+    title = "Inter vs Lazio | Coppa Italia | 1st leg Highlights"
+    same = [italy(1, 137, round_="Semi-finals"), italy(2, 137, round_="Semi-finals", home=LAZIO)]
+    assert judged(title, same) == "leg_unknown"
+    week = [same[0], italy(3, 137, KICKOFF + WEEK, "Semi-finals")]  # the same team at home
+    assert judged(title, week) == "leg_unknown"

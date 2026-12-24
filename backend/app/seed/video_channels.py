@@ -31,6 +31,8 @@ class ChannelSeed:
     embed: bool = True
     # Titles made of a headline and the round, read by their own rule (`_ROUND_HEADLINE`).
     round_headlines: bool = False
+    # What "Supercup" alone means in its titles ("Supercup 2026", Codex N10).
+    own_super_cup: int | None = None
 
 
 # Cups (2026-12-24): until then only the leagues and UEFA cups were listed and every cup video was
@@ -45,7 +47,7 @@ CHANNELS: tuple[ChannelSeed, ...] = (
     ChannelSeed("spotv", "@SPOTV", "domestic", "ko", _SPOTV),
     ChannelSeed("premierleague", "@premierleague", "overseas", "en", (39,)),
     ChannelSeed("laliga", "@LaLiga", "overseas", "es", (140,), embed=False),
-    ChannelSeed("bundesliga", "@bundesliga", "overseas", "en", (78, 529)),
+    ChannelSeed("bundesliga", "@bundesliga", "overseas", "en", (78, 529), own_super_cup=529),
     ChannelSeed("seriea", "@SerieA", "overseas", "en", (135, 137, 547)),
     ChannelSeed(
         "ligue1", "@Ligue1", "overseas", "fr", (61, 526), embed=False, round_headlines=True
@@ -69,3 +71,4 @@ SEASON_COMPETITIONS: dict[str, dict[int, frozenset[int]]] = {
     },
 }
 ROUND_HEADLINE_HANDLES = frozenset(c.handle for c in CHANNELS if c.round_headlines)
+OWN_SUPER_CUPS = {c.handle: c.own_super_cup for c in CHANNELS if c.own_super_cup}

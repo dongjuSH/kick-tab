@@ -252,6 +252,10 @@ def with_match_facts(
 
     complete = (
         final
+        # The provider gave no statistics of the team at all (mostly early cup rounds): nothing
+        # would show that a substitution is missing, and in those cups they often are (Copa del
+        # Rey 2026-27: 4 of 54 teams), so nobody is said not to have played (Codex 2026-12-24).
+        and bool(stats)
         and fixture.status == "finished"
         and fixture.finish_type in NORMAL_FINISHES
         and _substitutions_complete(fixture, team_id, events)

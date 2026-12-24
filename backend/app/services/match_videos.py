@@ -127,6 +127,9 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             _FLAGS,
         ),
     ),
+    # Matches no stored competition holds, whatever cup the title names besides (Codex N9).
+    ("friendly", re.compile(r"친선|\bfriendl(?:y|ies)\b|amichevole|amistoso", _FLAGS)),
+    ("lower_league", re.compile(r"\bserie [cd]\b|세리에 ?[cd]\b", _FLAGS)),
 )
 # "Headline | A - B | Highlights ...": the video of one match, whatever its headline says about
 # the season or history. Only these words are passed over; "BEST GOALS OF THE SEASON" is held.
@@ -151,12 +154,14 @@ KEY_MOMENTS = re.compile(
 COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     39: re.compile(r"프리미어 ?리그|\bepl\b|\bpl\b|premier league", _FLAGS),
     45: re.compile(r"fa ?컵|fa cup", _FLAGS),
-    48: re.compile(r"efl ?컵|카라바오|carabao|efl cup|리그 ?컵", _FLAGS),
+    48: re.compile(r"efl ?컵|카라바오|carabao|efl cup|잉글랜드 ?리그 ?컵", _FLAGS),
     140: re.compile(r"라리가|la ?liga", _FLAGS),
     143: re.compile(r"코파 ?델 ?레이|국왕컵|copa del rey", _FLAGS),
     135: re.compile(r"세리에|serie a", _FLAGS),
-    # Not inside "수페르코파 이탈리아나" / "Supercoppa Italiana" (547).
-    137: re.compile(r"(?<!수페르)코파 ?이탈리아|(?<!super)coppa italia", _FLAGS),
+    # Not inside "수페르코파 이탈리아나" / "Supercoppa Italiana" / "Super Coppa Italiana" (547).
+    137: re.compile(
+        r"(?<!수페르)(?<!수페르 )코파 ?이탈리아|(?<!super)(?<!super )coppa italia\b", _FLAGS
+    ),
     78: re.compile(r"분데스 ?리가|bundesliga", _FLAGS),
     81: re.compile(r"포칼|pokal", _FLAGS),
     61: re.compile(r"(?<![가-힣a-z])리그 ?1(?!\d)|ligue ?1(?!\d)", _FLAGS),
@@ -164,22 +169,29 @@ COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     2: re.compile(r"챔피언스 ?리그|챔스|\bucl\b|champions league", _FLAGS),
     3: re.compile(r"유로파|europa league|\buel\b", _FLAGS),
     848: re.compile(r"컨퍼런스|conference league|\buecl\b", _FLAGS),
-    # Super cups by their own name only: "슈퍼컵" / "Super Cup" alone may be any of them.
+    # Super cups by their own name only: "슈퍼컵" / "Super Cup" alone may be any of them
+    # (`UNCLEAR_CUP`).
     528: re.compile(r"커뮤니티 ?실드|community shield", _FLAGS),
     529: re.compile(
-        r"베켄바워 ?슈퍼컵|독일 ?슈퍼컵|beckenbauer[ -]?supercup|dfl[ -]?supercup", _FLAGS
+        r"베켄바워 ?슈퍼컵|독일 ?슈퍼컵|beckenbauer[ -]?super ?cup|dfl[ -]?super ?cup", _FLAGS
     ),
     531: re.compile(r"(?:uefa|유럽) ?슈퍼컵|uefa super ?cup", _FLAGS),
     547: re.compile(
-        r"수페르코파 ?이탈리아|이탈리아 ?슈퍼컵|supercoppa|ea sports fc supercup", _FLAGS
+        r"수페르 ?코파 ?이탈리아|이탈리아 ?슈퍼컵|super ?coppa italian|ea sports ?fc super ?cup",
+        _FLAGS,
     ),
-    556: re.compile(r"수페르코파 ?데 ?에스파|스페인 ?슈퍼컵|supercopa", _FLAGS),
+    556: re.compile(r"수페르 ?코파 ?데 ?에스파|스페인 ?슈퍼컵|supercopa de espa", _FLAGS),
     526: re.compile(r"트로페 ?데 ?샹피옹|프랑스 ?슈퍼컵|troph[ée]e des champions", _FLAGS),
 }
 # Competitions a title need not name: the leagues and UEFA cups the channels are read for. A
 # cup's video always names the cup (2026-12-24, checked on the held titles); one that does not
 # is held, so a wide `competition_ids` never links a league or friendly clip to a cup match.
 UNNAMED_COMPETITIONS = frozenset({39, 140, 135, 78, 61, 2, 3, 848})
+# A cup without saying which ("[SPFL 리그컵]", "Supercopa"): with no cup of COMPETITION_WORDS
+# beside it, the video fits no match - not a cup's, nor the league match of the same teams.
+UNCLEAR_CUP = re.compile(
+    r"리그 ?컵|league cup|슈퍼 ?컵|super ?cup|supercopa|super ?coppa|수페르 ?코파", _FLAGS
+)
 ROUND_PATTERNS = (
     re.compile(r"(\d{1,2})(?:r\b| ?라운드| ?주차)", _FLAGS),
     re.compile(
@@ -252,15 +264,32 @@ LEG_PATTERNS = (
 SCORE_PATTERN = re.compile(r"(?<![\d/:.])(\d{1,2})\s*([-–:])\s*(\d{1,2})(?![\d/:.])")
 # Not the match score: an aggregate or a shoot-out named right before or after it.
 _NOT_SCORE_BEFORE = re.compile(
-    r"(agg(?:regate)?|합계|합산|총합|pk|p\.?s\.?o|pens?|penalties|승부차기)\W*$", _FLAGS
+    r"(agg(?:regate)?|합계|합산|총합|pk|p\.?s\.?o|pens?|penalties|승부차기|shoot-?out)\W*$", _FLAGS
 )
 _NOT_SCORE_AFTER = re.compile(
     r"^\W*(agg(?:regate)?\b|합계|합산|총합|pk\b|p\b|pso\b|pens?\b|penalties|on pen|승부차기)",
     _FLAGS,
 )
 MAX_GOALS = 15
-# A video of (or a headline about) a shoot-out: its match was decided by one.
-_SHOOTOUT = re.compile(r"승부차기|penalty shoot-?out|\bshoot-?out\b", _FLAGS)
+# A video of (or a headline about) a penalty shoot-out: its match was decided by one. "Shootout"
+# alone is also said of a match with many goals.
+_SHOOTOUT = re.compile(
+    r"승부차기|penalty shoot-?out|\b(?:full|entire|whole|uncut|unedited)\W+(?:\w+\W+)?shoot-?out",
+    _FLAGS,
+)
+# "No shootout needed", "승부차기 없이": says that there was none.
+_NO_SHOOTOUT = re.compile(
+    r"\b(?:no|without|avoid\w*)\W+(?:(?:an?|the|need for)\W+)*(?:penalty )?shoot-?outs?\b|"
+    r"승부차기 ?(?:없|안 ?가|가지 ?않|피)",
+    _FLAGS,
+)
+# "Pens 7-6", "승부차기 4:3", "(4-3 PK)".
+_PENS_SCORE = re.compile(
+    r"(?:\bpk|\bp\.?s\.?o|\bpens?|penalties|승부차기|shoot-?out)[\s:(]{0,3}"
+    r"(\d{1,2})\s*[-–:]\s*(\d{1,2})(?!\d)|"
+    r"(?<!\d)(\d{1,2})\s*[-–:]\s*(\d{1,2})\s*(?:on )?(?:pk\b|pso\b|pens?\b|penalties|승부차기)",
+    _FLAGS,
+)
 # A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
 _RESERVE_EN = re.compile(r"\s*(?:b|ii)(?![0-9a-z])")
 # After a Korean name, read in the text with its spaces ("레알 B", "레알B vs ..." but not
@@ -292,6 +321,8 @@ class FixtureRef:
     away_team_id: int
     goals_home: int | None = None
     goals_away: int | None = None
+    pens_home: int | None = None
+    pens_away: int | None = None
 
 
 @dataclass(frozen=True)
@@ -319,6 +350,8 @@ class ChannelRef:
     by_season: Mapping[int, frozenset[int]] = field(default_factory=dict)
     # Ligue 1's own channel: titles of a headline and the round (`_ROUND_HEADLINE`).
     round_headlines: bool = False
+    # The super cup its titles call "Supercup" and no more (the Bundesliga's own channel).
+    own_super_cup: int | None = None
 
     def shows(self, fixture: FixtureRef) -> bool:
         rights = self.by_season.get(fixture.season, self.competition_ids)
@@ -435,6 +468,34 @@ def hold_reason_of(title: str) -> str | None:
 
 def _named_competitions(text: str) -> set[int]:
     return {cid for cid, pattern in COMPETITION_WORDS.items() if pattern.search(text)}
+
+
+def _names_an_unclear_cup(text: str) -> bool:
+    return bool(UNCLEAR_CUP.search(text)) and _named_competitions(text) <= UNNAMED_COMPETITIONS
+
+
+def _with_own_super_cup(title: str, channel: ChannelRef) -> str:
+    """The title with the channel's plain "Supercup" written out, when it names no other cup."""
+    if channel.own_super_cup != 529 or not _names_an_unclear_cup(title):
+        return title
+    return re.sub(r"\bsuper ?cup\b", "DFL-Supercup", title, flags=_FLAGS)
+
+
+def _pens_disagree(text: str, fixture: FixtureRef, first: int | None) -> bool:
+    """The title's shoot-out score against the stored one, in the title's team order when known."""
+    if fixture.pens_home is None or fixture.pens_away is None:
+        return False
+    named = {
+        tuple(int(g) for g in m.groups() if g is not None) for m in _PENS_SCORE.finditer(text)
+    }
+    if len(named) != 1:
+        return False
+    score, stored = named.pop(), (fixture.pens_home, fixture.pens_away)
+    if first == fixture.home_team_id:
+        return score != stored
+    if first == fixture.away_team_id:
+        return score != stored[::-1]
+    return score not in (stored, stored[::-1])
 
 
 def _named_round(text: str) -> int | None:
@@ -568,7 +629,7 @@ def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
     # One tie: the same round name too (a quarter-final and a final of the same pair are not
     # two legs, Codex A1).
     meetings = sorted(
-        f.kickoff_at
+        (f.kickoff_at, f.home_team_id)
         for f in fixtures
         if {f.home_team_id, f.away_team_id} == pair
         and f.competition_id == fixture.competition_id
@@ -576,9 +637,14 @@ def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
         and f.round == fixture.round
         and abs(f.kickoff_at - fixture.kickoff_at) <= HISTORY
     )
-    if len(meetings) != 2 or fixture.kickoff_at not in meetings:
+    own = (fixture.kickoff_at, fixture.home_team_id)
+    if len(meetings) != 2 or own not in meetings:
         return None
-    return meetings.index(fixture.kickoff_at) + 1
+    # Two times and each team at home once: one match stored twice is not two legs (Codex N12).
+    (first_at, first_home), (second_at, second_home) = meetings
+    if first_at == second_at or first_home == second_home:
+        return None
+    return meetings.index(own) + 1
 
 
 def _score_disagrees(text: str, fixture: FixtureRef, first: int | None = None) -> bool:
@@ -639,6 +705,7 @@ def decide(
     if channel.round_headlines and _ROUND_HEADLINE.match(title):
         own_league = [f for f in fixtures if channel.shows(f)]
         return _decide_headline(title, published_at, own_league, index)
+    title = _with_own_super_cup(title, channel)
     kind = video_kind(title)
     reason = hold_reason_of(title)
     if reason:
@@ -659,6 +726,8 @@ def decide(
         teams = set(scan.pair)
     if len(teams) > 2:
         return Decision("held", None, kind, "many_teams")
+    if _names_an_unclear_cup(title) or len(_named_competitions(title) - UNNAMED_COMPETITIONS) > 1:
+        return Decision("held", None, kind, "unclear_cup")
     nearby = [
         f
         for f in fixtures
@@ -681,8 +750,14 @@ def decide(
     # competition does not make an old mention timely (Codex N2 2026-12-24).
     if not scan.joined and published_at > fixture.kickoff_at + MATCH_SPAN + PLAIN_AFTER_MATCH:
         return Decision("held", None, kind, "late_mention")
-    if _SHOOTOUT.search(title) and fixture.status == "finished" and fixture.finish_type != "pen":
-        return Decision("held", None, kind, "no_shootout")
+    if fixture.status == "finished":
+        shootout = _SHOOTOUT.search(_NO_SHOOTOUT.sub(" ", title))
+        if shootout and fixture.finish_type != "pen":
+            return Decision("held", None, kind, "no_shootout")
+        # The order is read with the shoot-out score taken out ("Inter 1-1 (7-6 pens) Lazio").
+        order = index.scan(_PENS_SCORE.sub(" ", title)).first
+        if fixture.finish_type == "pen" and _pens_disagree(title, fixture, order):
+            return Decision("held", None, kind, "score_mismatch")
     # Every other match this video could show — another competition's meeting in the window,
     # an earlier meeting (leg, replay, league + cup) — must be ruled out by the title.
     rivals = [

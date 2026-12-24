@@ -804,21 +804,28 @@ class NamedCoach:
 
 
 def _same_coach(a: NamedCoach, b: NamedCoach) -> bool:
-    """One person. The provider keeps several ids for some coaches, so two ids are one person
-    when the full names agree; an initial is not enough then ('J. Smith' 101 and 'James Smith'
-    202 may be two people, Codex N4 2026-12-24)."""
+    """One person: the same id, or the same full name. An initial never tells here, not even
+    the same one twice ('J. Smith' 101 and 'J. Smith' 202 may be two people), and with two ids
+    a middle name left out does not either (Codex N4 and N13, 2026-12-24)."""
     if a.coach_id is not None and a.coach_id == b.coach_id:
         return True
-    two_ids = a.coach_id is not None and b.coach_id is not None
-    return same_coach_name(a.name, b.name, initials=not two_ids)
+    x, y = name_words(a.name), name_words(b.name)
+    if min(len(x), len(y)) < 2 or min(len(x[0]), len(y[0])) < 2:
+        return False
+    if a.coach_id is not None and b.coach_id is not None:
+        return x == y
+    return same_coach_name(a.name, b.name, initials=False)
 
 
 def _page_covers(page: TeamCoach, kickoff: datetime) -> bool:
     """The team page speaks for the match: read no earlier than two days before it (it is read
-    daily) and not of a coach who came after it."""
-    return page.synced_at >= kickoff - TEAM_PAGE_BEFORE and (
-        page.since is None or page.since <= kickoff.date()
-    )
+    daily) and not of a coach who came after it. Without a start date only a page read near the
+    match does."""
+    if page.synced_at < kickoff - TEAM_PAGE_BEFORE:
+        return False
+    if page.since is None:
+        return page.synced_at <= kickoff + timedelta(days=NEARBY_COACH_DAYS)
+    return page.since <= kickoff.date()
 
 
 def absent_coach(
@@ -848,14 +855,15 @@ def coach_around(session: Session, fixture: Fixture, team_id: int) -> NamedCoach
         JOIN fixture_details d ON d.fixture_id = f.id
         CROSS JOIN LATERAL jsonb_array_elements(
             CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END
-        ) b
+        ) WITH ORDINALITY b
         WHERE f.id <> :fixture AND :team IN (f.home_team_id, f.away_team_id)
           AND f.kickoff_at BETWEEN :kickoff - make_interval(days => :days)
                                AND :kickoff + make_interval(days => :days)
           AND f.kickoff_at <> :kickoff
           AND b.value -> 'team' ->> 'id' = CAST(:team AS text)
           AND btrim(coalesce(b.value -> 'coach' ->> 'name', '')) <> ''
-        ORDER BY f.kickoff_at > :kickoff, abs(extract(epoch FROM f.kickoff_at - :kickoff)), f.id
+        ORDER BY f.kickoff_at > :kickoff, abs(extract(epoch FROM f.kickoff_at - :kickoff)), f.id,
+                 b.ordinality
         """),
         {"fixture": fixture.id, "team": team_id, "kickoff": fixture.kickoff_at,
          "days": NEARBY_COACH_DAYS},

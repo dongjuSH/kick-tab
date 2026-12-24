@@ -17,6 +17,7 @@ import logging
 import math
 import secrets
 import time
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 from google.genai import types
@@ -596,7 +597,9 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
                              " round is sent once — use a new number for a new approval")
     if monthly:
         kind = "player"
-        waiting = daily_targets(session, datetime.now(UTC))
+        asks = times_asked(session)
+        waiting, stuck = split_unanswered(
+            daily_targets(session, asks), lambda p: asks["player", p["id"]])
         targets = waiting[:DAILY_MAX_PLAYERS]
     elif kind == "team":
         targets = [target for target in team_targets(session) if target["id"] in approved]
@@ -608,9 +611,16 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
         ctx.recorded["approved"] = len(approved)
     parts = [(kind, targets[i : i + AI_BATCH]) for i in range(0, len(targets), AI_BATCH)]
     if monthly:
-        asked = asked_names(session)["coach"]
-        # Stable: the latest shown first within each half.
-        all_coaches = sorted(coach_targets(session), key=lambda c: c["name"] in asked)
+        def coach_asks(coach: dict) -> int:
+            return asks[coach_key(coach["id"], coach["name"])]
+
+        all_coaches, stuck_coaches = split_unanswered(coach_targets(session), coach_asks)
+        # Stable: the least asked first, the latest shown first among them.
+        all_coaches.sort(key=coach_asks)
+        if stuck or stuck_coaches:  # for the operator: `player_name_set` / the coach commands
+            ctx.recorded["unanswered"] = {
+                "players": [p["id"] for p in stuck],
+                "coaches": [c["name"] for c in stuck_coaches]}
         coaches = all_coaches[:DAILY_MAX_COACHES]
         # What the month still allows: coaches first (few, and every match page shows two),
         # then as many players as fit. The rest waits for the next run.
@@ -619,7 +629,7 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
             [("coach", coaches[i : i + AI_BATCH]) for i in range(0, len(coaches), AI_BATCH)],
             left)
         players = within_budget(parts, left - parts_reserve(coach_parts))
-        if (parts or coach_parts) and not (players or coach_parts):
+        if (waiting or all_coaches) and not (players or coach_parts):
             raise JobPartialFailure(
                 f"Round {tier}: ${left:.4f} left of ${max_usd:.2f} this month, less than one"
                 f" request: nothing submitted ({len(waiting)} players and {len(all_coaches)}"
@@ -932,19 +942,36 @@ DAILY_MAX_PLAYERS = 300
 DAILY_MAX_COACHES = 100
 
 
-def asked_names(session) -> dict[str, set]:
-    """What the submitted jobs asked for: {"player": ids, "coach": provider names} (a coach
-    asked by name has only an id local to its request)."""
-    asked: dict[str, set] = {"player": set(), "coach": set()}
+# A name the AI left without a usable answer is asked again in the next runs, this many times in
+# all; then it is left to the operator (`unanswered` in the run record).
+MAX_ASKS = 3
+
+
+def coach_key(coach_id: int, name: str) -> tuple[str, object]:
+    """A coach asked by name has only an id local to its request (negative)."""
+    return ("coach", coach_id) if coach_id > 0 else ("coach_name", name_key(name))
+
+
+def times_asked(session) -> Counter:
+    """("player", id) / `coach_key` -> how often a submitted job asked for it. An abandoned job
+    never reached the provider and does not count."""
+    asks: Counter = Counter()
     for requests in session.scalars(select(PlayerNameBatch.requests).where(
             PlayerNameBatch.state != "abandoned")):
         for req in requests or []:
             kind = req.get("kind", "player")
             if kind == "player":
-                asked["player"].update(req["ids"])
+                asks.update(("player", i) for i in req["ids"])
             elif kind == "coach":
-                asked["coach"].update((req.get("names") or {}).values())
-    return asked
+                asks.update(coach_key(int(i), name)
+                            for i, name in (req.get("names") or {}).items())
+    return asks
+
+
+def split_unanswered(targets: list[dict], asks) -> tuple[list[dict], list[dict]]:
+    """(to send, asked MAX_ASKS times without a name)."""
+    return ([t for t in targets if asks(t) < MAX_ASKS],
+            [t for t in targets if asks(t) >= MAX_ASKS])
 
 
 def parts_reserve(parts: list[tuple[str, list[dict]]]) -> float:
@@ -1012,24 +1039,23 @@ def coach_targets(session) -> list[dict]:
             + [{"id": -n, **c} for n, c in enumerate(by_name.values(), start=1)])
 
 
-def daily_targets(session, now: datetime) -> list[dict]:
+def daily_targets(session, asks: Counter) -> list[dict]:
     """The monthly round's players: shown, without any `player_names` row (rows to review and
     'no name' rows included are never sent), whose profile was read since the Korean names
     began (NAMES_FROM) or was stored whole by another job (`new_players`) — the players new to
-    the screens. One never asked before waits as long as it takes (2026-12-24: a player left
-    over for two days used to fall out for good); one asked without an answer is asked again
-    only within NEW_WINDOW, after the others. Players of the latest matches first.
+    the screens. They wait as long as it takes (2026-12-24: a player left over for two days
+    used to fall out for good), whichever way the profile came. The least asked (`asks`,
+    `times_asked`) first, among them the players of the latest matches.
     Read right before the job is written, after the Wikidata step, so a name found there is not
     paid for again."""
-    asked = asked_names(session)["player"]
-    recent = new_players(session, now - NEW_WINDOW)
-    waiting = new_players(session, NAMES_FROM) - asked
-    targets = [p for p in ai_targets(session) if p["id"] in recent or p["id"] in waiting]
+    new = new_players(session, NAMES_FROM)
+    targets = [p for p in ai_targets(session) if p["id"] in new]
     seen = last_seen_matches(session, [p["id"] for p in targets])
 
     def order(player: dict) -> tuple:
         kickoff = seen.get(player["id"])
-        return player["id"] in asked, -kickoff.timestamp() if kickoff else math.inf, player["id"]
+        return (asks["player", player["id"]],
+                -kickoff.timestamp() if kickoff else math.inf, player["id"])
 
     return sorted(targets, key=order)
 

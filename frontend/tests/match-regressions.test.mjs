@@ -339,9 +339,10 @@ test("a live match in a break reads 하프타임 / 연장 전 휴식, without a 
 test("timeline period rows: status on top, half time and full time on the line (Figma 161:4161)", () => {
   const { timelineRows } = loader()("@/features/match/model");
   const ev = (elapsed, extra = null) => ({ elapsed, extra, side: "home", type: "goal", detail: "Normal Goal", player: "A", assist: null });
-  const show = (events, statusCode, elapsed) =>
-    Array.from(timelineRows(events, { statusCode, match: { elapsed } }), (row) =>
-      row.kind === "period" ? `${row.minute} ${row.label}` : `${row.event.elapsed}${row.event.extra ? `+${row.event.extra}` : ""}`);
+  const noScore = { home: 1, away: 1, penaltyHome: null, penaltyAway: null };
+  const show = (events, statusCode, elapsed, score = noScore) =>
+    Array.from(timelineRows(events, { statusCode, match: { elapsed, score } }), (row) =>
+      row.kind === "period" ? `${row.minute} ${row.label}` : row.kind === "shootout" ? `S ${row.score} x${row.rounds.length}` : `${row.event.elapsed}${row.event.extra ? `+${row.event.extra}` : ""}`);
   // Live in the second half: status minute on top, '전반 종료' between the halves.
   assert.deepEqual(show([ev(12), ev(45, 2), ev(61)], "2H", 63), ["63′ 후반 진행 중", "61", "45′ 전반 종료", "45+2", "12"]);
   // Live in the first half: no half-time row yet; a later stoppage event sets the minute.
@@ -359,7 +360,7 @@ test("timeline period rows: status on top, half time and full time on the line (
   // Half-time substitutions (45′, no stoppage, after every first-half event) sit above '전반 종료'.
   const sub = (elapsed, extra = null) => ({ ...ev(elapsed, extra), type: "subst", detail: "Substitution 1" });
   const kinds = (events, statusCode, elapsed) =>
-    Array.from(timelineRows(events, { statusCode, match: { elapsed } }), (row) =>
+    Array.from(timelineRows(events, { statusCode, match: { elapsed, score: noScore } }), (row) =>
       row.kind === "period" ? row.label : `${row.event.type} ${row.event.elapsed}${row.event.extra ? `+${row.event.extra}` : ""}`);
   assert.deepEqual(kinds([ev(30), sub(45), sub(45), ev(52)], "2H", 60),
     ["후반 진행 중", "goal 52", "subst 45", "subst 45", "전반 종료", "goal 30"]);
@@ -377,18 +378,68 @@ test("timeline period rows: status on top, half time and full time on the line (
   assert.deepEqual(show([ev(100)], "PEN", null),
     ["PK 경기 종료", "120′ 연장 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
   assert.deepEqual(show([ev(20), ev(90, 1), kick(91), kick(92)], "PEN", null),
-    ["PK 경기 종료", "92", "91", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
+    ["PK 경기 종료", "S null x2", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
   // In a match with extra time the kicks stay above it, whatever minutes they carry.
   assert.deepEqual(show([kick(91), ev(105), kick(121)], "PEN", null),
-    ["PK 경기 종료", "121", "91", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
+    ["PK 경기 종료", "S null x2", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
   assert.deepEqual(show([ev(20), kick(120)], "P", 120),
-    ["PK 승부차기 진행 중", "120", "90′ 후반 종료", "45′ 전반 종료", "20"]);
+    ["PK 승부차기 진행 중", "S null x1", "90′ 후반 종료", "45′ 전반 종료", "20"]);
+  // A kick the provider did not mark does not prove extra time (Codex N16).
+  assert.deepEqual(show([ev(20), { ...kick(91), shootout: false }], "PEN", null),
+    ["PK 경기 종료", "91", "90′ 후반 종료", "45′ 전반 종료", "20"]);
+  // The provider's score makes the block even without a kick; it is not counted from the kicks.
+  const four = { ...noScore, penaltyHome: 4, penaltyAway: 2 };
+  assert.deepEqual(show([], "PEN", null, four),
+    ["PK 경기 종료", "S 4 : 2 x0", "90′ 후반 종료", "45′ 전반 종료"]);
+  // A kick without a team belongs to no round and keeps its own row.
+  assert.deepEqual(show([kick(91), { ...kick(92), side: null }], "PEN", null, four),
+    ["PK 경기 종료", "92", "S 4 : 2 x1", "90′ 후반 종료", "45′ 전반 종료"]);
   const { eventText, minuteText } = loader()("@/features/match/model");
   assert.equal(eventText(kick(91)), "승부차기 성공 · A");
   assert.equal(eventText(kick(91, "Missed Penalty")), "승부차기 실축 · A");
   assert.equal(minuteText(kick(91)), "PK");
   // Unknown or ruling codes: events only.
   assert.deepEqual(show([ev(30)], "AWD", null), ["30"]);
+});
+
+test("a shootout is one block: a line per round, latest on top, result icons apart from goals", () => {
+  const kick = (side, player, detail = "Penalty") =>
+    ({ elapsed: 91, extra: null, side, type: "goal", detail, player, assist: null, shootout: true });
+  const { shootoutRounds } = loader()("@/features/match/model");
+  const kicks = [kick("home", "A"), kick("away", "B", "Missed Penalty"), kick("home", null), kick("away", "C"), kick("home", "D")];
+  // The first kicker's side does not matter: kicks pair by their order within each side.
+  for (const order of [kicks, [kicks[1], kicks[0], kicks[3], kicks[2], kicks[4]]]) {
+    assert.deepEqual(JSON.parse(JSON.stringify(shootoutRounds(order))), [
+      { round: 3, home: { player: "D", scored: true }, away: null },
+      { round: 2, home: { player: null, scored: true }, away: { player: "C", scored: true } },
+      { round: 1, home: { player: "A", scored: true }, away: { player: "B", scored: false } },
+    ]);
+  }
+  const draw = (data, score, status = "finished", statusCode = "PEN") => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": { useQuery: () => ({
+        data: { data: { ...records, events: { status: "available", data } }, meta: { updatedAt: null } }, refetch() {},
+      }) },
+      "./queries": { matchRecordsQuery: () => ({}) },
+    });
+    const base = info(status);
+    return h.render(load("@/features/match/MatchRecords").MatchRecords, {
+      info: { ...base, statusCode, match: { ...base.match, score: { ...base.match.score, ...score } } },
+      tab: "timeline", onTab() {},
+    }).html;
+  };
+  const html = draw(kicks, { penaltyHome: 3, penaltyAway: 1 });
+  assert.match(html, /승부차기 3 : 1/);
+  assert.equal(html.match(/var\(--color-live\)/g).length, 4);
+  assert.equal(html.match(/text-error/g).length, 1);
+  assert.ok(html.indexOf("3번째 키커") < html.indexOf("1번째 키커"));
+  assert.match(html, /선수 이름 미제공 성공/);
+  assert.doesNotMatch(html, /세부 기록이 제공되지 않았습니다|승부차기 성공/);
+  assert.match(draw([], { penaltyHome: 3, penaltyAway: 1 }), /승부차기 3 : 1[\s\S]*세부 기록이 제공되지 않았습니다/);
+  // During the shootout the kicks may still come: no such note. Without kicks and score, no block.
+  assert.doesNotMatch(draw([], { penaltyHome: 0, penaltyAway: 0 }, "live", "P"), /세부 기록이/);
+  assert.doesNotMatch(draw([], {}), /승부차기/);
 });
 
 test("without a lineup the lineup tab keeps the ratings by team, missing as a dash (04 7)", () => {

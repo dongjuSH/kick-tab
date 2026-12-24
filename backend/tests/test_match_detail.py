@@ -270,7 +270,11 @@ def test_an_absent_coach_needs_two_sides_naming_one_person():
     assert absent_coach(full, None, marco) == full
     assert absent_coach(rose, marco, None) is None
     assert absent_coach(rose, None, marco) is None
-    assert absent_coach(rose, no_id, None) == rose
+    assert absent_coach(rose, no_id, None) is None
+    assert absent_coach(rose, NamedCoach(2, "M. Rose"), None) is None  # Codex N13
+    short, long = NamedCoach(5, "Jens Askou"), NamedCoach(6, "Jens Berthel Askou")
+    assert absent_coach(short, long, None) is None
+    assert absent_coach(short, NamedCoach(None, "Jens Berthel Askou"), None) == short
     assert absent_coach(no_id, marco, None) == no_id
     assert absent_coach(rose, other, rose) is None  # changed: the match may be either's
     assert absent_coach(rose, None, other) is None
@@ -292,3 +296,6 @@ def test_the_team_page_speaks_only_for_the_matches_it_covers():
     assert not _page_covers(page(-3), kickoff)
     assert _page_covers(page(1, date(2026, 12, 22)), kickoff)
     assert not _page_covers(page(1, date(2026, 12, 23)), kickoff)
+    # Without a start date a page read long after says nothing about the match.
+    assert not _page_covers(page(40), kickoff)
+    assert _page_covers(page(40, date(2026, 7, 1)), kickoff)

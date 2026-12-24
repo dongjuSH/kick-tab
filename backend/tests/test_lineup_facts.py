@@ -47,8 +47,10 @@ def stats(player, minutes=None, rating=None, goals=None, assists=None, yellow=No
     }
 
 
-def facts(events=(), players=(), *, match=None, final=True, starters=(1, 2), bench=(11, 12, 13)):
+def facts(events=(), players=None, *, match=None, final=True, starters=(1, 2), bench=(11, 12, 13)):
     match = match or fixture()
+    # A starter's row by default: the provider gave the team's statistics.
+    players = [stats(1, 90)] if players is None else players
     [home] = _lineups(
         match,
         [
@@ -80,8 +82,10 @@ def test_the_four_states_of_a_substitute():
     events = [sub(0, 1, 11)]
     players = [stats(11, 30, "6.9"), stats(12, 0), stats(13)]
     assert states(events, players) == ["starter", "starter", "played", "unused", "unused"]
-    # No statistics row at all is as good as 0 minutes.
+    # No row of his own beside the team's others is as good as 0 minutes ...
     assert states(events)[2:] == ["played", "unused", "unused"]
+    # ... but without any statistics of the team a missing substitution would not show.
+    assert states(events, [])[2:] == ["played", "unknown", "unknown"]
     assert states(events, match=fixture("live", None))[2:] == ["played", "waiting", "waiting"]
     assert states((), match=fixture("scheduled", None)) == ["not_started"] * 5
 
@@ -201,7 +205,7 @@ def test_numbers_are_never_invented():
     assert (one.minutes, one.rating, one.goals, one.assists, one.yellow_cards) == (90, 7.1, 1, 0, 0)
     assert one.captain
     # No statistics: only what an event confirms.
-    scorer, maker, bench, *_ = facts([goal])
+    scorer, maker, bench, *_ = facts([goal], [])
     assert scorer.stats.model_dump(by_alias=False, exclude={"captain"}) == {
         "minutes": None,
         "rating": None,

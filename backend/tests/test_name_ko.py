@@ -319,3 +319,27 @@ def test_the_monthly_round_sends_what_the_budget_allows():
     assert within_budget(parts, one - 0.001) == []
     assert within_budget(parts, -1.0) == []
     assert within_budget([], 1.0) == []
+
+
+def test_a_name_left_without_an_answer_is_asked_a_few_times_only():
+    from app.sync.name_ko import MAX_ASKS, coach_key, split_unanswered, times_asked
+
+    class Ledger:
+        def scalars(self, _):
+            return [
+                [{"ids": [1, 2]}, {"kind": "team", "ids": [1], "names": {"1": "Team"}}],
+                [{"kind": "player", "ids": [2]},
+                 {"kind": "coach", "ids": [7, -1], "names": {"7": "J. Smith", "-1": "Rená Wag"}}],
+                None,
+            ]
+
+    asks = times_asked(Ledger())
+    assert (asks["player", 1], asks["player", 2], asks["player", 3]) == (1, 2, 0)
+    # A coach counts by id; another one of the same spelling was never asked.
+    assert asks[coach_key(7, "J. Smith")] == 1 and asks[coach_key(8, "J. Smith")] == 0
+    # By name when there is no id, whatever the local number was.
+    assert asks[coach_key(-5, "Rena Wag")] == 1
+    people = [{"id": n} for n in range(MAX_ASKS + 1)]
+    send, stuck = split_unanswered(people, lambda p: p["id"])
+    assert [p["id"] for p in send] == list(range(MAX_ASKS))
+    assert [p["id"] for p in stuck] == [MAX_ASKS]

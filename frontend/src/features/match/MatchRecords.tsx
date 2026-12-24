@@ -20,7 +20,7 @@ import type {
 } from "@/lib/api/types";
 import { MISSING, formatKstTime } from "@/lib/format/kst";
 import { teamName } from "@/lib/format/match";
-import { EventIcon } from "./icons";
+import { EventIcon, KickIcon } from "./icons";
 import {
   eventKind,
   eventParts,
@@ -30,6 +30,8 @@ import {
   statShares,
   statValue,
   timelineRows,
+  type ShootoutKick,
+  type ShootoutRound,
 } from "./model";
 import { LineupState, LineupsView } from "./LineupPitch";
 import { MatchVideoPanel, type DirectOpen } from "./MatchVideoPanel";
@@ -205,6 +207,63 @@ function Minute({ minute, note }: { minute: string; note?: string }) {
   );
 }
 
+const KICKER = "flex min-w-0 flex-1 items-center gap-2";
+
+/** One side of a round: the icon next to the round number, the name outside it. The result is
+ * read out; a kick without a name shows its icon only, a side without a kick stays empty. */
+function Kicker({ kick, side, team }: { kick: ShootoutKick | null; side: "home" | "away"; team: string }) {
+  if (!kick) return <span className={KICKER} />;
+  const home = side === "home";
+  return (
+    <span className={cx(KICKER, !home && "flex-row-reverse")}>
+      <span
+        className={cx(
+          "min-w-0 flex-1 text-label break-keep text-fg [overflow-wrap:anywhere]",
+          home && "text-right",
+        )}
+      >
+        <span className="sr-only">{`${team}, `}</span>
+        {kick.player}
+        <span className="sr-only">{`${kick.player ? " " : "선수 이름 미제공 "}${kick.scored ? "성공" : "실축"}, `}</span>
+      </span>
+      <span className="grid size-4 shrink-0 place-items-center">
+        <KickIcon scored={kick.scored} />
+      </span>
+    </span>
+  );
+}
+
+/** The shootout apart from the match (Figma 1064:32550, mobile 1064:33326): its score and one
+ * line per round, latest on top; the score with a note when the provider gave no kick. */
+function Shootout({ score, rounds, over, teams }: {
+  score: string | null;
+  rounds: ShootoutRound[];
+  over: boolean;
+  teams: Teams;
+}) {
+  return (
+    <div className="flex flex-col items-center gap-1 rounded-control bg-subtle p-3">
+      <p className="text-body font-bold text-fg">{score ? `승부차기 ${score}` : "승부차기"}</p>
+      {rounds.length > 0 ? (
+        <ol className="flex w-full flex-col gap-1">
+          {rounds.map(({ round, home, away }) => (
+            <li key={round} className="flex min-h-8 items-center gap-2">
+              <span className="sr-only">{`${round}번째 키커, `}</span>
+              <Kicker kick={home} side="home" team={teamName(teams.home)} />
+              <span aria-hidden className="w-6 shrink-0 text-center text-small text-fg-muted">
+                {round}
+              </span>
+              <Kicker kick={away} side="away" team={teamName(teams.away)} />
+            </li>
+          ))}
+        </ol>
+      ) : (
+        over && <p className="text-center text-small break-keep text-fg-secondary">세부 기록이 제공되지 않았습니다</p>
+      )}
+    </div>
+  );
+}
+
 /**
  * Timeline, latest first: home events left (icon toward the centre line), away events
  * right, the minute on the centre line, and period rows (status on top, '전반 종료', …)
@@ -230,6 +289,18 @@ function Timeline({ events, info, teams }: { events: MatchEvent[]; info: MatchIn
             return (
               <li key={index} className="relative flex min-h-[52px] justify-center">
                 <Minute minute={row.minute} note={row.label} />
+              </li>
+            );
+          }
+          if (row.kind === "shootout") {
+            return (
+              <li key={index} className="relative">
+                <Shootout
+                  score={row.score}
+                  rounds={row.rounds}
+                  over={info.match.status === "finished"}
+                  teams={teams}
+                />
               </li>
             );
           }
