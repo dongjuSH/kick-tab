@@ -1621,8 +1621,8 @@ def test_a_shootout_is_told_from_its_denial_and_by_its_score():
     assert judged(f"FULL Uncut Shootout {end}", [normal]) == "no_shootout"
     assert judged(f"Pens 7-6 {end}", [pens]) == 2
     assert judged(f"Pens 5-4 {end}", [pens]) == "score_mismatch"
-    # In the title's team order when the score stands between the teams, else in either.
-    assert judged(f"Pens 6-7 {end}", [pens]) == 2
+    # In the title's team order; a winner named may have the score turned round.
+    assert judged(f"Lazio win pens 6-7 {end}", [pens]) == 2
     both = "Inter 1-2 (6-7 pens) Lazio | Coppa Italia Highlights"
     assert judged(both, [pens]) == "score_mismatch"
     assert judged(both.replace("6-7", "7-6"), [pens]) == 2
@@ -1636,3 +1636,78 @@ def test_one_match_stored_twice_is_not_two_legs():
     assert judged(title, same) == "leg_unknown"
     week = [same[0], italy(3, 137, KICKOFF + WEEK, "Semi-finals")]  # the same team at home
     assert judged(title, week) == "leg_unknown"
+
+
+# --- Codex 2026-12-24, third review (N19~N21) ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("cup", "result"),
+    [
+        ("Supercup", 1),
+        ("Supercup 2026", 1),
+        ("Super Cup Final", 1),
+        ("Bayern win the Supercup!", 1),
+        ("Swiss Super Cup", "unclear_cup"),
+        ("Super Cup Austria", "unclear_cup"),
+        ("Supercup | Swiss Super Cup", "unclear_cup"),
+    ],
+)
+def test_the_bundesliga_channel_means_only_a_plain_supercup(cup, result):
+    channel = ChannelRef("UCbl", "overseas", frozenset({78, 529}), own_super_cup=529)
+    title = f"Inter vs Lazio | {cup} | Highlights"
+    assert judged(title, [italy(1, 529)], channel=channel) == result
+
+
+def test_friendly_is_held_as_a_kind_of_match_only():
+    cup = italy(1, 137, round_="Round of 16")
+    end = "| Inter vs Lazio | Coppa Italia Highlights"
+    assert judged(f"Friendly relations restored {end}", [cup]) == 1
+    assert judged(f"Friendly fire {end}", [cup]) == 1
+    for kind in ("Friendly", "Club Friendlies 2026", "Pre-season friendly match", "친선경기"):
+        assert judged(f"{kind} {end}", [cup]) == "friendly"
+
+
+def test_a_ligue_1_headline_naming_a_cup_is_held():
+    channel = ChannelRef("UCl1", "overseas", frozenset({61}), round_headlines=True)
+    league = italy(1, 61, round_="Regular Season - 15")
+    end = "| 15ème journée - Ligue 1 McDonald's 25/26"
+    assert judged(f"Inter CARTONNE {end}", [league], channel=channel) == 1
+    for cup in ("Trophée des Champions", "Coupe de France", "Supercoppa"):
+        title = f"Inter CARTONNE {cup} {end}"
+        assert judged(title, [league], channel=channel) == "competition_mismatch"
+
+
+def test_a_shootout_score_is_checked_like_the_match_score():
+    normal = italy(1, 137, round_="Round of 16")  # 1-2
+    pens = italy(2, 137, round_="Round of 16", finish="pen", pens_home=4, pens_away=3)
+    end = "| Inter vs Lazio | Coppa Italia Highlights"
+    assert judged(f"Inter win 4-3 on penalties {end}", [normal]) == "no_shootout"
+    assert judged(f"PK 4-3 {end}", [normal]) == "no_shootout"
+    # The match's own score beside "PK" is no shoot-out, nor are penalties scored in it.
+    assert judged(f"PK 1-2 {end}", [normal]) == 1
+    assert judged(f"Two penalties {end}", [normal]) == 1
+    # "Inter vs Lazio" gives the order, unless the winner's score may come first.
+    assert judged(f"PK 4-3 {end}", [pens]) == 2
+    assert judged(f"PK 3-4 {end}", [pens]) == "score_mismatch"
+    lost = italy(3, 137, round_="Round of 16", finish="pen", pens_home=3, pens_away=4)
+    assert judged(f"Lazio win 4-3 on penalties {end}", [lost]) == 3
+    assert judged(f"PK 4-3 / PK 7-6 {end}", [pens]) == "score_mismatch"
+    # A date is not a score.
+    assert judged(f"PK 08-12-2026 {end}", [pens]) == 2
+    assert judged(f"PK 08-12-2026 {end}", [normal]) == 1
+
+
+def test_a_cancelled_match_is_no_leg():
+    title = "Inter vs Lazio | Coppa Italia | 2nd leg Highlights"
+    second = italy(2, 137, round_="Semi-finals")
+    for status, other, result in (
+        ("finished", "normal", 2), ("cancelled", None, "leg_unknown"),
+        ("postponed", None, "leg_unknown"),
+    ):
+        first = italy(1, 137, KICKOFF - WEEK, "Semi-finals", other, LAZIO, status=status)
+        assert judged(title, [first, second]) == result
+    # Beside both legs the cancelled row does not hide them.
+    legs = [italy(1, 137, KICKOFF - WEEK, "Semi-finals", home=LAZIO), second]
+    void = italy(3, 137, KICKOFF - 2 * WEEK, "Semi-finals", None, LAZIO, status="cancelled")
+    assert judged(title, [*legs, void]) == 2

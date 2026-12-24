@@ -170,6 +170,31 @@ def _rating(stats: dict[str, Any] | None) -> float | None:
         return None
 
 
+def _starters_covered(
+    lineup: TeamLineup, blocks: Iterable[dict[str, Any]], team_id: int
+) -> bool:
+    """The team's statistics are there in full, as its starters show: every one has minutes or a
+    rating. The provider files some under another id (or 0) than in the lineup, so a starter
+    without a row is covered by a row of someone who played and is not in the lineup."""
+    listed = {p.player_id for p in (*lineup.start_xi, *lineup.substitutes) if p.player_id}
+    played: set[int] = set()
+    strangers = 0
+    for block in blocks:
+        if (block.get("team") or {}).get("id") != team_id:
+            continue
+        for entry in block.get("players") or []:
+            row = (entry.get("statistics") or [{}])[0] or {}
+            if not _minutes(row) and _rating(row) is None:
+                continue
+            key = provider_id((entry.get("player") or {}).get("id"))
+            if key in listed:
+                played.add(key)
+            else:
+                strangers += 1
+    missing = sum(p.player_id not in played for p in lineup.start_xi)
+    return bool(lineup.start_xi) and missing <= strangers
+
+
 def _match_stats(stats: dict[str, Any] | None, events: Sequence[PlayerEvent]) -> PlayerMatchStats:
     """The five numbers of the record window plus captain and red cards. With a statistics row
     of a player who played, an empty count is 0 (the provider leaves it out); without one only
@@ -242,6 +267,7 @@ def with_match_facts(
     if fixture.status in NOT_STARTED:
         return lineup  # nothing has happened yet
     team_id = fixture.home_team_id if lineup.side == "home" else fixture.away_team_id
+    blocks = list(blocks)
     stats = raw_statistics(blocks, team_id)
     by_player = player_events(events)
 
@@ -252,10 +278,10 @@ def with_match_facts(
 
     complete = (
         final
-        # The provider gave no statistics of the team at all (mostly early cup rounds): nothing
-        # would show that a substitution is missing, and in those cups they often are (Copa del
-        # Rey 2026-27: 4 of 54 teams), so nobody is said not to have played (Codex 2026-12-24).
-        and bool(stats)
+        # Without the team's statistics (none, or a part; mostly early cup rounds) nothing would
+        # show that a substitution is missing, and in those cups they often are (Copa del Rey
+        # 2026-27: 4 of 54 teams), so nobody is said not to have played (Codex B, N22).
+        and _starters_covered(lineup, blocks, team_id)
         and fixture.status == "finished"
         and fixture.finish_type in NORMAL_FINISHES
         and _substitutions_complete(fixture, team_id, events)

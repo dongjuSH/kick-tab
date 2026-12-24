@@ -128,7 +128,16 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     # Matches no stored competition holds, whatever cup the title names besides (Codex N9).
-    ("friendly", re.compile(r"친선|\bfriendl(?:y|ies)\b|amichevole|amistoso", _FLAGS)),
+    # "Friendly fire" and the like are not a kind of match (Codex N19); any other use is held.
+    (
+        "friendly",
+        re.compile(
+            r"친선(?! ?(?:대사|관계|도모))|amichevole|amistoso|"
+            r"(?<!-)\bfriendl(?:y|ies)\b(?! (?:relations?|fire|reminder|reunion|rivals?|rivalry|"
+            r"banter|faces?|gestures?|chat|welcome)\b)",
+            _FLAGS,
+        ),
+    ),
     ("lower_league", re.compile(r"\bserie [cd]\b|세리에 ?[cd]\b", _FLAGS)),
 )
 # "Headline | A - B | Highlights ...": the video of one match, whatever its headline says about
@@ -192,6 +201,14 @@ UNNAMED_COMPETITIONS = frozenset({39, 140, 135, 78, 61, 2, 3, 848})
 UNCLEAR_CUP = re.compile(
     r"리그 ?컵|league cup|슈퍼 ?컵|super ?cup|supercopa|super ?coppa|수페르 ?코파", _FLAGS
 )
+# The Bundesliga channel's "Supercup", said of its own: alone in its part of the title but for
+# a year, not "Swiss Super Cup" or "Super Cup Austria" (Codex N19).
+_PLAIN_SUPER_CUP = re.compile(
+    r"(?:(?<=^)|(?<=[|:,(\[–—-])|(?<=[|:,(\[–—-] )|(?<=\bthe )|(?<=\bgerman ))super ?cup\b"
+    r"(?=\s*(?:20\d\d(?:/\d\d)?\s*)?(?:$|[|:,)\]!?–—-]|final\b|highlights?\b))",
+    _FLAGS,
+)
+_SUPER_CUP = re.compile(r"\bsuper ?cup\b", _FLAGS)
 ROUND_PATTERNS = (
     re.compile(r"(\d{1,2})(?:r\b| ?라운드| ?주차)", _FLAGS),
     re.compile(
@@ -283,11 +300,18 @@ _NO_SHOOTOUT = re.compile(
     r"승부차기 ?(?:없|안 ?가|가지 ?않|피)",
     _FLAGS,
 )
-# "Pens 7-6", "승부차기 4:3", "(4-3 PK)".
+# "won on penalties": decided by a shoot-out, unlike "two penalties" or "PK 2-1".
+_ON_PENALTIES = re.compile(r"\bon pen(?:s|alties)\b", _FLAGS)
+# The title's own words for who won: a shoot-out score beside them may be the winner's first.
+_WINNER_NAMED = re.compile(
+    r"\b(?:wins?|won|beats?|through|advances?|progress|knock)\b|승리|진출|꺾|제압|우승", _FLAGS
+)
+# "Pens 7-6", "승부차기 4:3", "(4-3 PK)"; not part of a date ("PK 08-12-2026").
 _PENS_SCORE = re.compile(
     r"(?:\bpk|\bp\.?s\.?o|\bpens?|penalties|승부차기|shoot-?out)[\s:(]{0,3}"
-    r"(\d{1,2})\s*[-–:]\s*(\d{1,2})(?!\d)|"
-    r"(?<!\d)(\d{1,2})\s*[-–:]\s*(\d{1,2})\s*(?:on )?(?:pk\b|pso\b|pens?\b|penalties|승부차기)",
+    r"(\d{1,2})\s*[-–:]\s*(\d{1,2})(?!\d|\s?[-–:/.]\s?\d)|"
+    r"(?<![\d/.:-])(\d{1,2})\s*[-–:]\s*(\d{1,2})\s*(?:on )?"
+    r"(?:pk\b|pso\b|pens?\b|penalties|승부차기)",
     _FLAGS,
 )
 # A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
@@ -478,17 +502,32 @@ def _with_own_super_cup(title: str, channel: ChannelRef) -> str:
     """The title with the channel's plain "Supercup" written out, when it names no other cup."""
     if channel.own_super_cup != 529 or not _names_an_unclear_cup(title):
         return title
-    return re.sub(r"\bsuper ?cup\b", "DFL-Supercup", title, flags=_FLAGS)
+    written = _PLAIN_SUPER_CUP.sub("DFL-Supercup", title)
+    # One left over is some other super cup: the title stays unclear.
+    return title if _SUPER_CUP.search(written.replace("DFL-Supercup", "")) else written
+
+
+def _pens_scores(text: str) -> set[tuple[int, ...]]:
+    return {tuple(int(g) for g in m.groups() if g is not None) for m in _PENS_SCORE.finditer(text)}
+
+
+def _says_shootout(text: str, fixture: FixtureRef) -> bool:
+    """The title says a shoot-out decided the match. "PK 2-1" may be a penalty goal and the
+    match score, so a score equal to the match's own proves nothing (Codex N20)."""
+    text = _NO_SHOOTOUT.sub(" ", text)
+    if _SHOOTOUT.search(text) or _ON_PENALTIES.search(text):
+        return True
+    own = (fixture.goals_home, fixture.goals_away)
+    return any(score not in (own, own[::-1]) for score in _pens_scores(text))
 
 
 def _pens_disagree(text: str, fixture: FixtureRef, first: int | None) -> bool:
-    """The title's shoot-out score against the stored one, in the title's team order when known."""
-    if fixture.pens_home is None or fixture.pens_away is None:
-        return False
-    named = {
-        tuple(int(g) for g in m.groups() if g is not None) for m in _PENS_SCORE.finditer(text)
-    }
-    if len(named) != 1:
+    """The title's shoot-out score against the stored one, in the title's team order when known.
+    Two different scores cannot both be right (Codex N20)."""
+    named = _pens_scores(text)
+    if len({tuple(sorted(score)) for score in named}) > 1:
+        return True
+    if fixture.pens_home is None or fixture.pens_away is None or len(named) != 1:
         return False
     score, stored = named.pop(), (fixture.pens_home, fixture.pens_away)
     if first == fixture.home_team_id:
@@ -626,22 +665,26 @@ def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
     if not two_legs:
         return None
     pair = {fixture.home_team_id, fixture.away_team_id}
+    # A cancelled match is no leg; a postponed or abandoned one leaves the order open (Codex N21).
     # One tie: the same round name too (a quarter-final and a final of the same pair are not
     # two legs, Codex A1).
     meetings = sorted(
-        (f.kickoff_at, f.home_team_id)
+        (f.kickoff_at, f.home_team_id, f.status)
         for f in fixtures
         if {f.home_team_id, f.away_team_id} == pair
+        and f.status != "cancelled"
         and f.competition_id == fixture.competition_id
         and f.season == fixture.season
         and f.round == fixture.round
         and abs(f.kickoff_at - fixture.kickoff_at) <= HISTORY
     )
-    own = (fixture.kickoff_at, fixture.home_team_id)
+    own = (fixture.kickoff_at, fixture.home_team_id, fixture.status)
     if len(meetings) != 2 or own not in meetings:
         return None
+    if any(status in ("postponed", "abandoned") for *_, status in meetings):
+        return None
     # Two times and each team at home once: one match stored twice is not two legs (Codex N12).
-    (first_at, first_home), (second_at, second_home) = meetings
+    (first_at, first_home, _), (second_at, second_home, _) = meetings
     if first_at == second_at or first_home == second_home:
         return None
     return meetings.index(own) + 1
@@ -751,11 +794,13 @@ def decide(
     if not scan.joined and published_at > fixture.kickoff_at + MATCH_SPAN + PLAIN_AFTER_MATCH:
         return Decision("held", None, kind, "late_mention")
     if fixture.status == "finished":
-        shootout = _SHOOTOUT.search(_NO_SHOOTOUT.sub(" ", title))
-        if shootout and fixture.finish_type != "pen":
+        if fixture.finish_type != "pen" and _says_shootout(title, fixture):
             return Decision("held", None, kind, "no_shootout")
-        # The order is read with the shoot-out score taken out ("Inter 1-1 (7-6 pens) Lazio").
+        # The order is read with the shoot-out score taken out ("Inter 1-1 (7-6 pens) Lazio");
+        # that of "Inter vs Lazio" counts unless the title names a winner.
         order = index.scan(_PENS_SCORE.sub(" ", title)).first
+        if order is None and not _WINNER_NAMED.search(title):
+            order = scan.home
         if fixture.finish_type == "pen" and _pens_disagree(title, fixture, order):
             return Decision("held", None, kind, "score_mismatch")
     # Every other match this video could show — another competition's meeting in the window,
@@ -803,6 +848,9 @@ def _decide_headline(
     reason = hold_reason_of(title)
     if reason:
         return Decision("held", None, kind, reason)
+    # Its round is a league round: a title naming a cup too is not told apart (Codex N19).
+    if UNCLEAR_CUP.search(title) or _named_competitions(title) - {LIGUE_1}:
+        return Decision("held", None, kind, "competition_mismatch")
     if published_at is None:
         return Decision("held", None, kind, "no_upload_time")
     scan = index.scan(title)

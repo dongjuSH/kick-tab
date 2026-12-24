@@ -374,14 +374,15 @@ test("timeline period rows: status on top, half time and full time on the line (
   // The API sends no minute for a finished match: the regular end minute.
   assert.deepEqual(show([ev(7), ev(57)], "FT", null), ["90′ 경기 종료", "57", "45′ 전반 종료", "7"]);
   // A shootout: no minute of its own; extra time only when an event of it is stored (Codex N6).
-  const kick = (elapsed, detail = "Penalty") => ({ ...ev(elapsed), detail, shootout: true });
+  const kick = (elapsed, detail = "Penalty", side = "home") => ({ ...ev(elapsed), detail, side, shootout: true });
+  const other = (elapsed, detail) => kick(elapsed, detail, "away");
   assert.deepEqual(show([ev(100)], "PEN", null),
     ["PK 경기 종료", "120′ 연장 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
-  assert.deepEqual(show([ev(20), ev(90, 1), kick(91), kick(92)], "PEN", null),
-    ["PK 경기 종료", "S null x2", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
+  assert.deepEqual(show([ev(20), ev(90, 1), kick(91), other(92)], "PEN", null),
+    ["PK 경기 종료", "S null x1", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
   // In a match with extra time the kicks stay above it, whatever minutes they carry.
-  assert.deepEqual(show([kick(91), ev(105), kick(121)], "PEN", null),
-    ["PK 경기 종료", "S null x2", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
+  assert.deepEqual(show([kick(91), ev(105), other(121)], "PEN", null),
+    ["PK 경기 종료", "S null x1", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
   assert.deepEqual(show([ev(20), kick(120)], "P", 120),
     ["PK 승부차기 진행 중", "S null x1", "90′ 후반 종료", "45′ 전반 종료", "20"]);
   // A kick the provider did not mark does not prove extra time (Codex N16).
@@ -391,9 +392,19 @@ test("timeline period rows: status on top, half time and full time on the line (
   const four = { ...noScore, penaltyHome: 4, penaltyAway: 2 };
   assert.deepEqual(show([], "PEN", null, four),
     ["PK 경기 종료", "S 4 : 2 x0", "90′ 후반 종료", "45′ 전반 종료"]);
+  // Records that are not whole make no rounds (Codex N18): a side twice in a row, a result that
+  // is neither, goals that do not make the final score.
+  const one = { ...noScore, penaltyHome: 1, penaltyAway: 0 };
+  const rounds = (events, score, code = "PEN") => show(events, code, null, score)[1];
+  assert.equal(rounds([kick(91), other(92, "Missed Penalty")], one), "S 1 : 0 x1");
+  assert.equal(rounds([kick(91), other(92), other(93), kick(94)], noScore), "S null x0");
+  assert.equal(rounds([kick(91), other(92, "Penalty cancelled")], one), "S 1 : 0 x0");
+  assert.equal(rounds([kick(91), other(92)], one), "S 1 : 0 x0");
+  // During the shootout the score may lag behind the kicks.
+  assert.equal(rounds([kick(91), other(92)], one, "P"), "S 1 : 0 x1");
   // A kick without a team belongs to no round and keeps its own row.
   assert.deepEqual(show([kick(91), { ...kick(92), side: null }], "PEN", null, four),
-    ["PK 경기 종료", "92", "S 4 : 2 x1", "90′ 후반 종료", "45′ 전반 종료"]);
+    ["PK 경기 종료", "92", "S 4 : 2 x0", "90′ 후반 종료", "45′ 전반 종료"]);
   const { eventText, minuteText } = loader()("@/features/match/model");
   assert.equal(eventText(kick(91)), "승부차기 성공 · A");
   assert.equal(eventText(kick(91, "Missed Penalty")), "승부차기 실축 · A");
@@ -415,11 +426,12 @@ test("a shootout is one block: a line per round, latest on top, result icons apa
       { round: 1, home: { player: "A", scored: true }, away: { player: "B", scored: false } },
     ]);
   }
-  const draw = (data, score, status = "finished", statusCode = "PEN") => {
+  const none = { status: "not_provided", data: null };
+  const draw = (data, score, status = "finished", statusCode = "PEN", others = {}) => {
     const h = hooks();
     const load = loader({ ...leaves, react: h.react,
       "@tanstack/react-query": { useQuery: () => ({
-        data: { data: { ...records, events: { status: "available", data } }, meta: { updatedAt: null } }, refetch() {},
+        data: { data: { ...records, events: data ? { status: "available", data } : none, ...others }, meta: { updatedAt: null } }, refetch() {},
       }) },
       "./queries": { matchRecordsQuery: () => ({}) },
     });
@@ -440,6 +452,14 @@ test("a shootout is one block: a line per round, latest on top, result icons apa
   // During the shootout the kicks may still come: no such note. Without kicks and score, no block.
   assert.doesNotMatch(draw([], { penaltyHome: 0, penaltyAway: 0 }, "live", "P"), /세부 기록이/);
   assert.doesNotMatch(draw([], {}), /승부차기/);
+  // The score shows without the events, and without any record at all (Codex N17).
+  const nothing = { statistics: none, lineups: none, players: none };
+  for (const others of [{}, nothing]) {
+    assert.match(draw(null, { penaltyHome: 2, penaltyAway: 1 }, "finished", "PEN", others),
+      /승부차기 2 : 1[\s\S]*세부 기록이 제공되지 않았습니다/);
+  }
+  assert.match(draw(null, {}, "finished", "PEN", nothing), /경기 기록 미제공/);
+  assert.doesNotMatch(draw(null, {}), /승부차기|후반 종료/);
 });
 
 test("without a lineup the lineup tab keeps the ratings by team, missing as a dash (04 7)", () => {

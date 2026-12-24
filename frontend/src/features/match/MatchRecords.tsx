@@ -25,6 +25,7 @@ import {
   eventKind,
   eventParts,
   eventText,
+  hasShootoutScore,
   minuteText,
   statLabel,
   statShares,
@@ -234,7 +235,7 @@ function Kicker({ kick, side, team }: { kick: ShootoutKick | null; side: "home" 
 }
 
 /** The shootout apart from the match (Figma 1064:32550, mobile 1064:33326): its score and one
- * line per round, latest on top; the score with a note when the provider gave no kick. */
+ * line per round, latest on top; the score with a note when there is no whole record of kicks. */
 function Shootout({ score, rounds, over, teams }: {
   score: string | null;
   rounds: ShootoutRound[];
@@ -459,6 +460,10 @@ function Panel({
   if (tab === "video") return <MatchVideoPanel fixtureId={info.match.id} direct={direct} />;
   if (tab === "lineups") return <LineupsPanel info={info} records={records} names={names} onRetry={onRetry} />;
   const block = records[BLOCK_OF[tab]];
+  // A shootout score is the match's own: it shows even when no event was provided (Codex N17).
+  if (tab === "timeline" && block.status === "not_provided" && hasShootoutScore(info)) {
+    return <Timeline events={[]} info={info} teams={teams} />;
+  }
   if (block.status !== "available" || !block.data) {
     return <BlockMessage tab={tab} status={block.status} onRetry={onRetry} />;
   }
@@ -616,7 +621,7 @@ export function MatchRecords({
   const shown: RecordTab = openRecordTab(tabs, tab) ? tab : fallback;
 
   const statuses = [records.events, records.statistics, records.lineups, records.players].map((b) => b.status);
-  if (statuses.every((s) => s === "not_provided") && !info.videoAvailable) {
+  if (statuses.every((s) => s === "not_provided") && !info.videoAvailable && !hasShootoutScore(info)) {
     return (
       <section className="flex flex-col gap-2 rounded-card bg-surface kt-card-pad">
         {query.isError && <RefreshFailure onRetry={retry} />}

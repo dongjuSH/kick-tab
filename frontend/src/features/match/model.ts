@@ -240,6 +240,27 @@ function halfTimeSubstitutions(events: MatchEvent[]): Set<MatchEvent> {
 /** A kick that can stand in a round: a goal event of the shootout with its team known. */
 const isKick = (event: MatchEvent) => Boolean(event.shootout && event.type === "goal" && event.side);
 
+/**
+ * Whether the shootout's records can be trusted as a whole: the sides take turns, every record
+ * is a kick with a known team and result, and after the match the goals make the provider's
+ * score. A missing kick would give the later ones a wrong round number (Codex N18).
+ */
+function kicksAreWhole(records: readonly MatchEvent[], score: MatchInfo["match"]["score"], over: boolean): boolean {
+  if (!records.every((event, index) => isKick(event) && isPenalty(event) && event.side !== records[index - 1]?.side)) {
+    return false;
+  }
+  if (!over || score.penaltyHome === null || score.penaltyAway === null) return true;
+  const goals = (side: "home" | "away") =>
+    records.filter((event) => event.side === side && event.detail === "Penalty").length;
+  return goals("home") === score.penaltyHome && goals("away") === score.penaltyAway;
+}
+
+/** Whether the match has a shootout score to show even when no event was provided (Codex N17). */
+export function hasShootoutScore(info: Pick<MatchInfo, "statusCode"> & { match: Pick<MatchInfo["match"], "score"> }): boolean {
+  const { penaltyHome, penaltyAway } = info.match.score;
+  return (info.statusCode === "P" || info.statusCode === "PEN") && penaltyHome !== null && penaltyAway !== null;
+}
+
 /** The kicks paired by their order within each side, latest round first. */
 export function shootoutRounds(kicks: readonly MatchEvent[]): ShootoutRound[] {
   const of = (side: "home" | "away") =>
@@ -264,7 +285,8 @@ export function shootoutRounds(kicks: readonly MatchEvent[]): ShootoutRound[] {
  * event's minute when that is later (e.g. 90+3′).
  * Shootout kicks come after the match and have no minute: they form one block between the end
  * row and the last period, under the provider's shootout score (never counted from the kicks).
- * A score without kicks still makes the block; with neither there is none. Extra time shows as played ('120′
+ * A score without kicks still makes the block; with neither there is none. Kicks that are not
+ * whole (`kicksAreWhole`) are left out like missing ones. Extra time shows as played ('120′
  * 연장 종료') only when an event of it is stored other than a penalty (which may be a kick the
  * provider did not mark): many cups go from 90 minutes straight to the
  * shootout, and the provider's score and status do not tell them apart.
@@ -303,7 +325,10 @@ export function timelineRows(
   if (code === "P" || code === "PEN" || kicks.length > 0) {
     const { penaltyHome, penaltyAway } = info.match.score;
     const score = penaltyHome !== null && penaltyAway !== null ? `${penaltyHome} : ${penaltyAway}` : null;
-    if (score || kicks.length > 0) rows.push({ kind: "shootout", score, rounds: shootoutRounds(kicks) });
+    const whole = kicksAreWhole(all.filter((event) => event.shootout), info.match.score, code === "PEN");
+    if (score || kicks.length > 0) {
+      rows.push({ kind: "shootout", score, rounds: shootoutRounds(whole ? kicks : []) });
+    }
   }
   // A shootout record without a team (or not a kick) belongs to no round: it keeps its own row.
   for (const event of all) if (event.shootout && !isKick(event)) rows.push({ kind: "event", event });

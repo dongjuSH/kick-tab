@@ -49,8 +49,8 @@ def stats(player, minutes=None, rating=None, goals=None, assists=None, yellow=No
 
 def facts(events=(), players=None, *, match=None, final=True, starters=(1, 2), bench=(11, 12, 13)):
     match = match or fixture()
-    # A starter's row by default: the provider gave the team's statistics.
-    players = [stats(1, 90)] if players is None else players
+    # The starters' rows unless given otherwise: the provider gave the team's statistics.
+    players = [stats(1, 90), stats(2, 90)] if players is None else players
     [home] = _lineups(
         match,
         [
@@ -80,12 +80,20 @@ def listed(player):
 
 def test_the_four_states_of_a_substitute():
     events = [sub(0, 1, 11)]
-    players = [stats(11, 30, "6.9"), stats(12, 0), stats(13)]
+    played = [stats(1, 60), stats(2, 90)]
+    players = [*played, stats(11, 30, "6.9"), stats(12, 0), stats(13)]
     assert states(events, players) == ["starter", "starter", "played", "unused", "unused"]
     # No row of his own beside the team's others is as good as 0 minutes ...
     assert states(events)[2:] == ["played", "unused", "unused"]
     # ... but without any statistics of the team a missing substitution would not show.
     assert states(events, [])[2:] == ["played", "unknown", "unknown"]
+    # Nor would it with a part of them: an empty row, or a starter's missing (Codex N22).
+    assert states(events, [{"player": {"id": 1}, "statistics": []}])[3:] == ["unknown"] * 2
+    assert states(events, [played[0]])[3:] == ["unknown"] * 2
+    assert states(events, [played[0], stats(2)])[3:] == ["unknown"] * 2
+    # A starter filed under another id, or 0 (fixtures 1635731, 1575253), is still there.
+    assert states(events, [played[0], stats(99, 90)])[3:] == ["unused"] * 2
+    assert states(events, [played[0], stats(0, 90)])[3:] == ["unused"] * 2
     assert states(events, match=fixture("live", None))[2:] == ["played", "waiting", "waiting"]
     assert states((), match=fixture("scheduled", None)) == ["not_started"] * 5
 
@@ -100,7 +108,8 @@ def test_absence_proves_nothing_without_a_complete_record():
     # The other team's gap does not matter.
     assert states([*one, sub(1, 8, None, team=AWAY)])[2:] == ["played", "unused", "unused"]
     # A substitute played without an event: the team's events are incomplete.
-    assert states(one, [stats(12, 20)])[2:] == ["played", "played", "unknown"]
+    starters = [stats(1, 60), stats(2, 90)]
+    assert states(one, [*starters, stats(12, 20)])[2:] == ["played", "played", "unknown"]
     # Not a normal finish, or a record read before the final whistle.
     assert states(one, match=fixture(finish="awarded"))[2:] == ["played", "unknown", "unknown"]
     assert states(one, final=False)[2:] == ["played", "unknown", "unknown"]
@@ -124,7 +133,8 @@ def test_a_substitute_who_did_something_played_even_without_his_substitution():
         assert states(events)[2:] == ["played", "played", "unknown"]
         assert states(events, match=fixture("live", None))[2:] == ["played", "played", "waiting"]
     # Added-time substitutes: 0 minutes and a rating (fixture 1636252).
-    assert states(one, [stats(13, 0, "6.5")])[2:] == ["played", "unknown", "played"]
+    starters = [stats(1, 60), stats(2, 90)]
+    assert states(one, [*starters, stats(13, 0, "6.5")])[2:] == ["played", "unknown", "played"]
     # A card is also shown to the bench.
     booked = [*one, event(1, "Card", 12, detail="Yellow Card")]
     assert states(booked)[2:] == ["played", "unused", "unused"]
@@ -157,7 +167,8 @@ def test_a_player_may_go_off_and_come_on_again():
         sub(2, 12, 46887, 74),
         sub(3, 11, 20520, 81, extra=None),
     ]
-    first, second, a, b, c = facts(events, starters=(20520, 46887))
+    rows = [stats(20520, 69), stats(46887, 41)]
+    first, second, a, b, c = facts(events, rows, starters=(20520, 46887))
     assert listed(first) == [("sub_out", 25, None), ("sub_in", 81, None)]
     assert listed(second) == [("sub_out", 25, None), ("sub_in", 74, None)]
     assert listed(a) == [("sub_in", 25, None), ("sub_out", 81, None)]
