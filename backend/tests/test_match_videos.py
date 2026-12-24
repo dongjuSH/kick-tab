@@ -1,6 +1,7 @@
 """Official match videos (chat 04, 2026-12-14): matching rules, choice, re-check, YouTube
 client limits and the switch-guarded API. No network, no database."""
 
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -29,6 +30,7 @@ from app.services.match_videos import (
     decide,
     rank,
     video_tab_open,
+    video_tab_shown,
 )
 from app.services.youtube_units import DailyUnitsReached
 from app.sync.registry import OwnershipLost
@@ -37,6 +39,7 @@ from app.sync.videos import apply_check
 KICKOFF = datetime(2026, 12, 6, 15, 0, tzinfo=UTC)
 AFTER = KICKOFF + timedelta(hours=3)
 MAN_UTD, COVENTRY, MAN_CITY, ARSENAL = 33, 1346, 50, 42
+WEEK = timedelta(days=7)
 COUPANG = ChannelRef("UCcoupang", "domestic", frozenset({39, 45, 140, 78, 61}))
 INDEX = TeamIndex(
     [
@@ -136,7 +139,7 @@ def test_clues_that_disagree_with_the_match_hold_it(title, reason):
 
 
 def test_match_time_channel_rights_and_finish_rules():
-    late = AFTER + timedelta(hours=49)
+    late = AFTER + timedelta(hours=97)
     assert run("맨유 vs 코번트리 하이라이트", published=late).hold_reason == "no_match_in_window"
     before = KICKOFF - timedelta(minutes=5)
     assert run("맨유 vs 코번트리 하이라이트", published=before).hold_reason == "no_match_in_window"
@@ -163,12 +166,17 @@ def test_preference_order_and_video_tab():
         key=lambda pair: rank(*pair),
     )
     assert order[0] == ("domestic", "highlight")
-    assert order[1] == ("domestic", "key_moments")
-    assert order[2] == ("overseas", "highlight")
+    assert order[1] == ("overseas", "highlight")  # a whole match before one domestic goal
+    assert order[2] == ("domestic", "key_moments")
     assert video_tab_open("finished", "aet", True)
     assert not video_tab_open("finished", "normal", False)
     assert not video_tab_open("finished", "walkover", True)
     assert not video_tab_open("abandoned", None, True)
+    # 2026-12-22: a dimmed tab wherever the record tabs are, none while the switch is off.
+    assert video_tab_shown("live", True) and video_tab_shown("finished", True)
+    assert not video_tab_shown("scheduled", True)
+    assert not video_tab_shown("abandoned", True)
+    assert not video_tab_shown("finished", False)
 
 
 def state(**overrides):
@@ -471,6 +479,116 @@ def test_videos_job_waits_for_a_key_and_a_channel_but_always_purges():
         assert videos._ready(session, {}) is True
 
 
+# --- 2026-12-22: videos the first backfill of 2026-27 missed -------------------------------
+
+
+def test_a_friday_match_uploaded_on_sunday_night_is_linked():
+    # Bundesliga and Ligue 1 upload Friday's match 51.3 to 53 hours after kickoff.
+    sunday = KICKOFF + timedelta(hours=53)
+    assert run("맨유 vs 코번트리 하이라이트", published=sunday).state == "linked"
+    last = KICKOFF + timedelta(hours=99)
+    assert run("맨유 vs 코번트리 하이라이트", published=last).state == "linked"
+    # The two teams met again inside the longer window: the title has to tell which one.
+    cup = fixture(id=99, competition=45, kickoff=KICKOFF - timedelta(hours=72))
+    held = run("맨유 vs 코번트리 하이라이트", [fixture(), cup])
+    assert (held.state, held.hold_reason) == ("held", "several_matches")
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "[프리미어리그] 15R 맨유 vs 코번트리 맨시티우스 주요장면",  # part of a player's name
+        "맨시티전 골이 생각나는 추가골 I 프리미어리그 I 맨유 vs 코번트리",  # a passing mention
+        "Man City loanee scores | Manchester United 2-1 Coventry | Highlights",
+    ],
+)
+def test_a_third_name_does_not_hold_the_one_joined_match(title):
+    decision = run(title, [fixture(goals=(2, 1))])
+    assert (decision.state, decision.fixture_id) == ("linked", 1557503)
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "맨시티, 맨유 vs 코번트리 하이라이트",
+        "맨유 vs 코번트리 & 맨시티 하이라이트",
+        "맨유 vs 코번트리 | 맨시티 vs 어딘가 하이라이트",
+        "맨유 vs 코번트리 | 어딘가 vs 맨시티 하이라이트",
+        "맨유 vs 코번트리 vs 맨시티 하이라이트",
+        "맨유 코번트리 맨시티 하이라이트",
+    ],
+)
+def test_a_title_of_several_matches_stays_held(title):
+    assert run(title).hold_reason == "many_teams"
+
+
+def test_a_late_title_that_only_mentions_the_two_teams_is_held():
+    late = KICKOFF + timedelta(hours=60)
+    mention = "맨유와 코번트리의 명승부, 해트트릭까지"
+    assert run(mention).state == "linked"
+    assert run(mention, published=late).hold_reason == "late_mention"
+    for title in (
+        "맨유 vs 코번트리 하이라이트",
+        "MANCHESTER UNITED FC - 1. FC COVENTRY | Highlights",
+        "Manchester United 2-1 Coventry | Highlights",
+    ):
+        assert run(title, published=late).state == "linked", title
+    review = "Manchester United y Coventry firman un partidazo de hat-tricks | Jornada de 3"
+    assert run(review).hold_reason == "compilation"
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "First Win Of The Season",
+        "First Goals Of The Season",
+        "Goal Of The Season?!",
+        "Rashford Strikes First of the Season",
+        "This Is Premier League HISTORY!",
+    ],
+)
+def test_a_headline_about_the_season_is_no_compilation(headline):
+    match = "MANCHESTER UNITED - COVENTRY | Highlights | Matchday 15"
+    assert run(f"{headline} | {match}").state == "linked"
+    assert run(f"{headline} | MANCHESTER UNITED-COVENTRY | HIGHLIGHTS").state == "linked"
+    # Without the highlight form, or of another match, it stays held.
+    assert run(f"{headline} | Manchester United v Coventry goals").state == "held"
+    assert run(f"{headline} | {match}".replace("15", "14")).hold_reason == "round_mismatch"
+
+
+@pytest.mark.parametrize(
+    "title",
+    [
+        "ALL THE BEST GOALS OF THE SEASON | MANCHESTER UNITED - COVENTRY | Highlights",
+        "Every Goal Of The Month | MANCHESTER UNITED - COVENTRY | Highlights",
+        "Best of Rashford | Goal Of The Month: November 2025 | Highlights",
+        "On This Day In History | MANCHESTER UNITED - COVENTRY | Highlights",
+    ],
+)
+def test_real_compilations_and_old_matches_stay_held(title):
+    assert run(title).hold_reason in {"compilation", "re_edit"}
+
+
+def test_a_city_name_links_only_the_match_its_club_played():
+    """아테네 is AEK here: a Panathinaikos match called by the city stays held."""
+    aek, panathinaikos = 575, 617
+    names = [("코모", 895), ("AEK 아테네", aek), ("아테네", aek), ("파나티나이코스", panathinaikos)]
+    spotv = ChannelRef("UCspotv", "domestic", frozenset({2, 3, 848}))
+
+    def at(away):
+        match = fixture(competition=2, round_=5, home=895, away=away)
+        title = "[25-26 UCL] 코모 vs 아테네 하이라이트"
+        return decide(title, AFTER, spotv, [match], TeamIndex(names))
+
+    assert at(aek).state == "linked"
+    assert at(panathinaikos).hold_reason == "no_match_in_window"
+
+
+def test_the_score_of_the_joined_match_still_has_to_agree():
+    title = "Man City loanee scores | Manchester United 1-2 Coventry | Highlights"
+    assert run(title, [fixture(goals=(2, 1))]).hold_reason == "score_mismatch"
+
+
 # --- Codex 교차 검증 2026-12-14 (N2): wrong links found with made-up titles ---------------
 
 REAL_MADRID, BARCELONA, INTER, AC_MILAN = 541, 529, 505, 489
@@ -599,18 +717,19 @@ def test_broken_or_refused_answers_never_read_as_gone_videos():
 def test_a_replay_needs_a_clue_the_first_meeting_does_not_share():
     cup_only = ChannelRef("UCcup", "domestic", frozenset({45}))
     old = fixture(id=4, competition=45, kickoff=KICKOFF, goals=(2, 1))
-    replay = fixture(id=5, competition=45, kickoff=KICKOFF + timedelta(days=3), goals=(1, 2))
+    replay = fixture(id=5, competition=45, kickoff=KICKOFF + timedelta(days=5), goals=(1, 2))
     late = replay.kickoff_at + timedelta(hours=5)
     both = [old, replay]
     # "FA Cup" names both matches: it tells nothing apart.
     named = "[FA컵] 맨유 vs 코번트리 하이라이트"
     assert decide(named, late, cup_only, both, INDEX).hold_reason == "needs_clue"
     # The first match's result in the title's order: the replay (home 1-2) does not fit it.
-    assert decide("맨유 2-1 코번트리 하이라이트", late, cup_only, both, INDEX).hold_reason in (
-        "score_mismatch",
-    )
+    assert decide(
+        "[FA컵] 맨유 2-1 코번트리 하이라이트", late, cup_only, both, INDEX
+    ).hold_reason == "score_mismatch"
     # The replay's own result in the title's order rules the first match out.
-    assert decide("맨유 1-2 코번트리 하이라이트", late, cup_only, both, INDEX).fixture_id == 5
+    own = "[FA컵] 맨유 1-2 코번트리 하이라이트"
+    assert decide(own, late, cup_only, both, INDEX).fixture_id == 5
     # Names in two scripts: the order is unknown and a reversed result proves nothing.
     mixed = "맨유 vs Coventry 2-1 하이라이트"
     assert decide(mixed, late, cup_only, both, INDEX).state == "held"
@@ -771,9 +890,9 @@ def test_uploads_are_read_back_to_the_last_scan_point():
     # A failed second page: nothing moves.
     found, failed, points = _new_uploads(_Pages(pages, now, fail_at=1), [channel], set(), now)
     assert failed == ["UCc"] and points == {}
-    # Without a point (first run) the 51-hour window bounds the scan.
+    # Without a point (first run) the 99-hour window bounds the scan.
     first = _channel_ns()
-    client = _Pages([[("a", 1), ("b", 60)], [("never", 70)]], now)
+    client = _Pages([[("a", 1), ("b", 100)], [("never", 110)]], now)
     found, _, points = _new_uploads(client, [first], {"a"}, now)
     assert found == {} and client.calls == 2 and points["UCc"].point == now - timedelta(hours=1)
 
@@ -961,6 +1080,11 @@ def test_a_video_that_plays_here_comes_first_and_blocked_channels_are_links():
         session.execute.return_value.all.return_value = [blocked]
         only = video_read.published_video(session, 1)
         assert (only.video_id, only.playable) == ("laliga", False)
+        # Schalke 2-1 Gladbach showed one goal although two whole highlights were linked.
+        goal = row("coupang", "domestic", "key_moments", True, 1)
+        whole = row("bundesliga", "overseas", "highlight", True, 9)
+        session.execute.return_value.all.return_value = [goal, whole]
+        assert video_read.published_video(session, 1).video_id == "bundesliga"
 
 
 # --- Codex 4차 재검증 2026-12-14 (A1~A3) ------------------------------------------------------
@@ -1024,11 +1148,11 @@ def test_undated_items_never_stop_the_scan_alone():
     assert "fresh" in found and {"p1", "p2"} <= set(found)
 
 
-def test_unanswered_uploads_are_asked_for_51_hours_and_never_start_over():
+def test_unanswered_uploads_are_asked_for_99_hours_and_never_start_over():
     from app.sync.videos import _kept_unresolved, _new_uploads, _store_unresolved
 
-    now = KICKOFF + timedelta(days=3)
-    given_up = (now - timedelta(hours=52)).isoformat()
+    now = KICKOFF + timedelta(days=5)
+    given_up = (now - timedelta(hours=100)).isoformat()
     channel = _channel_ns(now - timedelta(hours=5))
     channel.unresolved = {
         "private": given_up,
@@ -1040,7 +1164,7 @@ def test_unanswered_uploads_are_asked_for_51_hours_and_never_start_over():
     }
     pages = [[("private", None), ("fresh", None), ("new", 1)]]
     found, _, _ = _new_uploads(_Pages(pages, now), [channel], {"saved"}, now)
-    assert set(found) == {"fresh", "new"}  # still listed, but asked for 51 hours already
+    assert set(found) == {"fresh", "new"}  # still listed, but asked for 99 hours already
     _store_unresolved(channel, ["fresh", "private"], {"saved", "new"}, now)
     assert channel.unresolved == {"private": given_up, "fresh": now.isoformat()}
     # Published at last: it has a time now and is asked again.
@@ -1196,7 +1320,9 @@ def test_rematch_reads_only_and_applies_only_to_unmoved_rows():
         privacy="public",
         plays_in_korea=True,
     )
-    channel = SimpleNamespace(channel_id="UCc", tier="domestic", competition_ids=[39])
+    channel = SimpleNamespace(
+        channel_id="UCc", handle="@c", tier="domestic", competition_ids=[39]
+    )
     session = MagicMock()
     session.execute.return_value = [(row, "9")]
     session.scalars.return_value = [channel]
@@ -1232,6 +1358,7 @@ def test_rematch_command_saves_the_old_values_and_puts_them_back(tmp_path):
     file = tmp_path / "rematch.json"
     session = MagicMock()
     with (
+        patch.object(video_admin, "waiting_lock", lambda *_: nullcontext(True)),
         patch.object(video_admin, "get_sessionmaker", lambda: lambda: session),
         patch.object(video_admin, "rematch_stored", lambda *a: [change, skipped]),
         patch.object(video_admin, "apply_rematch", return_value=([inverse], ["skipped"])) as apply,
@@ -1281,3 +1408,168 @@ def test_a_video_listed_by_two_channels_goes_to_the_one_the_answer_names():
         videos.sync_videos(SimpleNamespace(session=session, guard=None, recorded={}))
     assert used == ["UCa"] and session.add.call_count == 1
     assert first.unresolved == second.unresolved == {}
+
+
+# --- 2026-12-23: first half of 2025-26 -------------------------------------------------------
+
+
+def test_the_home_team_named_first_rules_the_other_leg_out():
+    from dataclasses import replace
+
+    cup = ChannelRef("UCspotv", "domestic", frozenset({2}))
+    first = replace(
+        fixture(id=1, competition=2, home=LIVERPOOL, away=ARSENAL, kickoff=KICKOFF),
+        round="Round of 16",
+    )
+    second = replace(
+        first, id=2, home_team_id=ARSENAL, away_team_id=LIVERPOOL, kickoff_at=KICKOFF + WEEK
+    )
+    late = second.kickoff_at + timedelta(hours=8)
+    both = [first, second]
+    title = "[25/26 UCL] 아스널 vs Liverpool 3분 하이라이트｜SPOTV FOOTBALL"
+    assert LEAGUE_INDEX.scan(title).home == ARSENAL
+    assert decide(title, late, cup, both, LEAGUE_INDEX).fixture_id == 2
+    # The other order: maybe the first leg shown again.
+    title = "[25/26 UCL] Liverpool vs 아스널 3분 하이라이트｜SPOTV FOOTBALL"
+    assert decide(title, late, cup, both, LEAGUE_INDEX).hold_reason == "needs_clue"
+    # Not joined, or joined both ways: no order.
+    for loose in ("Arsenal beat Liverpool", "Arsenal vs Liverpool | Liverpool vs Arsenal"):
+        assert LEAGUE_INDEX.scan(loose).home is None
+        assert decide(f"{loose} | Highlights", late, cup, both, LEAGUE_INDEX).state == "held"
+    # The same home team in both meetings: the order tells nothing.
+    again = replace(second, id=3, kickoff_at=second.kickoff_at - timedelta(days=30))
+    title = "Arsenal vs Liverpool Highlights"
+    assert decide(title, late, cup, [again, second], LEAGUE_INDEX).hold_reason == "needs_clue"
+
+
+def test_a_round_written_as_an_ordinal_is_read():
+    from app.services.match_videos import _named_round
+
+    assert _named_round("JUVENTUS-NAPOLI 3-0 | HIGHLIGHTS | 22ª GIORNATA | SERIE A") == 22
+    assert _named_round("Lens CARTONNE à Lyon | 34ème journée - Ligue 1") == 34
+    assert _named_round("Monaco S’ÉCLATE face au Havre | 1ère journée - Ligue 1") == 1
+    assert _named_round("Rennes FRAPPE FORT à Lille | 17e journée - Ligue 1") == 17
+    assert _named_round("3e VICTOIRE CONSÉCUTIVE pour Rennes") is None
+
+
+def test_ligue_1_headlines_are_matched_by_round_and_club():
+    lens, lyon, psg, paris_fc, monaco = 116, 80, 85, 114, 91
+    index = TeamIndex(
+        [
+            ("Lens", lens),
+            ("Lyon", lyon),
+            ("PSG", psg),
+            ("Paris FC", paris_fc),
+            ("Monaco", monaco),
+            ("Tottenham", 47),
+        ]
+    )
+    ligue_1 = ChannelRef("UCligue1", "overseas", frozenset({61, 526}), round_headlines=True)
+    played = [
+        fixture(id=1, competition=61, home=lyon, away=lens),
+        fixture(id=2, competition=61, home=psg, away=monaco),
+        fixture(id=3, competition=61, home=monaco, away=lens, kickoff=KICKOFF - WEEK, round_=14),
+    ]
+    end = "| 15ème journée - Ligue 1 McDonald's 25/26"
+
+    def held(title, channel=ligue_1):
+        decision = decide(title, AFTER, channel, played, index)
+        return decision.fixture_id or decision.hold_reason
+
+    assert held(f"Lens CARTONNE à Lyon {end}") == 1
+    assert held(f"Thauvin DÉCISIF, Lens GARDE la place de LEADER {end}") == 1
+    assert held(f"Tolisso SAUVE l'OL en TOUTE FIN de match {end}") == 1
+    # A comeback is no second leg; a club of another competition is no match of the round.
+    assert held(f"Monaco PLONGE malgré le RETOUR de Pogba {end}") == 2
+    assert held(f"Lee et Barcola ASSURENT, le PSG ATTEND Tottenham {end}") == 2
+    # Clubs of two matches of the round; none; another round or season.
+    assert held(f"Lens passe DEVANT le PSG {end}") == "several_matches"
+    assert held(f"João Neves fait le SHOW {end}") == "no_team"
+    assert held("Lens ENCHAINE | 13ème journée - Ligue 1 McDonald's") == "no_match_in_window"
+    assert held("Lens ENCHAINE | 15ème journée - Ligue 1 24/25") == "no_match_in_window"
+    # Round reviews and skills keep out, and the form is read on Ligue 1's own channel only.
+    for other in (
+        "TOUS LES BUTS de la 15ème journée | Ligue 1 McDonald's 25/26",
+        "Le FESTIVAL d'Oyedele à Lens | Top Skills - 15e journée - Ligue 1 McDonald's 25/26",
+        "Résumé 15ème journée | Ligue 1 McDonald's 25/26",
+    ):
+        assert decide(other, AFTER, ligue_1, played, index).state == "held"
+    assert held(f"Lens CARTONNE à Lyon {end}", COUPANG) == "not_highlight"
+    # The title alone (before the upload time is asked for) is not passed over as no highlight.
+    title = f"Lens CARTONNE à Lyon {end}"
+    assert decide(title, None, ligue_1, (), TeamIndex([])).hold_reason == "no_upload_time"
+
+
+# --- Cups (Codex 2026-12-24 N1~N3) -----------------------------------------------------------
+
+
+ROMA, LAZIO = 497, 487
+ITALY = TeamIndex([("Inter", INTER), ("Lazio", LAZIO), ("라치오", LAZIO), ("인테르", INTER)])
+SERIE_A = ChannelRef("UCseriea", "overseas", frozenset({135, 137, 547}))
+
+
+def italy(id, competition, kickoff=KICKOFF, round_="Final", finish="normal", home=INTER):
+    from dataclasses import replace
+
+    away = LAZIO if home == INTER else INTER
+    match = fixture(id=id, competition=competition, kickoff=kickoff, finish=finish,
+                    home=home, away=away, goals=(1, 2))
+    return replace(match, round=round_)
+
+
+def judged(title, matches, published=AFTER, channel=SERIE_A):
+    decision = decide(title, published, channel, matches, ITALY)
+    return decision.fixture_id or decision.hold_reason
+
+
+def test_a_cup_match_takes_only_a_title_that_names_its_cup():
+    final = italy(1, 547)
+    assert judged("Inter 1-2 Lazio | EA SPORTS FC SUPERCUP | Highlights", [final]) == 1
+    assert judged("인테르 vs 라치오 수페르코파 이탈리아나 하이라이트", [final]) == 1
+    assert judged("Inter vs Lazio | Highlights", [final]) == "cup_not_named"
+    # "Supercoppa Italiana" is not "Coppa Italia", nor the other way round.
+    both = [final, italy(2, 137, KICKOFF - timedelta(days=20))]
+    assert judged("Inter vs Lazio | Supercoppa Italiana | Highlights", both) == 1
+    assert judged("Inter vs Lazio | Coppa Italia | Highlights", [final]) == "competition_mismatch"
+    # Beside a cup match an unnamed title does not fall to the league match.
+    league = italy(3, 135, KICKOFF - timedelta(hours=40), "Regular Season - 15")
+    assert judged("Inter vs Lazio | Highlights", [final, league]) == "several_matches"
+
+
+def test_a_later_league_match_does_not_make_an_old_cup_mention_timely():
+    cup = italy(1, 137, round_="Round of 16")
+    league = italy(2, 135, KICKOFF + timedelta(hours=60), "Regular Season - 16")
+    title = "Coppa Italia Inter and Lazio Highlights"
+    late = KICKOFF + timedelta(hours=70)
+    assert judged(title, [cup], late) == "late_mention"
+    assert judged(title, [cup, league], late) == "late_mention"
+    assert judged(title, [cup]) == 1
+
+
+def test_a_shootout_video_needs_a_match_decided_by_one():
+    title = "FULL Unedited Penalty Shootout | Inter vs Lazio | Coppa Italia"
+    assert judged(title, [italy(1, 137, round_="Round of 16")]) == "no_shootout"
+    assert judged(title, [italy(1, 137, round_="Round of 16", finish="pen")]) == 1
+
+
+def test_the_semi_finals_of_three_cups_have_two_legs():
+    first = italy(1, 137, KICKOFF - timedelta(days=49), "Semi-finals")
+    second = italy(2, 137, round_="Semi-finals", home=LAZIO)
+    title = "Lazio vs Inter | Coppa Italia | Semi-final 2nd leg Highlights"
+    assert judged(title, [first, second]) == 2
+    assert judged(title.replace("2nd", "1st"), [first, second]) == "leg_mismatch"
+    # One of the two stored, or another round: the leg stays unknown.
+    assert judged(title, [second]) == "leg_unknown"
+    assert judged(title, [italy(3, 137, round_="Quarter-finals", home=LAZIO)]) == "leg_unknown"
+
+
+def test_every_listed_cup_can_be_named():
+    from app.seed.video_channels import CHANNELS, SEASON_COMPETITIONS
+    from app.services.match_videos import COMPETITION_WORDS
+
+    listed = {c for seed in CHANNELS for c in seed.competition_ids}
+    assert listed <= set(COMPETITION_WORDS)
+    # A season's list may not miss what the channel's own list holds.
+    for seed in CHANNELS:
+        for ids in SEASON_COMPETITIONS.get(seed.handle, {}).values():
+            assert ids == set(seed.competition_ids)

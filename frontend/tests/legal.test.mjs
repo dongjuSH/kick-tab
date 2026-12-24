@@ -54,9 +54,9 @@ test("terms: nested bullet items stay under their numbered item", () => {
   const article5 = blocks.findIndex((b) => b.type === "heading" && b.text === "제5조 서비스의 내용");
   const list = blocks[article5 + 1];
   assert.equal(list.type, "list");
-  assert.equal(list.items.length, 5);
+  assert.equal(list.items.length, 6); // 6: the video tab (2026-12-22)
   assert.equal(list.items[0].children.ordered, false);
-  assert.equal(list.items[0].children.items.length, 6);
+  assert.equal(list.items[0].children.items.length, 7);
   assert.match(list.items[1].text, /^경기·순위·팀 데이터/);
 });
 

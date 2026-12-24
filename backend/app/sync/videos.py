@@ -3,10 +3,10 @@
 Every hour at :43 (minutes no other job uses on the hour):
 1. each channel with `collect`: its uploads, newest first, page by page (playlistItems.list,
    1 unit a page) back to an hour before the last upload read without a gap
-   (`scanned_through`, Codex R6·S4) or 51 hours, until a whole page is older; at most
+   (`scanned_through`, Codex R6·S4) or 99 hours, until a whole page is older; at most
    MAX_PAGES pages, a longer list carries on from `scan_token` in the next run; the point
    moves only when the pages and the new videos' states were all read. A video missing from
-   a valid videos.list answer (private, deleted) is asked again for 51 hours (`unresolved`);
+   a valid videos.list answer (private, deleted) is asked again for 99 hours (`unresolved`);
 2. the new videos' states and titles (videos.list, 1 unit per 50) -> linked / pending / held;
 3. pending videos (their match was not finished) are decided again from the stored title;
 4. linked and unavailable videos are confirmed again (videos.list) — uploads of the last 7
@@ -41,6 +41,7 @@ from app.config import settings
 from app.models.fixture import Fixture
 from app.models.name_ko import TeamNameKo
 from app.models.reference import Team, TeamAlias
+from app.models.sync_run import SyncRun
 from app.models.video import VideoCandidate, VideoChannel
 from app.providers.youtube import (
     VideoState,
@@ -49,6 +50,7 @@ from app.providers.youtube import (
     YouTubePageTokenInvalid,
     YouTubeStopped,
 )
+from app.seed.video_channels import ROUND_HEADLINE_HANDLES, SEASON_COMPETITIONS
 from app.services.match_videos import (
     AFTER_MATCH,
     EXTRA_ALIASES,
@@ -65,6 +67,9 @@ from app.sync.registry import JobContext, JobPartialFailure, register_job
 
 logger = logging.getLogger(__name__)
 UNITS = "units"
+BACKFILL_JOB = "video_backfill"
+# hold_reason of a backfilled video that fits its match and waits for the operator's approval.
+REVIEW = "backfill_review"
 RECENT = timedelta(days=7)
 RECHECK_RECENT = timedelta(hours=20)
 RECHECK_OLD = timedelta(days=7)
@@ -163,7 +168,15 @@ def _teams(fixtures: Iterable[FixtureRef], until: datetime) -> frozenset[int]:
 
 
 def channel_ref(channel: VideoChannel) -> ChannelRef:
-    return ChannelRef(channel.channel_id, channel.tier, frozenset(channel.competition_ids))
+    """The one rule of what a channel may be linked to: new uploads, renamed videos, `rematch`
+    and the backfill all use it."""
+    return ChannelRef(
+        channel.channel_id,
+        channel.tier,
+        frozenset(channel.competition_ids),
+        SEASON_COMPETITIONS.get(channel.handle or "", {}),
+        round_headlines=(channel.handle or "") in ROUND_HEADLINE_HANDLES,
+    )
 
 
 def _playable(state: VideoState) -> bool:
@@ -239,7 +252,7 @@ class Scan:
 
 def _scan_channel(client: YouTubeClient, channel: VideoChannel, now: datetime) -> Scan:
     """Uploads after the channel's scan point less an hour (re-read and de-duplicated by id:
-    same-time and late-listed uploads are not lost), never before the 51-hour window (older
+    same-time and late-listed uploads are not lost), never before the 99-hour window (older
     ones can no longer be linked). A run stopped by the page cap keeps the point and leaves its
     token and the newest time it saw (`scan_head`); the next run reads the newest pages only
     down to that head, then carries on down from the token to the point (Codex S4). Raises
@@ -427,7 +440,7 @@ def _still_asked(seen: datetime, now: datetime) -> bool:
 
 def _kept_unresolved(channel: VideoChannel, now: datetime) -> dict[str, datetime]:
     """The channel's unanswered uploads with the time each was first seen. They are asked for
-    51 hours (later they can no longer be linked); the id then stays, unasked, until 30 days,
+    99 hours (later they can no longer be linked); the id then stays, unasked, until 30 days,
     so a private video still on the list does not start over every run (Codex N3). Values that
     are no past time with a zone are dropped."""
     stored = channel.unresolved
@@ -520,7 +533,11 @@ def rematch_stored(session: Session, now: datetime) -> list[Rematch]:
     Nothing is written, not even to the session's objects (Codex N2): see `apply_rematch`."""
     rows = list(
         session.execute(
-            select(VideoCandidate, _VIDEO_REVISION).where(VideoCandidate.removed.is_(False))
+            select(VideoCandidate, _VIDEO_REVISION).where(
+                VideoCandidate.removed.is_(False),
+                # Backfilled videos become public by their own approval only.
+                VideoCandidate.hold_reason.is_distinct_from(REVIEW),
+            )
         )
     )
     times = [r.published_at for r, _ in rows if r.published_at]
@@ -583,8 +600,25 @@ def _stale_channels(now: datetime):
     return VideoChannel.confirmed_at < now - KEEP_FOR
 
 
+def _old_checkpoints(now: datetime):
+    """Backfill runs whose saved position (video ids and times) holds anything past 30 days,
+    by when it was read: a later run may have copied it (Codex N8)."""
+    return (
+        SyncRun.job == BACKFILL_JOB,
+        SyncRun.params["oldest_read"].astext < (now - KEEP_FOR).isoformat(),
+        SyncRun.params.has_key("channels"),
+    )
+
+
 def purge_expired(session: Session, now: datetime) -> int:
-    """Rows not confirmed for 30 days; channels not confirmed for 30 days go whole (S3)."""
+    """Rows not confirmed for 30 days; channels not confirmed for 30 days go whole (S3); so do
+    the positions saved by the backfill."""
+    session.execute(
+        update(SyncRun)
+        .where(*_old_checkpoints(now))
+        .values(params=SyncRun.params.op("-")("channels"))
+        .execution_options(synchronize_session=False)
+    )
     stale = list(session.scalars(select(VideoChannel.channel_id).where(_stale_channels(now))))
     result = session.execute(delete(VideoCandidate).where(_expired(now)))
     _drop_channels(session, stale)
@@ -609,6 +643,8 @@ def _ready(session: Session, params: Mapping[str, Any]) -> bool:
     expired = select(VideoCandidate.video_id).where(_expired(now)).limit(1)
     stale = select(VideoChannel.channel_id).where(_stale_channels(now)).limit(1)
     if session.scalar(expired) is not None or session.scalar(stale) is not None:
+        return True
+    if session.scalar(select(SyncRun.id).where(*_old_checkpoints(now)).limit(1)) is not None:
         return True
     return bool(_unresolved_to_clean(session, now))
 
@@ -651,7 +687,7 @@ def sync_videos(ctx: JobContext) -> None:
         budget.limit = max(0, full_limit - RECHECK_SHARE)
         found, upload_failed, points = _new_uploads(client, channels, known, now)
         failed.extend(upload_failed)
-        # Uploads not answered before are asked again with the new ones (51 hours at most).
+        # Uploads not answered before are asked again with the new ones (99 hours at most).
         for channel in channels:
             for video_id, seen in _kept_unresolved(channel, now).items():
                 owners = found.get(video_id, [])

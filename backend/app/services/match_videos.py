@@ -6,7 +6,7 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
 - both teams are named in the title (team ids from Korean / English names, unambiguous aliases
   and the extra short names below), and no other team of the candidate matches is;
 - the match is a stored fixture of a competition the channel holds rights for, kicked off
-  before the upload, and the upload came within 48 hours after the match (kickoff + 3 h);
+  before the upload, and the upload came within 4 days after the match (kickoff + 3 h);
 - named competition, season ("25-26") and round ("15R", "Matchweek 15") agree with it;
 - women's, youth, old re-edits, round compilations and non-match videos are held.
 - Codex 교차 검증 N2 (2026-12-14): a name two teams share holds the video, so does a B team
@@ -20,6 +20,17 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   which never rules a rival out. A title with two different scores uses none. A named leg
   counts only for a knockout tie with both legs stored (never a league round), and a leg we
   cannot tell never rules a rival out.
+- 2026-12-22 (first backfill of 2026-27): the window was 48 hours, which Friday matches missed
+  by minutes (Bundesliga and Ligue 1 upload them on Sunday night). After 48 hours the title has
+  to join the two teams ("A - B"): round reviews also come late and only mention them.
+- 2026-12-22: a third name ("리버풀 vs 맨유 플로리안 비르츠" also reads 비르) no longer holds one
+  that joins two teams once, unless it is listed or joined itself ("맨유 vs 코번트리, 맨시티").
+- 2026-12-22 (check of all published videos): the headline of one match's highlights may talk
+  about the season ("First Win Of The Season | A - B | Highlights"); that is no compilation.
+- 2026-12-23 (backfill of 2025-26): "A vs B" names the home team first (all 3,454 linked videos
+  whose order can be read), so it rules out the return match of a match A played at home.
+  Ligue 1's own 2025-26 titles ("Lens CARTONNE à Lyon | 34ème journée - Ligue 1") name a round
+  and one or both teams: linked when just one match of that round fits (`_decide_headline`).
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -28,13 +39,17 @@ Held videos are kept only to improve these rules (no operator work list).
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 # The upload must come within this time after kickoff: a match of up to 3 hours (extra time,
-# penalties, stoppages) plus the 48 hours the rule allows after the end.
+# penalties, stoppages) plus the 4 days the rule allows after the end. An upload fits one match
+# only by its two teams, so a longer window adds no other pair; other meetings of the same two
+# teams are rivals the title must rule out.
 MATCH_SPAN = timedelta(hours=3)
-AFTER_MATCH = timedelta(hours=48)
+AFTER_MATCH = timedelta(days=4)
+# Later than this the two teams must be joined in the title (`TeamScan.joined`).
+PLAIN_AFTER_MATCH = timedelta(hours=48)
 # Earlier meetings of the same two teams looked at (two legs, league + cup, a replay).
 HISTORY = timedelta(days=60)
 NORMAL_FINISHES = frozenset({"normal", "aet", "pen"})
@@ -58,8 +73,13 @@ EXTRA_ALIASES: Mapping[int, tuple[str, ...]] = {
     3402: ("오모니아", "Omonia"),
     549: ("베식타스", "Besiktas"),
     114: ("Paris Football Club",),  # Paris FC ("PARIS SAINT-GERMAIN - PARIS FOOTBALL CLUB")
-    4665: ("Racing Club",),  # Racing Santander ("R. RACING CLUB")
+    4665: ("Racing Club", "산탄데르"),  # Racing Santander ("R. RACING CLUB")
     13976: ("사바",),  # Sabah FA
+    # 2026-12-22 backfill of 2026-27.
+    1660: ("엘버스베르크",),  # SV Elversberg
+    111: ("Havre AC",),  # Le Havre ("HAVRE AC - ANGERS SCO")
+    563: ("베르셰바",),  # Hapoel Beer Sheva
+    575: ("아테네",),  # AEK Athens (Panathinaikos is never called by the city)
 }
 
 _FLAGS = re.IGNORECASE
@@ -92,7 +112,7 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
             r"모든 ?골|전체 ?골|골 ?모음|모음|베스트|best|top ?\d+|\d+ ?best|all (the )?goals|"
             r"tous les buts|todos los goles|tutti i gol|"
             r"every goal|goals of the|round-?up|주간|이주의|이번 주|weekly|this week|"
-            r"of the (week|month|season)|"
+            r"of the (week|month|season)|jornada de (tres|\d)|"
             r"\d+ ?(라운드|r) ?(전체|모든)|매치데이 ?\d+ ?전",
             _FLAGS,
         ),
@@ -108,6 +128,12 @@ HOLD_RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
 )
+# "Headline | A - B | Highlights ...": the video of one match, whatever its headline says about
+# the season or history. Only these words are passed over; "BEST GOALS OF THE SEASON" is held.
+_MATCH_HIGHLIGHT = re.compile(
+    r"\|[^|]+[-–][^|]+\|\s*(?:extended |cinematic )?highlights\b", _FLAGS
+)
+_HEADLINE_TALK = re.compile(r"\bof the (?:week|month|season)\b|\bhistory\b", _FLAGS)
 # Spanish / French / Italian highlight words, and the Ligue 1 form "A - B (1-2) | Week 14".
 HIGHLIGHT = re.compile(
     r"하이라이트|highlights?\b|\bh/?l\b|extended|\bresumen\b|\br[ée]sum[ée]\b|\bsintesi\b|"
@@ -129,7 +155,8 @@ COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     140: re.compile(r"라리가|la ?liga", _FLAGS),
     143: re.compile(r"코파 ?델 ?레이|국왕컵|copa del rey", _FLAGS),
     135: re.compile(r"세리에|serie a", _FLAGS),
-    137: re.compile(r"코파 ?이탈리아|coppa italia", _FLAGS),
+    # Not inside "수페르코파 이탈리아나" / "Supercoppa Italiana" (547).
+    137: re.compile(r"(?<!수페르)코파 ?이탈리아|(?<!super)coppa italia", _FLAGS),
     78: re.compile(r"분데스 ?리가|bundesliga", _FLAGS),
     81: re.compile(r"포칼|pokal", _FLAGS),
     61: re.compile(r"(?<![가-힣a-z])리그 ?1(?!\d)|ligue ?1(?!\d)", _FLAGS),
@@ -137,14 +164,51 @@ COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     2: re.compile(r"챔피언스 ?리그|챔스|\bucl\b|champions league", _FLAGS),
     3: re.compile(r"유로파|europa league|\buel\b", _FLAGS),
     848: re.compile(r"컨퍼런스|conference league|\buecl\b", _FLAGS),
+    # Super cups by their own name only: "슈퍼컵" / "Super Cup" alone may be any of them.
+    528: re.compile(r"커뮤니티 ?실드|community shield", _FLAGS),
+    529: re.compile(
+        r"베켄바워 ?슈퍼컵|독일 ?슈퍼컵|beckenbauer[ -]?supercup|dfl[ -]?supercup", _FLAGS
+    ),
+    531: re.compile(r"(?:uefa|유럽) ?슈퍼컵|uefa super ?cup", _FLAGS),
+    547: re.compile(
+        r"수페르코파 ?이탈리아|이탈리아 ?슈퍼컵|supercoppa|ea sports fc supercup", _FLAGS
+    ),
+    556: re.compile(r"수페르코파 ?데 ?에스파|스페인 ?슈퍼컵|supercopa", _FLAGS),
+    526: re.compile(r"트로페 ?데 ?샹피옹|프랑스 ?슈퍼컵|troph[ée]e des champions", _FLAGS),
 }
+# Competitions a title need not name: the leagues and UEFA cups the channels are read for. A
+# cup's video always names the cup (2026-12-24, checked on the held titles); one that does not
+# is held, so a wide `competition_ids` never links a league or friendly clip to a cup match.
+UNNAMED_COMPETITIONS = frozenset({39, 140, 135, 78, 61, 2, 3, 848})
 ROUND_PATTERNS = (
     re.compile(r"(\d{1,2})(?:r\b| ?라운드| ?주차)", _FLAGS),
     re.compile(
         r"\b(?:matchweek|matchday|gameweek|md|gw|round|jornada|giornata|spieltag|journée)\s*(\d{1,2})\b",
         _FLAGS,
     ),
+    # "22ª GIORNATA", "34ème journée", "1ère journée".
+    re.compile(
+        r"(?<!\d)(\d{1,2}) ?(?:ª|[èe]me|[èe]?re|e) (?:giornata|jornada|journ[ée]e)\b", _FLAGS
+    ),
 )
+# The highlights of one match on Ligue 1's own channel in 2025-26: a headline, then the round.
+# "TOUS LES BUTS de la 26ème journée | Ligue 1" and "... | Top Skills - 25e journée" are not.
+LIGUE_1 = 61
+_ROUND_HEADLINE = re.compile(
+    r"^[^|]+\|\s*\d{1,2} ?(?:[èe]me|[èe]?re|e) journ[ée]e\s*-\s*ligue ?1(?!\d)[^|]*$", _FLAGS
+)
+# Club initials of those headlines; read there only (elsewhere they are words or other clubs).
+_HEADLINE_INITIALS: Mapping[str, int] = {
+    "OM": 81,
+    "OL": 80,
+    "LOSC": 79,
+    "PFC": 114,
+    "AJA": 108,
+    "HAC": 111,
+    "TFC": 96,
+    "RCSA": 95,
+    "ASM": 91,
+}
 # "25-26", "26/27" and "2016/17" (an old match re-edited with the same two teams).
 SEASON_PATTERN = re.compile(r"(?<!\d)(?:20)?(\d{2})\s*[-/]\s*(\d{2})(?!\d)")
 FIXTURE_ROUND = re.compile(r"^Regular Season - (\d+)$")
@@ -165,6 +229,10 @@ TWO_LEG_ROUNDS = frozenset(
         "Semi-finals",
     }
 )
+# Domestic cups whose semi-finals are played home and away: EFL Cup, Coppa Italia, Copa del Rey
+# (stored fixtures of 2025-26, and 2026-27 of the EFL Cup). Their other rounds are one match;
+# an FA Cup replay is not a second leg.
+TWO_LEG_SEMI_FINALS = frozenset({48, 137, 143})
 LEG_PATTERNS = (
     (
         1,
@@ -191,6 +259,8 @@ _NOT_SCORE_AFTER = re.compile(
     _FLAGS,
 )
 MAX_GOALS = 15
+# A video of (or a headline about) a shoot-out: its match was decided by one.
+_SHOOTOUT = re.compile(r"승부차기|penalty shoot-?out|\bshoot-?out\b", _FLAGS)
 # A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
 _RESERVE_EN = re.compile(r"\s*(?:b|ii)(?![0-9a-z])")
 # After a Korean name, read in the text with its spaces ("레알 B", "레알B vs ..." but not
@@ -232,6 +302,12 @@ class TeamScan:
     # The team named right before the title's one score (the other named right after it): the
     # order the score follows. None when it cannot be told.
     first: int | None = None
+    # The match of a title with three names, two of them joined ("A vs B"): see `_joined_pair`.
+    pair: frozenset[int] | None = None
+    # The title joins its two teams ("A vs B", "A FC - 1. FC B"), not just mentions both.
+    joined: bool = False
+    # The team named first where the title joins the two: the home team. None when not told.
+    home: int | None = None
 
 
 @dataclass(frozen=True)
@@ -239,6 +315,14 @@ class ChannelRef:
     channel_id: str
     tier: str
     competition_ids: frozenset[int]
+    # Rights of a season that are recorded on their own (seed SEASON_COMPETITIONS).
+    by_season: Mapping[int, frozenset[int]] = field(default_factory=dict)
+    # Ligue 1's own channel: titles of a headline and the round (`_ROUND_HEADLINE`).
+    round_headlines: bool = False
+
+    def shows(self, fixture: FixtureRef) -> bool:
+        rights = self.by_season.get(fixture.season, self.competition_ids)
+        return fixture.competition_id in rights
 
 
 @dataclass(frozen=True)
@@ -325,7 +409,11 @@ class TeamIndex:
         )
         ambiguous = ko_ambiguous or en_ambiguous or any(len(g) > 1 for g in single_hits.values())
         hits = [(kept[s], kept[e - 1] + 1, t) for s, e, t in ko if e] + en
-        return TeamScan(teams, ambiguous, reserve, _team_before_score(folded, hits, teams))
+        pair = _joined_pair(folded, hits, teams)
+        first = _team_before_score(folded, hits, set(pair) if pair else teams)
+        joined = bool(pair) or (len(teams) == 2 and _joined(folded, hits))
+        home = _team_joined_first(folded, hits, set(pair) if pair else teams)
+        return TeamScan(teams, ambiguous, reserve, first, pair, joined, home)
 
 
 def video_kind(title: str) -> str | None:
@@ -337,6 +425,8 @@ def video_kind(title: str) -> str | None:
 
 
 def hold_reason_of(title: str) -> str | None:
+    if _MATCH_HIGHLIGHT.search(title):
+        title = _HEADLINE_TALK.sub(" ", title)
     for reason, pattern in HOLD_RULES:
         if pattern.search(title):
             return reason
@@ -395,6 +485,59 @@ def _named_score(text: str) -> tuple[int, int] | None:
 
 
 _GAP = re.compile(r"[^0-9a-z가-힣]*")
+# What stands between the two teams of a match.
+_JOIN = re.compile(r"\s*(?:vs?\.?|[-–]|대|\(?\d{1,2}\s*[-–:]\s*\d{1,2}\)?)\s*")
+# The same with the rest of a club's name around it ("BRESTOIS 29 - 1. FC ").
+_JOIN_LOOSE = re.compile(r"[^|,!?]{0,12}(?:(?<![0-9a-z])vs?(?![0-9a-z])|[-–])[^|,!?]{0,12}")
+# A team right after or before one of these is part of a list or of another match.
+_LISTED_BEFORE = re.compile(r"(?:[,&/+·]|(?<![0-9a-z])vs?\.?|[-–]|(?<![가-힣])대)\s*$")
+_LISTED_AFTER = re.compile(r"\s*(?:[,&/+·]|vs?(?![0-9a-z])|[-–]|대(?![가-힣]))")
+
+
+def _joined(folded: str, hits: Sequence[tuple[int, int, int]]) -> bool:
+    return any(
+        a != b and start >= end and _JOIN_LOOSE.fullmatch(folded, end, start)
+        for _, end, a in hits
+        for start, _, b in hits
+    )
+
+
+def _team_joined_first(
+    folded: str, hits: Sequence[tuple[int, int, int]], teams: set[int]
+) -> int | None:
+    """The team before the "vs" / "-" of a title joining its two teams, None when both are."""
+    if len(teams) != 2:
+        return None
+    firsts = {
+        a
+        for _, end, a in hits
+        for start, _, b in hits
+        if {a, b} == teams and start >= end and _JOIN_LOOSE.fullmatch(folded, end, start)
+    }
+    return firsts.pop() if len(firsts) == 1 else None
+
+
+def _joined_pair(
+    folded: str, hits: Sequence[tuple[int, int, int]], teams: set[int]
+) -> frozenset[int] | None:
+    """The match of a title that names three teams but joins only two of them, once. The third
+    is then part of a player's name ("비르츠", "윌리엄스 바넷") or a passing mention ("맨유전 골이
+    생각나는"). None when it is listed or joined too: the title may show several matches."""
+    if len(teams) != 3 or {t for *_, t in hits} != teams:
+        return None
+    pairs = {
+        frozenset((a, b))
+        for _, end, a in hits
+        for start, _, b in hits
+        if a != b and start >= end and _JOIN.fullmatch(folded, end, start)
+    }
+    if len(pairs) != 1:
+        return None
+    pair = pairs.pop()
+    others = [(s, e) for s, e, t in hits if t not in pair]
+    if any(_LISTED_BEFORE.search(folded[:s]) or _LISTED_AFTER.match(folded, e) for s, e in others):
+        return None
+    return pair
 
 
 def _team_before_score(
@@ -416,7 +559,10 @@ def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
     """1 or 2 for a knockout tie whose both stored meetings in this competition and season are
     known (around a match the stored fixtures reach 60 days either side); None otherwise (a
     league round, a missing leg) — a title naming a leg is then not taken on trust."""
-    if fixture.competition_id not in TWO_LEG_COMPETITIONS or fixture.round not in TWO_LEG_ROUNDS:
+    two_legs = (
+        fixture.competition_id in TWO_LEG_COMPETITIONS and fixture.round in TWO_LEG_ROUNDS
+    ) or (fixture.competition_id in TWO_LEG_SEMI_FINALS and fixture.round == "Semi-finals")
+    if not two_legs:
         return None
     pair = {fixture.home_team_id, fixture.away_team_id}
     # One tie: the same round name too (a quarter-final and a final of the same pair are not
@@ -490,6 +636,9 @@ def decide(
 ) -> Decision:
     """Where one video belongs. `fixtures` are the stored matches around the upload time
     (any status); the decision itself makes no request."""
+    if channel.round_headlines and _ROUND_HEADLINE.match(title):
+        own_league = [f for f in fixtures if channel.shows(f)]
+        return _decide_headline(title, published_at, own_league, index)
     kind = video_kind(title)
     reason = hold_reason_of(title)
     if reason:
@@ -506,6 +655,8 @@ def decide(
         return Decision("held", None, kind, "youth")
     if len(teams) < 2:
         return Decision("held", None, kind, "one_team" if teams else "no_team")
+    if scan.pair:
+        teams = set(scan.pair)
     if len(teams) > 2:
         return Decision("held", None, kind, "many_teams")
     nearby = [
@@ -516,7 +667,7 @@ def decide(
     ]
     if not nearby:
         return Decision("held", None, kind, "no_match_in_window")
-    own = [f for f in nearby if f.competition_id in channel.competition_ids]
+    own = [f for f in nearby if channel.shows(f)]
     if not own:
         return Decision("held", None, kind, "competition_outside_channel")
     first = scan.first
@@ -526,6 +677,12 @@ def decide(
     if len(agreeing) > 1:
         return Decision("held", None, kind, "several_matches")
     fixture = agreeing[0]
+    # Judged by the match it would be linked to: a later meeting of the same teams in another
+    # competition does not make an old mention timely (Codex N2 2026-12-24).
+    if not scan.joined and published_at > fixture.kickoff_at + MATCH_SPAN + PLAIN_AFTER_MATCH:
+        return Decision("held", None, kind, "late_mention")
+    if _SHOOTOUT.search(title) and fixture.status == "finished" and fixture.finish_type != "pen":
+        return Decision("held", None, kind, "no_shootout")
     # Every other match this video could show — another competition's meeting in the window,
     # an earlier meeting (leg, replay, league + cup) — must be ruled out by the title.
     rivals = [
@@ -535,12 +692,23 @@ def decide(
         and {f.home_team_id, f.away_team_id} == teams
         and (f in nearby or fixture.kickoff_at - HISTORY <= f.kickoff_at < fixture.kickoff_at)
     ]
+    if scan.home == fixture.home_team_id:
+        rivals = [f for f in rivals if f.home_team_id == scan.home]
     # A leg we cannot tell for the rival does not rule it out.
     if any(
         _clues_disagree(title, r, fixtures, first, unordered_score=False) in (None, "leg_unknown")
         for r in rivals
     ):
         return Decision("held", None, kind, "needs_clue")
+    # Last, so that an unnamed title near a cup match stays unclear instead of falling to the
+    # league match beside it.
+    words = COMPETITION_WORDS.get(fixture.competition_id)
+    if fixture.competition_id not in UNNAMED_COMPETITIONS and not (words and words.search(title)):
+        return Decision("held", None, kind, "cup_not_named")
+    return _by_status(fixture, kind)
+
+
+def _by_status(fixture: FixtureRef, kind: str | None) -> Decision:
     if fixture.status in UNDECIDED:
         return Decision("pending", None, kind, "match_not_finished")
     if fixture.status != "finished" or fixture.finish_type not in NORMAL_FINISHES:
@@ -548,9 +716,58 @@ def decide(
     return Decision("linked", fixture.id, kind, None)
 
 
+def _decide_headline(
+    title: str,
+    published_at: datetime | None,
+    fixtures: Sequence[FixtureRef],
+    index: TeamIndex,
+) -> Decision:
+    """A `_ROUND_HEADLINE` title: the one match of the named round a named team played. A club
+    of another match of that round named too ("passe DEVANT le PSG") leaves two: held."""
+    kind = "highlight"
+    reason = hold_reason_of(title)
+    if reason:
+        return Decision("held", None, kind, reason)
+    if published_at is None:
+        return Decision("held", None, kind, "no_upload_time")
+    scan = index.scan(title)
+    if scan.ambiguous:
+        return Decision("held", None, kind, "ambiguous_team")
+    teams = scan.teams | {
+        team
+        for initials, team in _HEADLINE_INITIALS.items()
+        if re.search(rf"(?<!\w){initials}(?!\w)", title)
+    }
+    if not teams:
+        return Decision("held", None, kind, "no_team")
+    season, title_round = _named_season(title), _named_round(title)
+    # No leg is read: "le RETOUR de Pogba" is a comeback.
+    matches = [
+        f
+        for f in fixtures
+        if f.competition_id == LIGUE_1
+        and season in (None, f.season)
+        and f.round == f"Regular Season - {title_round}"
+        and teams & {f.home_team_id, f.away_team_id}
+        and f.kickoff_at <= published_at <= f.kickoff_at + MATCH_SPAN + AFTER_MATCH
+    ]
+    if not matches:
+        return Decision("held", None, kind, "no_match_in_window")
+    if len(matches) > 1:
+        return Decision("held", None, kind, "several_matches")
+    return _by_status(matches[0], kind)
+
+
 def rank(tier: str, kind: str | None) -> int:
-    """Lower is better: domestic highlight, domestic key moments, overseas highlight, ..."""
-    return (0 if tier == "domestic" else 2) + (0 if kind == "highlight" else 1)
+    """Lower is better: highlights before key moments (one goal is not the match), domestic
+    before overseas within each (2026-12-22)."""
+    return (0 if kind == "highlight" else 2) + (0 if tier == "domestic" else 1)
+
+
+def video_tab_shown(status: str, links_enabled: bool) -> bool:
+    """The video tab is drawn, dimmed unless `video_tab_open`, wherever the record tabs are
+    (2026-12-22): live and finished matches; before kickoff there is no tab row."""
+    return links_enabled and status in ("live", "finished")
 
 
 def video_tab_open(status: str, finish_type: str | None, links_enabled: bool) -> bool:

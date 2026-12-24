@@ -7,8 +7,9 @@ import { MISSING } from "@/lib/format/kst";
  * no event, statistic or rating is derived or filled in; missing values read "—".
  */
 
-/** "12′", "45+2′"; "—" when the provider gave no minute. */
-export function minuteText(event: Pick<MatchEvent, "elapsed" | "extra">): string {
+/** "12′", "45+2′"; "PK" for a shootout kick; "—" when the provider gave no minute. */
+export function minuteText(event: Pick<MatchEvent, "elapsed" | "extra"> & { shootout?: boolean }): string {
+  if (event.shootout) return SHOOTOUT;
   if (event.elapsed === null) return MISSING;
   return event.extra ? `${event.elapsed}+${event.extra}′` : `${event.elapsed}′`;
 }
@@ -66,6 +67,10 @@ const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).
  * next line as a whole instead of breaking after the kind (04 4, Figma 52:404).
  */
 export function eventParts(event: MatchEvent): { kind: string | null; people: string | null } {
+  if (event.shootout && event.type === "goal") {
+    const kind = event.detail === "Missed Penalty" ? "승부차기 실축" : "승부차기 성공";
+    return { kind, people: event.player };
+  }
   switch (event.type) {
     case "goal": {
       const kind = GOALS[event.detail ?? ""] ?? "골";
@@ -195,7 +200,9 @@ const STATUS_ROW: Record<string, string> = {
 };
 const PAST_FIRST_HALF = new Set(["HT", "2H", "BT", "ET", "P", "FT", "AET", "PEN"]);
 const EXTRA_TIME = new Set(["ET", "P", "AET", "PEN"]);
-const REGULAR_END: Record<string, number> = { FT: 90, AET: 120, PEN: 120 };
+const REGULAR_END: Record<string, number> = { FT: 90, AET: 120 };
+/** In place of the minute for a shootout: its kicks have none (the provider counts on from 90). */
+export const SHOOTOUT = "PK";
 
 /**
  * Half-time substitutions: the provider files them at 45′ with no stoppage minute, after
@@ -220,18 +227,26 @@ function halfTimeSubstitutions(events: MatchEvent[]): Set<MatchEvent> {
  * no stoppage minutes of a finished period (`periods`/`extra` are empty), so a period end
  * shows its regular minute (45′, 90′); the top row takes the status minute, or the latest
  * event's minute when that is later (e.g. 90+3′).
+ * Shootout kicks come after the match and have no minute. Extra time shows as played ('120′
+ * 연장 종료') only when an event of it is stored: many cups go from 90 minutes straight to the
+ * shootout, and the provider's score and status do not tell them apart.
  */
 export function timelineRows(
-  events: MatchEvent[],
+  all: MatchEvent[],
   info: Pick<MatchInfo, "statusCode"> & { match: Pick<MatchInfo["match"], "elapsed"> },
 ): TimelineRow[] {
   const code = info.statusCode;
   const elapsed = info.match.elapsed;
+  const events = all.filter((event) => !event.shootout);
+  const kicks = all.filter((event) => event.shootout);
   const marks: { after: number; minute: string; label: string }[] = [];
   if (PAST_FIRST_HALF.has(code) || ((code === "SUSP" || code === "INT") && (elapsed ?? 0) > 45)) {
     marks.push({ after: 45, minute: "45′", label: "전반 종료" });
   }
   if (EXTRA_TIME.has(code)) marks.push({ after: 90, minute: "90′", label: "후반 종료" });
+  if ((code === "P" || code === "PEN") && events.some((event) => (event.elapsed ?? 0) > 90)) {
+    marks.push({ after: 120, minute: "120′", label: "연장 종료" });
+  }
   const breakSubs = marks.length ? halfTimeSubstitutions(events) : new Set<MatchEvent>();
   const rows: TimelineRow[] = [];
   let next = 0;
@@ -247,8 +262,11 @@ export function timelineRows(
     rows.push({ kind: "event", event });
   }
   for (const { minute, label } of marks.slice(next)) rows.push({ kind: "period", minute, label });
+  for (const event of kicks) rows.push({ kind: "event", event });
   const label = STATUS_ROW[code];
-  if (label) {
+  if (label && (code === "P" || code === "PEN")) {
+    rows.push({ kind: "period", minute: SHOOTOUT, label });
+  } else if (label) {
     // The API sends `elapsed` for live matches only: a finished match ends at its regular minute.
     const fixed = code === "BT" ? 90 : (elapsed ?? REGULAR_END[code] ?? null);
     let minute = fixed === null ? MISSING : `${fixed}′`;

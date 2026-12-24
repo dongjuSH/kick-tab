@@ -15,6 +15,8 @@ export interface TabItem<T extends string> {
  * blue with a 2px underline, a 1px divider under the row; scrolls sideways when narrow.
  * ARIA tabs pattern: arrow keys / Home / End move and select, only the selected tab is in
  * the Tab order. Panels use `tabPanelId(idBase, value)` and `aria-labelledby`.
+ * `activation="manual"`: the arrow keys only move focus; Enter, Space or a click selects (for a
+ * tab whose panel does something on opening, e.g. loading the YouTube player — 2026-12-22).
  */
 export function Tabs<T extends string>({
   items,
@@ -25,6 +27,7 @@ export function Tabs<T extends string>({
   className,
   fill = false,
   trailing,
+  activation = "auto",
 }: {
   items: readonly TabItem<T>[];
   /** null = nothing selected (e.g. an unsupported value in the URL). */
@@ -38,6 +41,7 @@ export function Tabs<T extends string>({
   fill?: boolean | "mobile";
   /** Small note at the right end of the tab row (e.g. "후반기는 1월부터"). */
   trailing?: ReactNode;
+  activation?: "auto" | "manual";
 }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const enabled = items.flatMap((item, index) => (item.disabled ? [] : [index]));
@@ -57,7 +61,7 @@ export function Tabs<T extends string>({
     if (step === null || last < 0) return;
     event.preventDefault();
     const next = enabled[step];
-    onChange(items[next].value);
+    if (activation === "auto") onChange(items[next].value);
     refs.current[next]?.focus();
   };
 

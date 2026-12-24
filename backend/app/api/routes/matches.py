@@ -39,7 +39,7 @@ from app.seed.competitions import season_label
 from app.services.fixtures import to_summary
 from app.services.head_to_head import ensure_form, ensure_meetings, read_head_to_head
 from app.services.match_detail import BEFORE_KICKOFF, ensure_records, read_records
-from app.services.match_videos import video_tab_open
+from app.services.match_videos import video_tab_open, video_tab_shown
 from app.services.player_season import lineup_team_of, read_player_season
 from app.services.reference import competition_ref, team_detail_lookup
 from app.services.reviews import ReviewSort, create_review, list_reviews, review_open
@@ -77,11 +77,13 @@ def read_match(db: Db, fixture_id: FixtureId) -> MatchInfoResponse:
             status_code=fixture.status_short_raw,
             reviews_available=review_open(fixture),
             head_to_head_available=fixture.status in BEFORE_KICKOFF,
-            # The tab exists only when a video can be shown (Codex N8: no empty tab).
+            # The tab opens only when a video can be shown (Codex N8); otherwise it is dimmed.
             video_available=video_tab_open(
                 fixture.status, fixture.finish_type, settings.video_links_enabled
             )
             and published_video(db, fixture.id) is not None,
+            video_tab_shown=video_tab_shown(fixture.status, settings.video_links_enabled),
+            video_direct_open=settings.video_direct_open,
         ),
         meta=UpdatedMeta(updated_at=fixture.synced_at),
     )

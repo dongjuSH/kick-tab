@@ -303,3 +303,19 @@ def test_hyphenated_surnames_and_long_names_read_as_they_are_are_kept():
     assert keep_rules(item("스토이치코프"), "Stoichkov", "Juan Diego").ko == "스토이치코프"
     assert keep_rules(item("오로비오고이코에체아"), "Orobiogoikoetxea").ko == "오로비오고이코에체아"
     assert keep_rules(item("알폰소페드라사"), "Pedraza") is None
+
+
+def test_the_monthly_round_sends_what_the_budget_allows():
+    from app.sync.name_ko import parts_reserve, within_budget
+
+    def part(kind, start):
+        people = [{"id": start + i, "name": f"Player {i}", "teams": []} for i in range(3)]
+        return kind, people
+
+    parts = [part("player", 0), part("player", 10), part("player", 20)]
+    one, two = parts_reserve(parts[:1]), parts_reserve(parts[:2])
+    assert within_budget(parts, 100.0) == parts
+    assert within_budget(parts, two + 0.001) == parts[:2]
+    assert within_budget(parts, one - 0.001) == []
+    assert within_budget(parts, -1.0) == []
+    assert within_budget([], 1.0) == []

@@ -16,26 +16,30 @@ from app.services.match_videos import rank
 KEEP_FOR = timedelta(days=30)
 
 
+def shown(now: datetime) -> tuple:
+    """Conditions of a video a match page may show (rows joined with their channel)."""
+    fresh = now - KEEP_FOR
+    return (
+        VideoCandidate.state == "linked",
+        VideoCandidate.removed.is_(False),
+        VideoCandidate.privacy == "public",
+        VideoCandidate.plays_in_korea.is_(True),
+        VideoChannel.publish.is_(True),
+        VideoCandidate.checked_at >= fresh,
+        VideoChannel.confirmed_at >= fresh,
+    )
+
+
 def published_video(
     session: Session, fixture_id: int, now: datetime | None = None
 ) -> MatchVideo | None:
     """Best linked video of a publishing channel that is public and plays in Korea: one that
     plays in KickTab first (the tab's purpose; a channel that blocks embedding is link only),
-    then domestic highlights > domestic key moments > overseas, then the earliest upload."""
-    fresh = (now or datetime.now(UTC)) - KEEP_FOR
+    then highlights > key moments, domestic first within each, then the earliest upload."""
     rows = session.execute(
         select(VideoCandidate, VideoChannel)
         .join(VideoChannel, VideoChannel.channel_id == VideoCandidate.channel_id)
-        .where(
-            VideoCandidate.fixture_id == fixture_id,
-            VideoCandidate.state == "linked",
-            VideoCandidate.removed.is_(False),
-            VideoCandidate.privacy == "public",
-            VideoCandidate.plays_in_korea.is_(True),
-            VideoChannel.publish.is_(True),
-            VideoCandidate.checked_at >= fresh,
-            VideoChannel.confirmed_at >= fresh,
-        )
+        .where(VideoCandidate.fixture_id == fixture_id, *shown(now or datetime.now(UTC)))
     ).all()
     if not rows:
         return None

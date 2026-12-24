@@ -710,7 +710,7 @@ def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(
         data = client.get(f"/api/v1/fixtures/{fixture}/detail").json()["data"]["lineups"]["data"]
         return [x["coach"] for x in data]
 
-    # No name and no id: the provider gave no coach, nothing is borrowed (Codex N2).
+    # No name and no id: the lineup before alone does not tell who it was.
     assert coaches(MATCH) == [None, None]
     # A name without an id: the stored name with the same first and last word, accents ignored.
     assert coaches(MATCH + 1) == ["엠 코치", "르네 바그너"]
@@ -750,6 +750,50 @@ def test_a_lineup_without_the_coach_id_borrows_a_nearby_one_or_matches_the_name(
     add_match(session, MATCH + 5, OTHER, SMALL, kickoff=KICKOFF + 120 * day,
               blocks=[lineup(OTHER, 701, coach={"id": 12, "name": "Vitor Matos"})])
     assert coaches(MATCH + 5)[0] == "Vitor Matos"
+
+
+def test_a_lineup_without_a_coach_shows_the_one_around_it(session, client):
+    from app.models.team_detail import TeamCoach
+
+    day = timedelta(days=1)
+    session.execute(delete(FixtureDetail).where(FixtureDetail.fixture_id == MATCH))
+    session.add(FixtureDetail(
+        fixture_id=MATCH, players=[], fetched_at=KICKOFF, fetched_status="finished",
+        lineups=[lineup(BIG, 501, coach={"id": 0, "name": None}), lineup(SMALL, 601)],
+    ))
+    save_confirmed(session, ConfirmedCoach(7, "M. Coach", "엠 코치", "operator"), KICKOFF)
+    session.flush()
+
+    def shown():
+        data = client.get(f"/api/v1/fixtures/{MATCH}/detail").json()["data"]["lineups"]["data"]
+        return [x["coach"] for x in data]
+
+    def around(n, days, coach):
+        add_match(session, MATCH + n, BIG, OTHER, kickoff=KICKOFF + days * day,
+                  blocks=[lineup(BIG, 501, coach=coach)])
+        session.flush()
+
+    # The team page alone, or a lineup too long ago, proves nothing.
+    session.add(TeamCoach(team_id=BIG, coach_id=7, name="M. Coach", synced_at=KICKOFF))
+    around(1, -20, {"id": 7, "name": "M. Coach"})
+    assert shown() == [None, None]
+    # The lineup before and the team page name one person; the other team stays without.
+    around(2, -4, {"id": 7, "name": "M. Coach"})
+    assert shown() == ["엠 코치", None]
+    # A nearer lineup without a coach is passed over.
+    around(3, -2, {"id": 0, "name": None})
+    assert shown() == ["엠 코치", None]
+    # The lineup after decides over the team page: another coach, nobody is shown ...
+    around(4, 10, {"id": 9, "name": "New Coach"})
+    assert shown() == [None, None]
+    # ... as is a nearer one whose other id fits by an initial only (Codex N4) ...
+    around(5, 6, {"id": 70, "name": "Mark Coach"})
+    assert shown() == [None, None]
+    # ... and one naming the same person: shown again.
+    around(6, 3, {"id": 7, "name": "Mark Coach"})
+    assert shown() == ["엠 코치", None]
+    stored = session.get(FixtureDetail, MATCH).lineups[0]["coach"]
+    assert stored == {"id": 0, "name": None}  # the stored record is not changed
 
 
 def test_an_operators_name_committed_meanwhile_is_kept():

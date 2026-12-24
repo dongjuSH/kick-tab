@@ -55,6 +55,7 @@ from app.services.name_ko import (
     AI_THINKING,
     MAX_NAME_CHARS,
     MAX_NAME_WORDS,
+    NAMES_FROM,
     PROMPT_VERSION,
     TIERS,
     AiAnswer,
@@ -66,6 +67,7 @@ from app.services.name_ko import (
     checked_answers,
     checked_team_answers,
     korean_label,
+    last_seen_matches,
     new_players,
     parse_ai_text,
     parse_profile,
@@ -594,11 +596,8 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
                              " round is sent once — use a new number for a new approval")
     if monthly:
         kind = "player"
-        targets = daily_targets(session, datetime.now(UTC))
-        if len(targets) > DAILY_MAX_PLAYERS:
-            raise JobPartialFailure(
-                f"{len(targets)} new players exceed DAILY_MAX_PLAYERS ({DAILY_MAX_PLAYERS}):"
-                " not the daily flow of new players — nothing submitted, check by hand")
+        waiting = daily_targets(session, datetime.now(UTC))
+        targets = waiting[:DAILY_MAX_PLAYERS]
     elif kind == "team":
         targets = [target for target in team_targets(session) if target["id"] in approved]
     else:
@@ -609,14 +608,28 @@ def _submit(ctx: JobContext, client: GeminiBatches) -> None:
         ctx.recorded["approved"] = len(approved)
     parts = [(kind, targets[i : i + AI_BATCH]) for i in range(0, len(targets), AI_BATCH)]
     if monthly:
-        coaches = coach_targets(session)
-        ctx.recorded["coaches"] = len(coaches)
-        if len(coaches) > DAILY_MAX_COACHES:
-            ctx.recorded["coaches_skipped"] = (
-                f"{len(coaches)} coaches exceed DAILY_MAX_COACHES ({DAILY_MAX_COACHES})")
-            coaches = []
-        parts += [("coach", coaches[i : i + AI_BATCH])
-                  for i in range(0, len(coaches), AI_BATCH)]
+        asked = asked_names(session)["coach"]
+        # Stable: the latest shown first within each half.
+        all_coaches = sorted(coach_targets(session), key=lambda c: c["name"] in asked)
+        coaches = all_coaches[:DAILY_MAX_COACHES]
+        # What the month still allows: coaches first (few, and every match page shows two),
+        # then as many players as fit. The rest waits for the next run.
+        left = max_usd - round_spent(session, tier, since)
+        coach_parts = within_budget(
+            [("coach", coaches[i : i + AI_BATCH]) for i in range(0, len(coaches), AI_BATCH)],
+            left)
+        players = within_budget(parts, left - parts_reserve(coach_parts))
+        if (parts or coach_parts) and not (players or coach_parts):
+            raise JobPartialFailure(
+                f"Round {tier}: ${left:.4f} left of ${max_usd:.2f} this month, less than one"
+                f" request: nothing submitted ({len(waiting)} players and {len(all_coaches)}"
+                " coaches wait)")
+        parts = players + coach_parts
+        targets = [p for _, chunk in players for p in chunk]
+        coaches = [c for _, chunk in coach_parts for c in chunk]
+        ctx.recorded.update({"coaches": len(coaches),
+                             "players_waiting": len(waiting) - len(targets),
+                             "coaches_waiting": len(all_coaches) - len(coaches)})
     chunks = [c for _, c in parts]
     kinds = [k for k, _ in parts]
     bounds = [request_bounds(c, k) for k, c in parts]
@@ -912,13 +925,40 @@ DAILY_MATCH_DATES = 400
 # User decision 2026-12-12: AI spends only on new players without a Korean name, at most
 # this much per calendar month (UTC): settled cost, held and open reserves included.
 DAILY_MONTHLY_USD = 2.0
-# More new players than this in one day means old players leaked in: nothing is sent.
+# Players and coaches sent in one day; the others wait for the next run (2026-12-24). Until then
+# a day above the limit sent nothing, and five cup days in a row (316 to 618 new players) left
+# every new name in Latin letters.
 DAILY_MAX_PLAYERS = 300
-
-
-# New coaches a day above this look like a backlog, not the daily flow (2026-12-18: 3 to 68 a
-# week first seen in the last two months): the coaches are left out, the players still go.
 DAILY_MAX_COACHES = 100
+
+
+def asked_names(session) -> dict[str, set]:
+    """What the submitted jobs asked for: {"player": ids, "coach": provider names} (a coach
+    asked by name has only an id local to its request)."""
+    asked: dict[str, set] = {"player": set(), "coach": set()}
+    for requests in session.scalars(select(PlayerNameBatch.requests).where(
+            PlayerNameBatch.state != "abandoned")):
+        for req in requests or []:
+            kind = req.get("kind", "player")
+            if kind == "player":
+                asked["player"].update(req["ids"])
+            elif kind == "coach":
+                asked["coach"].update((req.get("names") or {}).values())
+    return asked
+
+
+def parts_reserve(parts: list[tuple[str, list[dict]]]) -> float:
+    return sum(_usd_up(request_bounds(chunk, kind)[1]) for kind, chunk in parts)
+
+
+def within_budget(
+    parts: list[tuple[str, list[dict]]], left: float
+) -> list[tuple[str, list[dict]]]:
+    """The first requests whose reserves together stay within `left`."""
+    count = 0
+    while count < len(parts) and _usd_up(parts_reserve(parts[: count + 1])) <= left:
+        count += 1
+    return parts[:count]
 
 
 def coach_targets(session) -> list[dict]:
@@ -974,12 +1014,24 @@ def coach_targets(session) -> list[dict]:
 
 def daily_targets(session, now: datetime) -> list[dict]:
     """The monthly round's players: shown, without any `player_names` row (rows to review and
-    'no name' rows included are never sent), whose profile was read within NEW_WINDOW or was
-    stored whole by another job (`new_players`) — the players new to the screens.
+    'no name' rows included are never sent), whose profile was read since the Korean names
+    began (NAMES_FROM) or was stored whole by another job (`new_players`) — the players new to
+    the screens. One never asked before waits as long as it takes (2026-12-24: a player left
+    over for two days used to fall out for good); one asked without an answer is asked again
+    only within NEW_WINDOW, after the others. Players of the latest matches first.
     Read right before the job is written, after the Wikidata step, so a name found there is not
     paid for again."""
-    new = new_players(session, now - NEW_WINDOW)
-    return [p for p in ai_targets(session) if p["id"] in new]
+    asked = asked_names(session)["player"]
+    recent = new_players(session, now - NEW_WINDOW)
+    waiting = new_players(session, NAMES_FROM) - asked
+    targets = [p for p in ai_targets(session) if p["id"] in recent or p["id"] in waiting]
+    seen = last_seen_matches(session, [p["id"] for p in targets])
+
+    def order(player: dict) -> tuple:
+        kickoff = seen.get(player["id"])
+        return player["id"] in asked, -kickoff.timestamp() if kickoff else math.inf, player["id"]
+
+    return sorted(targets, key=order)
 
 
 def _daily_enabled(session, params) -> bool:

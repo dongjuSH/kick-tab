@@ -20,7 +20,7 @@ import os
 import sys
 from collections import Counter
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy import func, select, update
@@ -31,7 +31,13 @@ from app.models.video import VideoCandidate, VideoChannel
 from app.providers.youtube import YouTubeClient, YouTubeError
 from app.seed.video_channels import CHANNELS
 from app.services.youtube_units import DailyUnitsReached, UnitBudget
+from app.sync.runner import waiting_lock
 from app.sync.videos import Outcome, Rematch, apply_rematch, rematch_stored
+
+# Commands that decide or take down videos wait for a running collection or backfill save
+# (Codex N5): a video it is about to store is there when they look.
+LOCK_WAIT = timedelta(minutes=5)
+BUSY = "the videos job is running; try again when it is over"
 
 
 def _channel_id(session, value: str) -> str | None:
@@ -101,7 +107,10 @@ def toggle(column: str, value: str, on: str) -> int:
 
 
 def remove(video_id: str) -> int:
-    with get_sessionmaker()() as session:
+    with waiting_lock("videos", LOCK_WAIT) as free, get_sessionmaker()() as session:
+        if not free:
+            print(BUSY)
+            return 1
         done = session.execute(
             update(VideoCandidate).where(VideoCandidate.video_id == video_id).values(removed=True)
         ).rowcount
@@ -112,6 +121,16 @@ def remove(video_id: str) -> int:
 
 def rematch(apply: str | None, undo: str | None) -> int:
     """Preview changes, apply with a recovery file, or undo the recorded row versions."""
+    if not (apply or undo):
+        return _rematch(None, None)
+    with waiting_lock("videos", LOCK_WAIT) as free:
+        if not free:
+            print(BUSY)
+            return 1
+        return _rematch(apply, undo)
+
+
+def _rematch(apply: str | None, undo: str | None) -> int:
     with get_sessionmaker()() as session:
         if undo:
             saved = json.loads(Path(undo).read_text(encoding="utf-8"))

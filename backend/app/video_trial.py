@@ -61,7 +61,10 @@ def main(argv: list[str] | None = None) -> int:
             except (YouTubeError, DailyUnitsReached) as exc:
                 print(f"{seed.key}: stopped ({exc}), units so far {client.request_count}")
                 return 1
-            ref = ChannelRef(channel.channel_id, seed.tier, frozenset(seed.competition_ids))
+            ref = ChannelRef(
+                channel.channel_id, seed.tier, frozenset(seed.competition_ids),
+                round_headlines=seed.round_headlines,
+            )
             counts: Counter[str] = Counter()
             for state in states.values():
                 decision = matcher.decide(state.title, state.published_at, ref)

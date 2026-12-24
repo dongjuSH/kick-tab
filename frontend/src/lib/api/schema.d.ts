@@ -1936,6 +1936,11 @@ export interface components {
             player: string | null;
             /** Assist */
             assist: string | null;
+            /**
+             * Shootout
+             * @default false
+             */
+            shootout: boolean;
         };
         /** MatchInfo */
         MatchInfo: {
@@ -1957,6 +1962,16 @@ export interface components {
              * @default false
              */
             videoAvailable: boolean;
+            /**
+             * Videotabshown
+             * @default false
+             */
+            videoTabShown: boolean;
+            /**
+             * Videodirectopen
+             * @default false
+             */
+            videoDirectOpen: boolean;
         };
         /** MatchInfoResponse */
         MatchInfoResponse: {

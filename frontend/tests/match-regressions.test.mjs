@@ -372,7 +372,21 @@ test("timeline period rows: status on top, half time and full time on the line (
   assert.deepEqual(kinds([sub(45)], "1H", 45), ["전반 진행 중", "subst 45"]);
   // The API sends no minute for a finished match: the regular end minute.
   assert.deepEqual(show([ev(7), ev(57)], "FT", null), ["90′ 경기 종료", "57", "45′ 전반 종료", "7"]);
-  assert.deepEqual(show([ev(100)], "PEN", null), ["120′ 경기 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
+  // A shootout: no minute of its own; extra time only when an event of it is stored (Codex N6).
+  const kick = (elapsed, detail = "Penalty") => ({ ...ev(elapsed), detail, shootout: true });
+  assert.deepEqual(show([ev(100)], "PEN", null),
+    ["PK 경기 종료", "120′ 연장 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
+  assert.deepEqual(show([ev(20), ev(90, 1), kick(91), kick(92)], "PEN", null),
+    ["PK 경기 종료", "92", "91", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
+  // In a match with extra time the kicks stay above it, whatever minutes they carry.
+  assert.deepEqual(show([kick(91), ev(105), kick(121)], "PEN", null),
+    ["PK 경기 종료", "121", "91", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
+  assert.deepEqual(show([ev(20), kick(120)], "P", 120),
+    ["PK 승부차기 진행 중", "120", "90′ 후반 종료", "45′ 전반 종료", "20"]);
+  const { eventText, minuteText } = loader()("@/features/match/model");
+  assert.equal(eventText(kick(91)), "승부차기 성공 · A");
+  assert.equal(eventText(kick(91, "Missed Penalty")), "승부차기 실축 · A");
+  assert.equal(minuteText(kick(91)), "PK");
   // Unknown or ruling codes: events only.
   assert.deepEqual(show([ev(30)], "AWD", null), ["30"]);
 });
@@ -1164,7 +1178,7 @@ test("record tabs: lineup first when provided, video only when opened, frozen de
       "@tanstack/react-query": { useQuery: () => ({ data: { data: current, meta: { updatedAt: null } }, refetch() {} }) },
       "./queries": { matchRecordsQuery: () => ({}) },
       "./LineupPitch": { LineupsView: () => "LINEUP_VIEW", LineupState: () => "LINEUP_STATE" },
-      "./MatchVideoPanel": { MatchVideoPanel: () => "VIDEO_PANEL" },
+      "./MatchVideoPanel": { MatchVideoPanel: ({ direct }) => (direct ? `VIDEO_PANEL_${direct.picked}` : "VIDEO_PANEL") },
     });
     const { MatchRecords } = load("@/features/match/MatchRecords");
     const draw = (next) => { current = next ?? current; return h.render(MatchRecords, props).html; };
@@ -1173,7 +1187,8 @@ test("record tabs: lineup first when provided, video only when opened, frozen de
   const tabsOf = (html) => [...html.matchAll(/role="tab"[^>]*>([^<]+)</g)].map((m) => m[1]);
   const selected = (html) => html.match(/role="tab" [^>]*aria-selected="true"[^>]*>([^<]+)</)?.[1]
     ?? html.match(/aria-selected="true"[^>]*role="tab"[^>]*>([^<]+)</)?.[1];
-  const base = { info: info("finished"), tab: null, onTab() {} };
+  let resets = 0;
+  const base = { info: info("finished"), tab: null, onTab() {}, onTabReset: () => { resets += 1; } };
 
   // No ?tab=: the lineup when provided, otherwise the timeline.
   assert.equal(selected(render(withLineup, base).draw()), "라인업");
@@ -1192,6 +1207,7 @@ test("record tabs: lineup first when provided, video only when opened, frozen de
   assert.deepEqual(tabsOf(closed), ["라인업", "타임라인", "팀 통계"]);
   assert.equal(selected(closed), "라인업");
   assert.doesNotMatch(closed, /VIDEO_PANEL/);
+  assert.equal(resets, 1); // the address loses ?tab=video (replace), nothing else
   const opened = render(withLineup, { ...base, info: { ...info("finished"), videoAvailable: true }, tab: "video" }).draw();
   assert.deepEqual(tabsOf(opened), ["라인업", "타임라인", "팀 통계", "영상"]);
   assert.equal(selected(opened), "영상");
@@ -1200,6 +1216,61 @@ test("record tabs: lineup first when provided, video only when opened, frozen de
   const abandoned = render(withLineup, { ...base, info: { ...info("abandoned"), videoAvailable: true }, tab: "video" }).draw();
   assert.deepEqual(tabsOf(abandoned), []);
   assert.match(abandoned, /<h2[^>]*>타임라인</);
+
+  // 2026-12-22 (Codex N3): with the switch on, a dimmed video tab where no video can be shown.
+  resets = 0;
+  const shownInfo = (status, more = {}) => ({ ...info(status), videoTabShown: true, videoAvailable: false, ...more });
+  const dimmed = render(withLineup, { ...base, info: shownInfo("finished"), tab: "video" }).draw();
+  assert.deepEqual(tabsOf(dimmed), ["라인업", "타임라인", "팀 통계", "영상"]);
+  assert.match(dimmed, /aria-selected="false"[^>]*aria-disabled="true"[^>]*>영상<|aria-disabled="true"[^>]*>영상</);
+  assert.equal(selected(dimmed), "라인업");
+  assert.doesNotMatch(dimmed, /VIDEO_PANEL/);
+  assert.match(dimmed, />영상: 공개된 공식 영상이 없습니다</);
+  assert.equal(resets, 1);
+  const liveDimmed = render(records, { ...base, info: shownInfo("live") }).draw();
+  assert.match(liveDimmed, /aria-disabled="true"[^>]*>영상</);
+  assert.equal(resets, 1); // no ?tab=video, nothing to drop
+  // All four blocks missing and no video: the "not provided" card, no tab row.
+  const none = { events: { status: "not_provided", data: null }, statistics: { status: "not_provided", data: null },
+    lineups: { status: "not_provided", data: null }, players: { status: "not_provided", data: null } };
+  assert.match(render(none, { ...base, info: shownInfo("finished") }).draw(), /경기 기록 미제공/);
+  // The switch off (videoTabShown false): no tab at all.
+  assert.deepEqual(tabsOf(render(records, { ...base, info: { ...info("finished"), videoTabShown: false } }).draw()), ["라인업", "타임라인", "팀 통계"]);
+
+  // VIDEO_DIRECT_OPEN: by address the panel waits for the play button; the card says what opening
+  // the tab does, with the YouTube terms and privacy policy article 6.
+  const direct = render(withLineup, { ...base, info: shownInfo("finished", { videoAvailable: true, videoDirectOpen: true }), tab: "video" }).draw();
+  assert.equal(selected(direct), "영상");
+  assert.match(direct, /VIDEO_PANEL_false/);
+  assert.match(direct, /YouTube 플레이어를 불러오며, Google이 이용 정보를 직접 수집할 수 있습니다/);
+  assert.match(direct, /href="https:\/\/www\.youtube\.com\/t\/terms"[^>]*>YouTube 서비스 약관</);
+  assert.match(direct, /href="\/privacy#article-6"[^>]*>KickTab 개인정보 처리방침\(제6조\)</);
+  // Before the switch: the consent screen, no notice in the card.
+  assert.doesNotMatch(opened, /직접 수집할 수 있습니다/);
+});
+
+test("record tabs select by arrow keys only in automatic mode (manual for direct video, 2026-12-22)", () => {
+  for (const activation of ["auto", "manual"]) {
+    const chosen = [];
+    const focused = [];
+    const { Tabs } = loader({ ...leaves, react: hooks().react })("@/components/ui/Tabs");
+    const tree = Tabs({ items: [{ value: "a", label: "A" }, { value: "b", label: "B", disabled: true }, { value: "c", label: "C" }],
+      value: "a", onChange: (v) => chosen.push(v), label: "t", idBase: "x", activation });
+    const buttons = [];
+    const walk = (node) => {
+      if (!node || typeof node !== "object") return;
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (node.props?.role === "tab") buttons.push(node);
+      walk(node.props?.children);
+    };
+    walk(tree);
+    buttons.forEach((button, i) => (button.props.ref ?? button.ref)({ focus: () => focused.push(i) }));
+    buttons[0].props.onKeyDown({ key: "ArrowRight", preventDefault() {} });
+    assert.deepEqual(focused, [2]); // the dimmed tab is skipped
+    assert.deepEqual(chosen, activation === "auto" ? ["c"] : []);
+    buttons[2].props.onClick();
+    assert.deepEqual(chosen.at(-1), "c");
+  }
 });
 
 test("pre-kickoff lineup reads follow the server checks (T-40/-30/-20/-10/0, one minute after)", () => {
@@ -1366,6 +1437,52 @@ test("video tab: consent per video and per scope before any YouTube data, no aut
   assert.equal(videoStep({ videoId: "abc_123", scope: "play" }, linkOnly), "link");
   assert.equal(videoStep({ videoId: "x", scope: "play" }, video), "gate-play");
   assert.equal(videoStep(null, null), "empty");
+
+  // VIDEO_DIRECT_OPEN (2026-12-30): no consent screen; the player only for a tab picked here.
+  const directPanel = (data, direct) => {
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": {
+        useQuery: () => ({ data: data && { data, meta: {} }, isPending: !data, refetch() {} }),
+        useQueryClient: () => ({ invalidateQueries() {} }),
+      },
+      "./queries": { matchVideoQuery: () => ({}) },
+    });
+    return h.render(load("@/features/match/MatchVideoPanel").MatchVideoPanel, { fixtureId: 1, direct }).html;
+  };
+  const cue = directPanel({ video }, { picked: false, onOpen() {} });
+  assert.match(cue, /재생 단추를 누르면 YouTube 플레이어를 불러옵니다[\s\S]*>재생</);
+  assert.doesNotMatch(cue, /<iframe|동의하고/);
+  assert.match(cue, />하이라이트<[\s\S]*YouTube · 쿠팡플레이 스포츠 · 한국어/);
+  assert.match(cue, /min-h-\[200px\]/); // the player's own size
+  assert.match(directPanel({ video }, { picked: true, onOpen() {} }), /<iframe[^>]*youtube-nocookie\.com\/embed\/abc_123/);
+  const directLink = directPanel({ video: linkOnly }, { picked: true, onOpen() {} });
+  assert.match(directLink, /이 영상은 여기서 재생할 수 없습니다\./);
+  assert.doesNotMatch(directLink, /<iframe|<img|동의하고/); // no remote images either
+  assert.match(directPanel({ video: null }, { picked: true, onOpen() {} }), /공개된 공식 영상이 없습니다/);
+});
+
+test("a video switched off meanwhile (404) is gone; a 5xx is not (Codex N3)", () => {
+  const panelWith = (error) => {
+    const invalidated = [];
+    const h = hooks();
+    const load = loader({ ...leaves, react: h.react,
+      "@tanstack/react-query": {
+        useQuery: () => ({ data: undefined, isPending: false, isError: true, error: error(ApiError), refetch() {} }),
+        useQueryClient: () => ({ invalidateQueries: (options) => invalidated.push(options) }),
+      },
+      "./queries": { matchVideoQuery: () => ({}) },
+    });
+    const { ApiError } = load("@/lib/api/errors"); // the panel's own module instance
+    const html = h.render(load("@/features/match/MatchVideoPanel").MatchVideoPanel, { fixtureId: 1 }).html;
+    return { html, invalidated };
+  };
+  const gone = panelWith((ApiError) => new ApiError(404, "not_found", "x"));
+  assert.match(gone.html, /공개된 공식 영상이 없습니다/);
+  assert.equal(gone.invalidated.length, 1);
+  const failed = panelWith((ApiError) => new ApiError(503, "unavailable", "x"));
+  assert.match(failed.html, /영상 정보를 불러오지 못했습니다/);
+  assert.equal(failed.invalidated.length, 0);
 });
 
 test("video tab survives a records failure; video reads refresh within a minute (Codex N7·N8)", () => {
@@ -1382,14 +1499,18 @@ test("video tab survives a records failure; video reads refresh within a minute 
     return h.render(MatchRecords, props).html;
   };
   const opened = { ...info("finished"), videoAvailable: true };
-  const video = render({ info: opened, infoUpdatedAt: 1, tab: "video", onTab() {} });
+  const props = { infoUpdatedAt: 1, onTab() {}, onTabReset() {} };
+  const video = render({ ...props, info: opened, tab: "video" });
   assert.match(video, /VIDEO_PANEL/);
   assert.match(video, /role="tab"[^>]*>영상</);
-  const timeline = render({ info: opened, infoUpdatedAt: 1, tab: null, onTab() {} });
+  const timeline = render({ ...props, info: opened, tab: null });
   assert.match(timeline, /경기 기록을 불러오지 못했습니다/);
   assert.doesNotMatch(timeline, /VIDEO_PANEL/);
-  const noVideo = render({ info: info("finished"), infoUpdatedAt: 1, tab: "video", onTab() {} });
+  const noVideo = render({ ...props, info: info("finished"), tab: "video" });
   assert.doesNotMatch(noVideo, /role="tab"/);
+  // A dimmed video tab never opens its panel by address in the failure branch either.
+  const dimmed = render({ ...props, info: { ...info("finished"), videoTabShown: true }, tab: "video" });
+  assert.doesNotMatch(dimmed, /VIDEO_PANEL/);
 
   const { matchVideoQuery } = loader()("@/features/match/queries");
   const options = matchVideoQuery(1);

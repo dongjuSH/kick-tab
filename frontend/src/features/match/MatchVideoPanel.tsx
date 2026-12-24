@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { Button, buttonClass } from "@/components/ui/Button";
 import { DataState } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { isApiError } from "@/lib/api/errors";
 import { queryKeys } from "@/lib/api/query-keys";
 import type { MatchVideo } from "@/lib/api/types";
 import { matchVideoQuery } from "./queries";
@@ -44,7 +45,11 @@ const GOOGLE_PRIVACY_CONTACT = "https://support.google.com/policies?p=privpol_pr
 /** What the visitor agreed to, for one video id: showing its YouTube data and link ("link"),
  * or that plus loading the player ("play"). Never stored. */
 export type VideoConsent = { videoId: string; scope: "link" | "play" } | null;
-export type VideoStep = "empty" | "gate-play" | "gate-link" | "player" | "link";
+export type VideoStep = "empty" | "gate-play" | "gate-link" | "player" | "link" | "cue";
+
+/** VIDEO_DIRECT_OPEN (from 2026-12-30): `picked` = the visitor chose the video tab on this page
+ * (click, Enter or Space); not when it opened from the address, a reload or a return. */
+export type DirectOpen = { picked: boolean; onOpen: () => void };
 
 /**
  * Which screen a video gets (Codex R1·S1): consent belongs to one video id and one scope. A
@@ -56,6 +61,18 @@ export function videoStep(consent: VideoConsent, video: MatchVideo | null): Vide
   const agreed = consent?.videoId === video.videoId ? consent.scope : null;
   if (video.playable) return agreed === "play" ? "player" : "gate-play";
   return agreed ? "link" : "gate-link";
+}
+
+/**
+ * Without consent buttons (privacy policy 2026-12-30, docs/youtube-video-drafts.md 6.5 N1):
+ * opening the tab is the consent the records card announces, so the player loads only when the
+ * visitor chose the tab; arriving on it by address shows a play button in the player's place
+ * first ("cue"). A link-only video loads nothing from YouTube either way.
+ */
+export function directStep(direct: DirectOpen, video: MatchVideo | null): VideoStep {
+  if (!video) return "empty";
+  if (!video.playable) return "link";
+  return direct.picked ? "player" : "cue";
 }
 
 /**
@@ -194,13 +211,15 @@ function Player({ video, onBlocked }: { video: MatchVideo; onBlocked: (why: Play
  * video may not be embedded, its official page on YouTube; or "no official video". The tab only
  * exists for a normal finish while the video switch is on (`info.videoAvailable`).
  */
-export function MatchVideoPanel({ fixtureId }: { fixtureId: number }) {
+export function MatchVideoPanel({ fixtureId, direct = null }: { fixtureId: number; direct?: DirectOpen | null }) {
   const query = useQuery(matchVideoQuery(fixtureId));
   const [consent, setConsent] = useState<VideoConsent>(null);
   // Video whose player said it may not play here, and why: the channel blocks other sites (its
   // YouTube link instead) or it was removed / made private (nothing to link to).
   const [blocked, setBlocked] = useState<{ videoId: string; why: PlayerBlock } | null>(null);
-  const video = query.data?.data.video;
+  // Gone also when the video switch was turned off meanwhile (404); a 5xx is not "gone" (N3).
+  const switchedOff = isApiError(query.error) && query.error.status === 404;
+  const video = switchedOff ? null : query.data?.data.video;
   const queryClient = useQueryClient();
   // Gone since the page loaded: earlier consent ends, so a video coming back asks again (S1).
   // Adjusted while rendering (React's pattern for state that follows new data).
@@ -213,7 +232,7 @@ export function MatchVideoPanel({ fixtureId }: { fixtureId: number }) {
       void queryClient.invalidateQueries({ queryKey: queryKeys.matches.info(fixtureId), exact: true });
     }
   }, [video, queryClient, fixtureId]);
-  if (!query.data || video === undefined) {
+  if (video === undefined) {
     return (
       <DataState
         status={query.isPending ? "loading" : "error"}
@@ -224,7 +243,7 @@ export function MatchVideoPanel({ fixtureId }: { fixtureId: number }) {
       />
     );
   }
-  const step = videoStep(consent, video);
+  const step = direct ? directStep(direct, video) : videoStep(consent, video);
   if (step === "empty" || !video) {
     return (
       <p className="rounded-control bg-subtle p-4 text-body text-fg-secondary">공개된 공식 영상이 없습니다</p>
@@ -249,6 +268,20 @@ export function MatchVideoPanel({ fixtureId }: { fixtureId: number }) {
       <p className="rounded-control bg-subtle p-4 text-body text-fg-secondary">
         이 영상은 삭제되었거나 비공개로 바뀌어 볼 수 없습니다
       </p>
+    );
+  }
+  if (step === "cue") {
+    return (
+      <div className="flex flex-col items-start gap-4">
+        <div className={`${BOX} flex flex-col items-center justify-center gap-2.5 p-4`}>
+          <p className="text-center text-label font-medium break-keep text-white">
+            재생 단추를 누르면 YouTube 플레이어를 불러옵니다
+          </p>
+          <Button onClick={direct?.onOpen}>재생</Button>
+        </div>
+        <Source video={video} />
+        {youtubeLink}
+      </div>
     );
   }
   if (step === "link" || why === "owner") {
