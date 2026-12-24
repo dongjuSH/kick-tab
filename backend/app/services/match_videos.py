@@ -31,6 +31,7 @@ it (Codex 교차 검증 조정안: automatic publication only for certain matche
   whose order can be read), so it rules out the return match of a match A played at home.
   Ligue 1's own 2025-26 titles ("Lens CARTONNE à Lyon | 34ème journée - Ligue 1") name a round
   and one or both teams: linked when just one match of that round fits (`_decide_headline`).
+- 2026-12-24 (re-read of the cups): a score marked "dcr" / "AP" may hold the shoot-out too.
 
 The match data is what we already store, so linking keeps working without API-Football.
 Held videos are kept only to improve these rules (no operator work list).
@@ -80,6 +81,50 @@ EXTRA_ALIASES: Mapping[int, tuple[str, ...]] = {
     111: ("Havre AC",),  # Le Havre ("HAVRE AC - ANGERS SCO")
     563: ("베르셰바",),  # Hapoel Beer Sheva
     575: ("아테네",),  # AEK Athens (Panathinaikos is never called by the city)
+    # 2026-12-24 re-read of both seasons: each name checked against the match the held video
+    # shows. "디나모" is not here: five stored clubs share it.
+    41: ("사우스햄튼",),  # Southampton
+    43: ("카디프",),  # Cardiff
+    54: ("버밍엄",),  # Birmingham
+    60: ("WBA",),  # West Brom
+    61: ("위건",),  # Wigan
+    71: ("노리치",),  # Norwich
+    75: ("스토크",),  # Stoke City
+    76: ("스완지",),  # Swansea
+    1335: ("찰턴",),  # Charlton
+    1336: ("플릿우드",),  # Fleetwood Town
+    1338: ("옥스퍼드",),  # Oxford United
+    1343: ("브래드포드",),  # Bradford
+    1352: ("슈루즈베리",),  # Shrewsbury
+    1354: ("동커스터",),  # Doncaster
+    1357: ("플리머스",),  # Plymouth
+    1364: ("엑서터",),  # Exeter City
+    1365: ("그림스비",),  # Grimsby
+    1370: ("케임브리지",),  # Cambridge United
+    1844: ("솔퍼드",),  # Salford City
+    37: ("허더즈필드",),  # Huddersfield
+    747: ("반슬리",),  # Barnsley
+    159: ("헤르타",),  # Hertha BSC
+    183: ("드레스덴",),  # Dynamo Dresden
+    785: ("카를스루어",),  # Karlsruher SC
+    1319: ("비스바덴",),  # SV Wehen Wiesbaden
+    1621: ("에센",),  # Rot-Weiss Essen
+    527: ("Entella",),  # Virtus Entella
+    1584: ("Vicenza",),  # Vicenza Virtus
+    9539: ("Cerignola",),  # Audace Cerignola
+    9381: ("발레아레스",),  # Atletico Baleares
+    541: ("R.마드리드",),  # Real Madrid
+    217: ("브라가",),  # SC Braga
+    347: ("포즈난",),  # Lech Poznan
+    400: ("코펜하겐",),  # FC Copenhagen
+    556: ("카라박",),  # Qarabag
+    588: ("즈린스키",),  # Zrinjski
+    598: ("즈베즈다",),  # Crvena Zvezda
+    632: ("크라이오바",),  # Universitatea Craiova
+    664: ("카이라트",),  # Kairat Almaty
+    728: ("바예카노",),  # Rayo Vallecano
+    1393: ("위니옹",),  # Union St. Gilloise
+    2250: ("올로모우츠",),  # Sigma Olomouc
 }
 
 _FLAGS = re.IGNORECASE
@@ -205,7 +250,7 @@ UNCLEAR_CUP = re.compile(
 # a year, not "Swiss Super Cup" or "Super Cup Austria" (Codex N19).
 _PLAIN_SUPER_CUP = re.compile(
     r"(?:(?<=^)|(?<=[|:,(\[–—-])|(?<=[|:,(\[–—-] )|(?<=\bthe )|(?<=\bgerman ))super ?cup\b"
-    r"(?=\s*(?:20\d\d(?:/\d\d)?\s*)?(?:$|[|:,)\]!?–—-]|final\b|highlights?\b))",
+    r"(?=\s*(?:(?:20)?\d\d(?:/\d\d)?\s*)?(?:$|[|:,)\]!?–—-]|final\b|highlights?\b))",
     _FLAGS,
 )
 _SUPER_CUP = re.compile(r"\bsuper ?cup\b", _FLAGS)
@@ -314,6 +359,12 @@ _PENS_SCORE = re.compile(
     r"(?:pk\b|pso\b|pens?\b|penalties|승부차기)",
     _FLAGS,
 )
+# Serie A's own channel adds the shoot-out to the score: "NAPOLI-COMO 7-8 dcr" / "7-8 (AP)" is
+# 1-1 and 6-7 on penalties ("dopo i calci di rigore", "after penalties"). Read right after the
+# score only.
+_WITH_PENS_AFTER = re.compile(r"\s*\(?(?:d\.?c\.?r|ap)\b", _FLAGS)
+# "dcr" says there was a shoot-out; "AP" is also extra time in French ("après prolongation").
+_DCR = re.compile(r"\d\s*\(?d\.?c\.?r\b", _FLAGS)
 # A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
 _RESERVE_EN = re.compile(r"\s*(?:b|ii)(?![0-9a-z])")
 # After a Korean name, read in the text with its spaces ("레알 B", "레알B vs ..." but not
@@ -515,7 +566,7 @@ def _says_shootout(text: str, fixture: FixtureRef) -> bool:
     """The title says a shoot-out decided the match. "PK 2-1" may be a penalty goal and the
     match score, so a score equal to the match's own proves nothing (Codex N20)."""
     text = _NO_SHOOTOUT.sub(" ", text)
-    if _SHOOTOUT.search(text) or _ON_PENALTIES.search(text):
+    if _SHOOTOUT.search(text) or _ON_PENALTIES.search(text) or _DCR.search(text):
         return True
     own = (fixture.goals_home, fixture.goals_away)
     return any(score not in (own, own[::-1]) for score in _pens_scores(text))
@@ -696,13 +747,21 @@ def _score_disagrees(text: str, fixture: FixtureRef, first: int | None = None) -
     score = _named_score(text)
     if score is None or fixture.goals_home is None or fixture.goals_away is None:
         return False
-    home_first = (fixture.goals_home, fixture.goals_away)
-    away_first = (fixture.goals_away, fixture.goals_home)
+    results = {(fixture.goals_home, fixture.goals_away)}
+    if (
+        fixture.finish_type == "pen"
+        and fixture.pens_home is not None
+        and fixture.pens_away is not None
+        and all(_WITH_PENS_AFTER.match(text, m.end()) for m in _scores(text))
+    ):
+        results.add(
+            (fixture.goals_home + fixture.pens_home, fixture.goals_away + fixture.pens_away)
+        )
     if first == fixture.home_team_id:
-        return score != home_first
+        return score not in results
     if first == fixture.away_team_id:
-        return score != away_first
-    return score not in (home_first, away_first)
+        return score[::-1] not in results
+    return score not in results and score[::-1] not in results
 
 
 def _clues_disagree(
@@ -801,7 +860,9 @@ def decide(
         order = index.scan(_PENS_SCORE.sub(" ", title)).first
         if order is None and not _WINNER_NAMED.search(title):
             order = scan.home
-        if fixture.finish_type == "pen" and _pens_disagree(title, fixture, order):
+        if fixture.finish_type == "pen" and (
+            _pens_disagree(title, fixture, order) or _score_disagrees(title, fixture, order)
+        ):
             return Decision("held", None, kind, "score_mismatch")
     # Every other match this video could show — another competition's meeting in the window,
     # an earlier meeting (leg, replay, league + cup) — must be ruled out by the title.

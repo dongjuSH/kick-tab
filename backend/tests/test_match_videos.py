@@ -1647,6 +1647,9 @@ def test_one_match_stored_twice_is_not_two_legs():
         ("Supercup", 1),
         ("Supercup 2026", 1),
         ("Super Cup Final", 1),
+        ("Supercup 25", 1),
+        ("Supercup 25/26", 1),
+        ("Supercup 25 Austria", "unclear_cup"),
         ("Bayern win the Supercup!", 1),
         ("Swiss Super Cup", "unclear_cup"),
         ("Super Cup Austria", "unclear_cup"),
@@ -1711,3 +1714,38 @@ def test_a_cancelled_match_is_no_leg():
     legs = [italy(1, 137, KICKOFF - WEEK, "Semi-finals", home=LAZIO), second]
     void = italy(3, 137, KICKOFF - 2 * WEEK, "Semi-finals", None, LAZIO, status="cancelled")
     assert judged(title, [*legs, void]) == 2
+
+
+# --- 2026-12-24, held titles of the cups read again ------------------------------------------
+
+
+def test_serie_a_adds_the_shootout_to_a_score_marked_dcr_or_ap():
+    pens = italy(1, 137, round_="Round of 16", finish="pen", pens_home=3, pens_away=1)  # 1-2
+    end = "| HIGHLIGHTS | Coppa Italia"
+    for mark in ("dcr", "DCR", "AP", "(AP)", "(dcr)", "d.c.r."):
+        assert judged(f"INTER-LAZIO 4-3 {mark} {end}", [pens]) == 1
+    assert judged(f"INTER-LAZIO 1-2 (AP) {end}", [pens]) == 1  # the score without them
+    assert judged(f"INTER-LAZIO 4-3 {end}", [pens]) == "score_mismatch"  # not marked
+    assert judged(f"INTER-LAZIO 5-3 dcr {end}", [pens]) == "score_mismatch"
+    assert judged(f"INTER-LAZIO 3-4 dcr {end}", [pens]) == "score_mismatch"  # turned round
+    assert judged(f"INTER 4-3 LAZIO dcr {end}", [pens]) == "score_mismatch"  # not beside it
+    normal = italy(2, 137, round_="Round of 16")
+    assert judged(f"INTER-LAZIO 4-3 AP {end}", [normal]) == "score_mismatch"
+    assert judged(f"INTER-LAZIO 1-2 dcr {end}", [normal]) == "no_shootout"
+    assert judged(f"INTER-LAZIO 1-2 AP {end}", [normal]) == 2
+
+
+def test_extra_aliases_are_never_shared():
+    from app.services.match_videos import EXTRA_ALIASES, fold
+
+    names = [fold(name) for group in EXTRA_ALIASES.values() for name in group]
+    assert len(names) == len(set(names))
+
+
+def test_a_player_name_holding_a_club_name_does_not_hold_the_match():
+    # "그리즈만" also reads 리즈 (Leeds).
+    index = TeamIndex([("발레아레스", 9381), ("AT.마드리드", 530), ("리즈", 63)])
+    cup = italy(1, 143, round_="Round of 32", home=9381, away_team_id=530)
+    spain = ChannelRef("UCcoupang", "domestic", frozenset({143}))
+    title = "[코파 델 레이] 발레아레스 vs AT.마드리드 앙투안 그리즈만 주요장면"
+    assert decide(title, AFTER, spain, [cup], index).fixture_id == 1
