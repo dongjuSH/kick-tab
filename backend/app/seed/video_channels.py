@@ -29,17 +29,28 @@ class ChannelSeed:
     # as KickTab (youtube-nocookie, Referer origin): LaLiga 12/12 and Ligue 1 12/12 videos
     # blocked (player error 150), UEFA 9/10; the other five 0 of 2-6.
     embed: bool = True
+    # Titles made of a headline and the round, read by their own rule (`_ROUND_HEADLINE`).
+    round_headlines: bool = False
 
+
+# Cups (2026-12-24): until then only the leagues and UEFA cups were listed and every cup video was
+# held (the Italian super cup of 2026-12-22). A cup's video links only when its title names the
+# cup (`UNNAMED_COMPETITIONS`), so a cup is listed once the broadcaster shows it: the title is
+# the proof that the channel posted it.
+_COUPANG = (39, 140, 78, 61, 45, 48, 528, 143, 556, 81, 529, 66, 526)
+_SPOTV = (2, 3, 848, 135, 531, 137, 547)
 
 CHANNELS: tuple[ChannelSeed, ...] = (
-    ChannelSeed("coupangplay", "@coupangplaysports", "domestic", "ko", (39, 140, 78, 61)),
-    ChannelSeed("spotv", "@SPOTV", "domestic", "ko", (2, 3, 848, 135)),
+    ChannelSeed("coupangplay", "@coupangplaysports", "domestic", "ko", _COUPANG),
+    ChannelSeed("spotv", "@SPOTV", "domestic", "ko", _SPOTV),
     ChannelSeed("premierleague", "@premierleague", "overseas", "en", (39,)),
     ChannelSeed("laliga", "@LaLiga", "overseas", "es", (140,), embed=False),
-    ChannelSeed("bundesliga", "@bundesliga", "overseas", "en", (78,)),
-    ChannelSeed("seriea", "@SerieA", "overseas", "en", (135,)),
-    ChannelSeed("ligue1", "@Ligue1", "overseas", "fr", (61,), embed=False),
-    ChannelSeed("uefa", "@UEFA", "overseas", "en", (2, 3, 848), embed=False),
+    ChannelSeed("bundesliga", "@bundesliga", "overseas", "en", (78, 529)),
+    ChannelSeed("seriea", "@SerieA", "overseas", "en", (135, 137, 547)),
+    ChannelSeed(
+        "ligue1", "@Ligue1", "overseas", "fr", (61, 526), embed=False, round_headlines=True
+    ),
+    ChannelSeed("uefa", "@UEFA", "overseas", "en", (2, 3, 848, 531), embed=False),
 )
 
 # What a broadcaster showed in each season, by handle: a match is judged by its own season, so
@@ -49,11 +60,12 @@ CHANNELS: tuple[ChannelSeed, ...] = (
 # channel, uses the stored channel's `competition_ids`.
 SEASON_COMPETITIONS: dict[str, dict[int, frozenset[int]]] = {
     "@coupangplaysports": {
-        2025: frozenset((39, 140, 78, 61)),
-        2026: frozenset((39, 140, 78, 61)),
+        2025: frozenset(_COUPANG),
+        2026: frozenset(_COUPANG),
     },
     "@SPOTV": {
-        2025: frozenset((2, 3, 848, 135)),
-        2026: frozenset((2, 3, 848, 135)),
+        2025: frozenset(_SPOTV),
+        2026: frozenset(_SPOTV),
     },
 }
+ROUND_HEADLINE_HANDLES = frozenset(c.handle for c in CHANNELS if c.round_headlines)

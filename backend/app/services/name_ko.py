@@ -461,6 +461,28 @@ def ai_targets(session: Session) -> list[dict[str, Any]]:
     ]
 
 
+def last_seen_matches(session: Session, ids: Iterable[int]) -> dict[int, datetime]:
+    """player id -> kickoff of the latest match whose page names the player (lineup or
+    timeline), for the players that have one."""
+    return {row[0]: row[1] for row in session.execute(text("""
+        SELECT s.id, max(f.kickoff_at) FROM (
+            SELECT d.fixture_id, (e.value->'player'->>'id')::int AS id
+            FROM fixture_details d
+            CROSS JOIN LATERAL jsonb_array_elements(
+                CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END) t
+            CROSS JOIN LATERAL jsonb_array_elements(coalesce(t.value->'startXI', '[]'::jsonb)
+                || coalesce(t.value->'substitutes', '[]'::jsonb)) e
+            WHERE e.value->'player'->>'id' ~ '^[0-9]+$'
+            UNION ALL SELECT fixture_id, player_id FROM fixture_events
+            UNION ALL SELECT fixture_id, assist_id FROM fixture_events
+        ) s
+        JOIN fixtures f ON f.id = s.fixture_id
+        JOIN competitions c ON c.id = f.competition_id AND c.active
+        WHERE s.id = ANY(:ids) AND f.kickoff_at IS NOT NULL
+        GROUP BY s.id
+    """), {"ids": list(ids)})}
+
+
 def add_missing_players(session: Session, now: datetime, only: set[int]) -> int:
     """A `players` row, from the name a screen shows, for each shown player of `only` without
     one (seen only in a lineup, a timeline or a transfer list), so a Korean name can be stored

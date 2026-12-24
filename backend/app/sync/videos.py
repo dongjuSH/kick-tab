@@ -50,7 +50,7 @@ from app.providers.youtube import (
     YouTubePageTokenInvalid,
     YouTubeStopped,
 )
-from app.seed.video_channels import SEASON_COMPETITIONS
+from app.seed.video_channels import ROUND_HEADLINE_HANDLES, SEASON_COMPETITIONS
 from app.services.match_videos import (
     AFTER_MATCH,
     EXTRA_ALIASES,
@@ -175,6 +175,7 @@ def channel_ref(channel: VideoChannel) -> ChannelRef:
         channel.tier,
         frozenset(channel.competition_ids),
         SEASON_COMPETITIONS.get(channel.handle or "", {}),
+        round_headlines=(channel.handle or "") in ROUND_HEADLINE_HANDLES,
     )
 
 

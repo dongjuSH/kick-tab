@@ -30,6 +30,12 @@ from app.services.provider_corrections import goal_not_scored
 NOT_STARTED = ("scheduled", "postponed", "cancelled")
 
 
+def in_shootout(event: FixtureEvent) -> bool:
+    """A kick of a penalty shootout. The provider files it as a goal event, with minutes that
+    count on from the last one played (91, 92, ... also after a match without extra time)."""
+    return "shootout" in (event.comments or "").casefold()
+
+
 def provider_id(value: Any) -> int | None:
     """A usable provider id: lineups give 0 for a player or coach the provider does not know."""
     return value if type(value) is int and value > 0 else None
@@ -48,7 +54,7 @@ def is_goal(event: FixtureEvent) -> bool:
     return (
         event.type.casefold() == "goal"
         and event.detail != "Missed Penalty"
-        and "shootout" not in (event.comments or "").casefold()
+        and not in_shootout(event)
     )
 
 

@@ -724,11 +724,12 @@ def test_a_replay_needs_a_clue_the_first_meeting_does_not_share():
     named = "[FA컵] 맨유 vs 코번트리 하이라이트"
     assert decide(named, late, cup_only, both, INDEX).hold_reason == "needs_clue"
     # The first match's result in the title's order: the replay (home 1-2) does not fit it.
-    assert decide("맨유 2-1 코번트리 하이라이트", late, cup_only, both, INDEX).hold_reason in (
-        "score_mismatch",
-    )
+    assert decide(
+        "[FA컵] 맨유 2-1 코번트리 하이라이트", late, cup_only, both, INDEX
+    ).hold_reason == "score_mismatch"
     # The replay's own result in the title's order rules the first match out.
-    assert decide("맨유 1-2 코번트리 하이라이트", late, cup_only, both, INDEX).fixture_id == 5
+    own = "[FA컵] 맨유 1-2 코번트리 하이라이트"
+    assert decide(own, late, cup_only, both, INDEX).fixture_id == 5
     # Names in two scripts: the order is unknown and a reversed result proves nothing.
     mixed = "맨유 vs Coventry 2-1 하이라이트"
     assert decide(mixed, late, cup_only, both, INDEX).state == "held"
@@ -1463,7 +1464,7 @@ def test_ligue_1_headlines_are_matched_by_round_and_club():
             ("Tottenham", 47),
         ]
     )
-    ligue_1 = ChannelRef("UCligue1", "overseas", frozenset({61}))
+    ligue_1 = ChannelRef("UCligue1", "overseas", frozenset({61, 526}), round_headlines=True)
     played = [
         fixture(id=1, competition=61, home=lyon, away=lens),
         fixture(id=2, competition=61, home=psg, away=monaco),
@@ -1497,3 +1498,78 @@ def test_ligue_1_headlines_are_matched_by_round_and_club():
     # The title alone (before the upload time is asked for) is not passed over as no highlight.
     title = f"Lens CARTONNE à Lyon {end}"
     assert decide(title, None, ligue_1, (), TeamIndex([])).hold_reason == "no_upload_time"
+
+
+# --- Cups (Codex 2026-12-24 N1~N3) -----------------------------------------------------------
+
+
+ROMA, LAZIO = 497, 487
+ITALY = TeamIndex([("Inter", INTER), ("Lazio", LAZIO), ("라치오", LAZIO), ("인테르", INTER)])
+SERIE_A = ChannelRef("UCseriea", "overseas", frozenset({135, 137, 547}))
+
+
+def italy(id, competition, kickoff=KICKOFF, round_="Final", finish="normal", home=INTER):
+    from dataclasses import replace
+
+    away = LAZIO if home == INTER else INTER
+    match = fixture(id=id, competition=competition, kickoff=kickoff, finish=finish,
+                    home=home, away=away, goals=(1, 2))
+    return replace(match, round=round_)
+
+
+def judged(title, matches, published=AFTER, channel=SERIE_A):
+    decision = decide(title, published, channel, matches, ITALY)
+    return decision.fixture_id or decision.hold_reason
+
+
+def test_a_cup_match_takes_only_a_title_that_names_its_cup():
+    final = italy(1, 547)
+    assert judged("Inter 1-2 Lazio | EA SPORTS FC SUPERCUP | Highlights", [final]) == 1
+    assert judged("인테르 vs 라치오 수페르코파 이탈리아나 하이라이트", [final]) == 1
+    assert judged("Inter vs Lazio | Highlights", [final]) == "cup_not_named"
+    # "Supercoppa Italiana" is not "Coppa Italia", nor the other way round.
+    both = [final, italy(2, 137, KICKOFF - timedelta(days=20))]
+    assert judged("Inter vs Lazio | Supercoppa Italiana | Highlights", both) == 1
+    assert judged("Inter vs Lazio | Coppa Italia | Highlights", [final]) == "competition_mismatch"
+    # Beside a cup match an unnamed title does not fall to the league match.
+    league = italy(3, 135, KICKOFF - timedelta(hours=40), "Regular Season - 15")
+    assert judged("Inter vs Lazio | Highlights", [final, league]) == "several_matches"
+
+
+def test_a_later_league_match_does_not_make_an_old_cup_mention_timely():
+    cup = italy(1, 137, round_="Round of 16")
+    league = italy(2, 135, KICKOFF + timedelta(hours=60), "Regular Season - 16")
+    title = "Coppa Italia Inter and Lazio Highlights"
+    late = KICKOFF + timedelta(hours=70)
+    assert judged(title, [cup], late) == "late_mention"
+    assert judged(title, [cup, league], late) == "late_mention"
+    assert judged(title, [cup]) == 1
+
+
+def test_a_shootout_video_needs_a_match_decided_by_one():
+    title = "FULL Unedited Penalty Shootout | Inter vs Lazio | Coppa Italia"
+    assert judged(title, [italy(1, 137, round_="Round of 16")]) == "no_shootout"
+    assert judged(title, [italy(1, 137, round_="Round of 16", finish="pen")]) == 1
+
+
+def test_the_semi_finals_of_three_cups_have_two_legs():
+    first = italy(1, 137, KICKOFF - timedelta(days=49), "Semi-finals")
+    second = italy(2, 137, round_="Semi-finals", home=LAZIO)
+    title = "Lazio vs Inter | Coppa Italia | Semi-final 2nd leg Highlights"
+    assert judged(title, [first, second]) == 2
+    assert judged(title.replace("2nd", "1st"), [first, second]) == "leg_mismatch"
+    # One of the two stored, or another round: the leg stays unknown.
+    assert judged(title, [second]) == "leg_unknown"
+    assert judged(title, [italy(3, 137, round_="Quarter-finals", home=LAZIO)]) == "leg_unknown"
+
+
+def test_every_listed_cup_can_be_named():
+    from app.seed.video_channels import CHANNELS, SEASON_COMPETITIONS
+    from app.services.match_videos import COMPETITION_WORDS
+
+    listed = {c for seed in CHANNELS for c in seed.competition_ids}
+    assert listed <= set(COMPETITION_WORDS)
+    # A season's list may not miss what the channel's own list holds.
+    for seed in CHANNELS:
+        for ids in SEASON_COMPETITIONS.get(seed.handle, {}).values():
+            assert ids == set(seed.competition_ids)

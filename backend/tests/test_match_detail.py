@@ -1,7 +1,7 @@
 """Chat 04 match detail rules without a database: parsing, block states, fetch timing,
 head-to-head/form filtering and widening."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from types import SimpleNamespace
 
 import httpx
@@ -256,3 +256,39 @@ def test_provider_names_keep_english_with_html_entities_decoded():
         {"player": {"id": 1, "name": "N. O&apos;Reilly", "photo": None},
          "statistics": [{"games": {"rating": "7.0", "minutes": 90}}]}]}])
     assert ratings[0].name == "N. O'Reilly"
+
+
+def test_an_absent_coach_needs_two_sides_naming_one_person():
+    from app.services.match_detail import NamedCoach, absent_coach
+
+    rose, marco = NamedCoach(1, "M. Rose"), NamedCoach(2, "Marco Rose")
+    other, no_id = NamedCoach(3, "Other Coach"), NamedCoach(None, "Marco Rose")
+    assert absent_coach(rose, rose, None) == rose
+    # Two ids: one person by the full name only, an initial may be anybody's (Codex N4).
+    full = NamedCoach(1, "Marco Rose")
+    assert absent_coach(full, marco, other) == full  # after beats page
+    assert absent_coach(full, None, marco) == full
+    assert absent_coach(rose, marco, None) is None
+    assert absent_coach(rose, None, marco) is None
+    assert absent_coach(rose, no_id, None) == rose
+    assert absent_coach(no_id, marco, None) == no_id
+    assert absent_coach(rose, other, rose) is None  # changed: the match may be either's
+    assert absent_coach(rose, None, other) is None
+    assert absent_coach(rose, None, None) is None  # one side alone
+    assert absent_coach(None, rose, rose) is None
+
+
+def test_the_team_page_speaks_only_for_the_matches_it_covers():
+    from app.models.team_detail import TeamCoach
+    from app.services.match_detail import _page_covers
+
+    kickoff = datetime(2026, 12, 22, 19, 0, tzinfo=UTC)
+
+    def page(synced_days, since=None):
+        return TeamCoach(team_id=1, coach_id=7, name="M. Coach", since=since,
+                         synced_at=kickoff + timedelta(days=synced_days))
+
+    assert _page_covers(page(1), kickoff) and _page_covers(page(-1), kickoff)  # live: read before
+    assert not _page_covers(page(-3), kickoff)
+    assert _page_covers(page(1, date(2026, 12, 22)), kickoff)
+    assert not _page_covers(page(1, date(2026, 12, 23)), kickoff)

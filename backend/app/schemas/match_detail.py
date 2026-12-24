@@ -64,6 +64,8 @@ class MatchEvent(ApiModel):
     player: str | None
     # Goal: the assist. Substitution: the player coming on.
     assist: str | None
+    # A kick of the penalty shootout, not of the match: its minute is only the provider's order.
+    shootout: bool = False
 
 
 class EventsBlock(ApiModel):

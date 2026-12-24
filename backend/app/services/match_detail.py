@@ -29,6 +29,7 @@ from app.models.fixture import Fixture
 from app.models.lineup_records import CoachNameKo
 from app.models.match_detail import FixtureDetail, FixtureEvent
 from app.models.reference import Competition, CompetitionSeason
+from app.models.team_detail import TeamCoach
 from app.providers.api_football import ApiFootballClient, ApiFootballError
 from app.schemas.match_detail import (
     NO_MATCH_STATS,
@@ -55,7 +56,13 @@ from app.services.coach_names import (
 )
 from app.services.fixtures import upsert_fixture_items
 from app.services.images import player_image
-from app.services.lineup_facts import is_goal, provider_id, shown_events, with_match_facts
+from app.services.lineup_facts import (
+    in_shootout,
+    is_goal,
+    provider_id,
+    shown_events,
+    with_match_facts,
+)
 from app.services.match_videos import NORMAL_FINISHES
 from app.services.name_ko import player_names_ko
 from app.services.reference import managed_seasons
@@ -706,6 +713,7 @@ def recent_colors(session: Session, fixture: Fixture, side: Side) -> KitColors |
 # mostly Copa del Rey) borrows the coach of the same team's nearest other lineup within this
 # many days.
 NEARBY_COACH_DAYS = 14
+TEAM_PAGE_BEFORE = timedelta(days=2)
 
 
 def nearby_coaches(
@@ -776,7 +784,7 @@ def idless_coach_id(
 ) -> int | None:
     """The id of a lineup coach named without an id: the same person in a nearby lineup of
     the same team, else the one stored Korean name of that provider name. None: not known by
-    id (and always for a lineup without the coach's name — the provider gave no coach)."""
+    id (a lineup without the coach's name goes to `coach_around` instead)."""
     if not name:
         return None
     near = nearby_coaches(session, fixture, team_id, name)
@@ -790,9 +798,86 @@ def idless_coach_id(
 
 
 @dataclass(frozen=True)
+class NamedCoach:
+    coach_id: int | None
+    name: str
+
+
+def _same_coach(a: NamedCoach, b: NamedCoach) -> bool:
+    """One person. The provider keeps several ids for some coaches, so two ids are one person
+    when the full names agree; an initial is not enough then ('J. Smith' 101 and 'James Smith'
+    202 may be two people, Codex N4 2026-12-24)."""
+    if a.coach_id is not None and a.coach_id == b.coach_id:
+        return True
+    two_ids = a.coach_id is not None and b.coach_id is not None
+    return same_coach_name(a.name, b.name, initials=not two_ids)
+
+
+def _page_covers(page: TeamCoach, kickoff: datetime) -> bool:
+    """The team page speaks for the match: read no earlier than two days before it (it is read
+    daily) and not of a coach who came after it."""
+    return page.synced_at >= kickoff - TEAM_PAGE_BEFORE and (
+        page.since is None or page.since <= kickoff.date()
+    )
+
+
+def absent_coach(
+    before: NamedCoach | None, after: NamedCoach | None, current: NamedCoach | None
+) -> NamedCoach | None:
+    """The coach of a lineup the provider gave no coach for (user decision 2026-12-24,
+    replacing 2026-12-18's '-'): the coach of the team's lineup before it, when the lineup
+    after it - or, while there is none, the team page - names the same person. Otherwise None:
+    one side alone cannot tell a change of coach. Measured 2026-12-24 on the
+    stored lineups that name their coach: 934 of 937 right."""
+    other = after or current
+    if before is None or other is None or not _same_coach(before, other):
+        return None
+    return before
+
+
+def coach_around(session: Session, fixture: Fixture, team_id: int) -> NamedCoach | None:
+    """`absent_coach` from the team's nearest lineups naming a coach within NEARBY_COACH_DAYS
+    before and after the match, and its team page. Read only: the stored record stays."""
+    if fixture.kickoff_at is None:
+        return None
+    rows = session.execute(
+        text("""
+        SELECT DISTINCT ON (f.kickoff_at > :kickoff) f.kickoff_at > :kickoff,
+               b.value -> 'coach' -> 'id', b.value -> 'coach' ->> 'name'
+        FROM fixtures f
+        JOIN fixture_details d ON d.fixture_id = f.id
+        CROSS JOIN LATERAL jsonb_array_elements(
+            CASE jsonb_typeof(d.lineups) WHEN 'array' THEN d.lineups ELSE '[]'::jsonb END
+        ) b
+        WHERE f.id <> :fixture AND :team IN (f.home_team_id, f.away_team_id)
+          AND f.kickoff_at BETWEEN :kickoff - make_interval(days => :days)
+                               AND :kickoff + make_interval(days => :days)
+          AND f.kickoff_at <> :kickoff
+          AND b.value -> 'team' ->> 'id' = CAST(:team AS text)
+          AND btrim(coalesce(b.value -> 'coach' ->> 'name', '')) <> ''
+        ORDER BY f.kickoff_at > :kickoff, abs(extract(epoch FROM f.kickoff_at - :kickoff)), f.id
+        """),
+        {"fixture": fixture.id, "team": team_id, "kickoff": fixture.kickoff_at,
+         "days": NEARBY_COACH_DAYS},
+    ).all()
+    near = {later: _named_coach(cid, name) for later, cid, name in rows}
+    if near.get(False) is None:
+        return None
+    page = session.get(TeamCoach, team_id)
+    current = (_named_coach(page.coach_id, page.name)
+               if page and _page_covers(page, fixture.kickoff_at) else None)
+    return absent_coach(near[False], near.get(True), current)
+
+
+def _named_coach(coach_id: Any, name: Any) -> NamedCoach | None:
+    shown = _name(name)
+    return NamedCoach(provider_id(coach_id), shown) if shown else None
+
+
+@dataclass(frozen=True)
 class LineupCoach:
-    """A lineup's coach: the id the lineup gave, the id found for a name given without one,
-    and the provider name."""
+    """A lineup's coach: the id the lineup gave, the id found for a name given without one
+    (or for a lineup given without a coach, `coach_around`), and the provider name."""
 
     given_id: int | None
     found_id: int | None
@@ -804,19 +889,26 @@ def lineup_coaches(
     session: Session, fixture: Fixture, blocks: list[dict[str, Any]],
     stored: list[tuple[int, list[str]]] | None = None,
 ) -> dict[str, LineupCoach]:
-    """side -> the lineup's coach. A lineup with neither id nor name has none (shown '-',
-    Codex N2 2026-12-18: the provider gave no coach, nothing is borrowed)."""
+    """side -> the lineup's coach. A lineup with neither id nor name has the coach of the
+    matches around it when they agree (`coach_around`), else none (shown '-')."""
     found: dict[str, LineupCoach] = {}
     for block in blocks:
         team_id = provider_id((block.get("team") or {}).get("id"))
         side = _side(fixture, team_id)
         coach = block.get("coach") or {}
         coach_id, name = provider_id(coach.get("id")), _name(coach.get("name"))
-        if side is None or team_id is None or (coach_id is None and not name):
+        if side is None or team_id is None:
+            continue
+        team = _name(block["team"].get("name"))
+        if coach_id is None and not name:
+            around = coach_around(session, fixture, team_id)
+            if around is not None:
+                known_id = around.coach_id or coach_id_by_name(session, around.name, stored)
+                found[side] = LineupCoach(None, known_id, around.name, team)
             continue
         found_id = None if coach_id is not None else idless_coach_id(
             session, fixture, team_id, name, stored)
-        found[side] = LineupCoach(coach_id, found_id, name, _name(block["team"].get("name")))
+        found[side] = LineupCoach(coach_id, found_id, name, team)
     return found
 
 
@@ -992,6 +1084,7 @@ def read_records(session: Session, fixture: Fixture) -> tuple[MatchRecords, date
             detail=e.detail,
             player=korean.get(e.player_id) or _name(e.player_name),
             assist=korean.get(e.assist_id) or _name(e.assist_name),
+            shootout=in_shootout(e),
         )
         for e in rows
     ]

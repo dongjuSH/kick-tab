@@ -669,12 +669,18 @@ def test_the_daily_run_refuses_past_the_month_and_a_backlog(session, monkeypatch
     with pytest.raises(JobPartialFailure, match="ai"):
         job.sync_player_names_daily(JobContext(session=session, params={}), batches,
                                     object(), _free_lock())
-    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", 100.0)
-    monkeypatch.setattr(job, "DAILY_MAX_PLAYERS", 1)  # three new players: looks like a backlog
-    with pytest.raises(JobPartialFailure, match="ai"):
-        job.sync_player_names_daily(JobContext(session=session, params={}), batches,
-                                    object(), _free_lock())
     assert not batches.created
+    # More than a day's share: the rest waits for the next run instead of stopping the job.
+    monkeypatch.setattr(job, "DAILY_MONTHLY_USD", 100.0)
+    monkeypatch.setattr(job, "DAILY_MAX_PLAYERS", 1)
+    monkeypatch.setattr(job, "coach_targets", lambda s: [])
+    ctx = JobContext(session=session, params={})
+    job.sync_player_names_daily(ctx, batches, object(), _free_lock())
+    step = ctx.recorded["steps"]["ai"]
+    assert (step["players"], step["players_waiting"]) == (1, 2)
+    [first] = [r.metadata["ids"] for r in batches.created[0][2]]
+    left = [p["id"] for p in job.daily_targets(session, datetime.now(UTC) + timedelta(days=30))]
+    assert len(left) == 2 and int(first) not in left  # still waiting long after NEW_WINDOW
 
     from contextlib import contextmanager
 
@@ -1361,5 +1367,6 @@ def test_coach_answers_are_checked_and_a_coach_backlog_is_left_out(session, monk
     batches = FakeBatches(_answer)
     ctx = JobContext(session=session, params={})
     job.sync_player_names_daily(ctx, batches, object(), _free_lock())
-    assert "coaches_skipped" in ctx.recorded["steps"]["ai"]
-    assert [r.metadata["kind"] for r in batches.created[0][2]] == ["player"]  # players still go
+    step = ctx.recorded["steps"]["ai"]
+    assert (step["coaches"], step["coaches_waiting"]) == (2, 1)
+    assert [r.metadata["kind"] for r in batches.created[0][2]] == ["player", "coach"]

@@ -1803,6 +1803,11 @@ export interface components {
             player: string | null;
             /** Assist */
             assist: string | null;
+            /**
+             * Shootout
+             * @default false
+             */
+            shootout: boolean;
         };
         /** MatchInfo */
         MatchInfo: {

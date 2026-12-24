@@ -155,7 +155,8 @@ COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     140: re.compile(r"라리가|la ?liga", _FLAGS),
     143: re.compile(r"코파 ?델 ?레이|국왕컵|copa del rey", _FLAGS),
     135: re.compile(r"세리에|serie a", _FLAGS),
-    137: re.compile(r"코파 ?이탈리아|coppa italia", _FLAGS),
+    # Not inside "수페르코파 이탈리아나" / "Supercoppa Italiana" (547).
+    137: re.compile(r"(?<!수페르)코파 ?이탈리아|(?<!super)coppa italia", _FLAGS),
     78: re.compile(r"분데스 ?리가|bundesliga", _FLAGS),
     81: re.compile(r"포칼|pokal", _FLAGS),
     61: re.compile(r"(?<![가-힣a-z])리그 ?1(?!\d)|ligue ?1(?!\d)", _FLAGS),
@@ -163,7 +164,22 @@ COMPETITION_WORDS: Mapping[int, re.Pattern[str]] = {
     2: re.compile(r"챔피언스 ?리그|챔스|\bucl\b|champions league", _FLAGS),
     3: re.compile(r"유로파|europa league|\buel\b", _FLAGS),
     848: re.compile(r"컨퍼런스|conference league|\buecl\b", _FLAGS),
+    # Super cups by their own name only: "슈퍼컵" / "Super Cup" alone may be any of them.
+    528: re.compile(r"커뮤니티 ?실드|community shield", _FLAGS),
+    529: re.compile(
+        r"베켄바워 ?슈퍼컵|독일 ?슈퍼컵|beckenbauer[ -]?supercup|dfl[ -]?supercup", _FLAGS
+    ),
+    531: re.compile(r"(?:uefa|유럽) ?슈퍼컵|uefa super ?cup", _FLAGS),
+    547: re.compile(
+        r"수페르코파 ?이탈리아|이탈리아 ?슈퍼컵|supercoppa|ea sports fc supercup", _FLAGS
+    ),
+    556: re.compile(r"수페르코파 ?데 ?에스파|스페인 ?슈퍼컵|supercopa", _FLAGS),
+    526: re.compile(r"트로페 ?데 ?샹피옹|프랑스 ?슈퍼컵|troph[ée]e des champions", _FLAGS),
 }
+# Competitions a title need not name: the leagues and UEFA cups the channels are read for. A
+# cup's video always names the cup (2026-12-24, checked on the held titles); one that does not
+# is held, so a wide `competition_ids` never links a league or friendly clip to a cup match.
+UNNAMED_COMPETITIONS = frozenset({39, 140, 135, 78, 61, 2, 3, 848})
 ROUND_PATTERNS = (
     re.compile(r"(\d{1,2})(?:r\b| ?라운드| ?주차)", _FLAGS),
     re.compile(
@@ -213,6 +229,10 @@ TWO_LEG_ROUNDS = frozenset(
         "Semi-finals",
     }
 )
+# Domestic cups whose semi-finals are played home and away: EFL Cup, Coppa Italia, Copa del Rey
+# (stored fixtures of 2025-26, and 2026-27 of the EFL Cup). Their other rounds are one match;
+# an FA Cup replay is not a second leg.
+TWO_LEG_SEMI_FINALS = frozenset({48, 137, 143})
 LEG_PATTERNS = (
     (
         1,
@@ -239,6 +259,8 @@ _NOT_SCORE_AFTER = re.compile(
     _FLAGS,
 )
 MAX_GOALS = 15
+# A video of (or a headline about) a shoot-out: its match was decided by one.
+_SHOOTOUT = re.compile(r"승부차기|penalty shoot-?out|\bshoot-?out\b", _FLAGS)
 # A team name followed by "B" / "II" ("Real Madrid B", "Barcelona II", "레알 B").
 _RESERVE_EN = re.compile(r"\s*(?:b|ii)(?![0-9a-z])")
 # After a Korean name, read in the text with its spaces ("레알 B", "레알B vs ..." but not
@@ -295,6 +317,8 @@ class ChannelRef:
     competition_ids: frozenset[int]
     # Rights of a season that are recorded on their own (seed SEASON_COMPETITIONS).
     by_season: Mapping[int, frozenset[int]] = field(default_factory=dict)
+    # Ligue 1's own channel: titles of a headline and the round (`_ROUND_HEADLINE`).
+    round_headlines: bool = False
 
     def shows(self, fixture: FixtureRef) -> bool:
         rights = self.by_season.get(fixture.season, self.competition_ids)
@@ -535,7 +559,10 @@ def _leg_of(fixture: FixtureRef, fixtures: Sequence[FixtureRef]) -> int | None:
     """1 or 2 for a knockout tie whose both stored meetings in this competition and season are
     known (around a match the stored fixtures reach 60 days either side); None otherwise (a
     league round, a missing leg) — a title naming a leg is then not taken on trust."""
-    if fixture.competition_id not in TWO_LEG_COMPETITIONS or fixture.round not in TWO_LEG_ROUNDS:
+    two_legs = (
+        fixture.competition_id in TWO_LEG_COMPETITIONS and fixture.round in TWO_LEG_ROUNDS
+    ) or (fixture.competition_id in TWO_LEG_SEMI_FINALS and fixture.round == "Semi-finals")
+    if not two_legs:
         return None
     pair = {fixture.home_team_id, fixture.away_team_id}
     # One tie: the same round name too (a quarter-final and a final of the same pair are not
@@ -609,8 +636,9 @@ def decide(
 ) -> Decision:
     """Where one video belongs. `fixtures` are the stored matches around the upload time
     (any status); the decision itself makes no request."""
-    if channel.competition_ids == {LIGUE_1} and _ROUND_HEADLINE.match(title):
-        return _decide_headline(title, published_at, fixtures, index)
+    if channel.round_headlines and _ROUND_HEADLINE.match(title):
+        own_league = [f for f in fixtures if channel.shows(f)]
+        return _decide_headline(title, published_at, own_league, index)
     kind = video_kind(title)
     reason = hold_reason_of(title)
     if reason:
@@ -637,10 +665,6 @@ def decide(
         if {f.home_team_id, f.away_team_id} == teams
         and f.kickoff_at <= published_at <= f.kickoff_at + MATCH_SPAN + AFTER_MATCH
     ]
-    if nearby and not scan.joined:
-        plain = MATCH_SPAN + PLAIN_AFTER_MATCH
-        if all(published_at > f.kickoff_at + plain for f in nearby):
-            return Decision("held", None, kind, "late_mention")
     if not nearby:
         return Decision("held", None, kind, "no_match_in_window")
     own = [f for f in nearby if channel.shows(f)]
@@ -653,6 +677,12 @@ def decide(
     if len(agreeing) > 1:
         return Decision("held", None, kind, "several_matches")
     fixture = agreeing[0]
+    # Judged by the match it would be linked to: a later meeting of the same teams in another
+    # competition does not make an old mention timely (Codex N2 2026-12-24).
+    if not scan.joined and published_at > fixture.kickoff_at + MATCH_SPAN + PLAIN_AFTER_MATCH:
+        return Decision("held", None, kind, "late_mention")
+    if _SHOOTOUT.search(title) and fixture.status == "finished" and fixture.finish_type != "pen":
+        return Decision("held", None, kind, "no_shootout")
     # Every other match this video could show — another competition's meeting in the window,
     # an earlier meeting (leg, replay, league + cup) — must be ruled out by the title.
     rivals = [
@@ -670,6 +700,11 @@ def decide(
         for r in rivals
     ):
         return Decision("held", None, kind, "needs_clue")
+    # Last, so that an unnamed title near a cup match stays unclear instead of falling to the
+    # league match beside it.
+    words = COMPETITION_WORDS.get(fixture.competition_id)
+    if fixture.competition_id not in UNNAMED_COMPETITIONS and not (words and words.search(title)):
+        return Decision("held", None, kind, "cup_not_named")
     return _by_status(fixture, kind)
 
 

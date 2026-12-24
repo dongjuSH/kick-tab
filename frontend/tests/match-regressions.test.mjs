@@ -372,7 +372,21 @@ test("timeline period rows: status on top, half time and full time on the line (
   assert.deepEqual(kinds([sub(45)], "1H", 45), ["전반 진행 중", "subst 45"]);
   // The API sends no minute for a finished match: the regular end minute.
   assert.deepEqual(show([ev(7), ev(57)], "FT", null), ["90′ 경기 종료", "57", "45′ 전반 종료", "7"]);
-  assert.deepEqual(show([ev(100)], "PEN", null), ["120′ 경기 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
+  // A shootout: no minute of its own; extra time only when an event of it is stored (Codex N6).
+  const kick = (elapsed, detail = "Penalty") => ({ ...ev(elapsed), detail, shootout: true });
+  assert.deepEqual(show([ev(100)], "PEN", null),
+    ["PK 경기 종료", "120′ 연장 종료", "100", "90′ 후반 종료", "45′ 전반 종료"]);
+  assert.deepEqual(show([ev(20), ev(90, 1), kick(91), kick(92)], "PEN", null),
+    ["PK 경기 종료", "92", "91", "90′ 후반 종료", "90+1", "45′ 전반 종료", "20"]);
+  // In a match with extra time the kicks stay above it, whatever minutes they carry.
+  assert.deepEqual(show([kick(91), ev(105), kick(121)], "PEN", null),
+    ["PK 경기 종료", "121", "91", "120′ 연장 종료", "105", "90′ 후반 종료", "45′ 전반 종료"]);
+  assert.deepEqual(show([ev(20), kick(120)], "P", 120),
+    ["PK 승부차기 진행 중", "120", "90′ 후반 종료", "45′ 전반 종료", "20"]);
+  const { eventText, minuteText } = loader()("@/features/match/model");
+  assert.equal(eventText(kick(91)), "승부차기 성공 · A");
+  assert.equal(eventText(kick(91, "Missed Penalty")), "승부차기 실축 · A");
+  assert.equal(minuteText(kick(91)), "PK");
   // Unknown or ruling codes: events only.
   assert.deepEqual(show([ev(30)], "AWD", null), ["30"]);
 });
