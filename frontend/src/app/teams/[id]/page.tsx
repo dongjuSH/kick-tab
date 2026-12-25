@@ -6,7 +6,7 @@ import { makeQueryClient, serverPrefetch, serverState } from "@/lib/api/query-cl
 import { ServerData } from "@/lib/api/ServerData";
 import { teamIndexing } from "@/lib/seo/indexing";
 import { NOINDEX, pageMetadata } from "@/lib/seo/metadata";
-import { searchTeamName } from "@/lib/seo/names";
+import { searchTeamName, teamDescription } from "@/lib/seo/names";
 import { readTeam } from "@/lib/seo/reads";
 
 const TEAM_ID = /^[1-9]\d{0,8}$/;
@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: PageProps<"/teams/[id]">): Pr
   const league = overview.league.nameKo || overview.league.shortName;
   return pageMetadata({
     title: `${name} 경기 일정·결과·선수단`,
-    description: `${name}(${league})의 경기 일정·결과·선수단을 킥탭에서 확인하세요.`,
+    description: teamDescription(name, league),
     indexing,
   });
 }

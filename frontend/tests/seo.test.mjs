@@ -426,7 +426,7 @@ test("names fans search by: one alias per team, each an alias of that same team 
   const listed = [...source.matchAll(/^ {2}(\d+): "([^"]+)",$/gm)].map((m) => [Number(m[1]), m[2]]);
   assert.equal(listed.length, 12);
   const seed = JSON.parse(fs.readFileSync(path.join(root, "../../backend/app/seed/team_aliases.json"), "utf8"));
-  const { searchTeamName, searchCompetitionName, teamAlias } = load("@/lib/seo/names");
+  const { searchTeamName, searchCompetitionName, teamAlias, teamDescription } = load("@/lib/seo/names");
   for (const [id, alias] of listed) {
     const team = seed.teams.find((t) => t.id === id);
     assert.ok(team.ko.includes(alias), `${id} ${alias}`);
@@ -438,6 +438,12 @@ test("names fans search by: one alias per team, each an alias of that same team 
   assert.equal(searchTeamName(40, "리버풀"), "리버풀");
   assert.equal(searchCompetitionName(39, "프리미어리그"), "프리미어리그(EPL)");
   assert.equal(searchCompetitionName(140, "라리가"), "라리가");
+  // One bracket only in the team description (2026-12-25).
+  assert.equal(
+    teamDescription(searchTeamName(50, "맨체스터 시티"), "프리미어리그"),
+    "프리미어리그 맨체스터 시티(맨시티)의 경기 일정·결과·선수단을 킥탭에서 확인하세요.",
+  );
+  assert.equal(teamDescription("리버풀", "프리미어리그"), "프리미어리그 리버풀의 경기 일정·결과·선수단을 킥탭에서 확인하세요.");
 });
 
 test("competition name: as the list states it, the seeded one only without it (page title and screen alike)", () => {

@@ -10,6 +10,7 @@ import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Tabs, tabId, tabPanelId } from "@/components/ui/Tabs";
 import { cx } from "@/components/ui/cx";
+import { FavoriteStar } from "@/features/favorites/FavoriteStar";
 import { FavoriteToggle } from "@/features/favorites/FavoriteToggle";
 import { useFavorites } from "@/features/favorites/useFavorites";
 import { RecentForm, formItem } from "@/components/common/RecentForm";
@@ -217,7 +218,11 @@ function TeamHeader({
             <span className="hidden lg:inline"> · {competitionName(league)}</span>
           </p>
         </div>
-        <FavoriteToggle teamId={team.id} teamName={name} className="shrink-0 lg:min-w-48" />
+        {/* Below 640px only the match-card star (2026-12-25), so long names keep one line. */}
+        <FavoriteToggle teamId={team.id} teamName={name} className="shrink-0 max-sm:hidden lg:min-w-48" />
+        <span className="flex shrink-0 sm:hidden">
+          <FavoriteStar teamId={team.id} teamName={name} iconSize={18} />
+        </span>
       </div>
       {favorites.status === "unavailable" && (
         <p role="status" className="rounded-control bg-warning-bg px-3 py-2 text-small text-warning">

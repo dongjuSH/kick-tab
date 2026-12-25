@@ -38,3 +38,9 @@ export function searchTeamName(id: number, name: string): string {
 export function searchCompetitionName(id: number, name: string): string {
   return withAlias(name, COMPETITION_ALIASES[id] ?? null);
 }
+
+/** Team page description: the league first, so the name keeps its one bracket
+ *  ("프리미어리그 맨체스터 시티(맨시티)의 …", not "맨체스터 시티(맨시티)(프리미어리그)의 …"). */
+export function teamDescription(name: string, league: string): string {
+  return `${league} ${name}의 경기 일정·결과·선수단을 킥탭에서 확인하세요.`;
+}
