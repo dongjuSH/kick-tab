@@ -119,7 +119,10 @@ def authorize_url(provider: Provider, state: str, verifier: str, nonce: str) -> 
     }
     if provider == "google":
         # Kakao asks for what its console lists (the email address); no scope is sent there.
-        return f"{GOOGLE_AUTHORIZE}?{urlencode(query | {'scope': 'openid email', 'nonce': nonce})}"
+        # The account chooser always shows: a browser signed in to Google would otherwise come
+        # straight back, with no chance to pick another account (2026-12-30 user decision).
+        query |= {"scope": "openid email", "nonce": nonce, "prompt": "select_account"}
+        return f"{GOOGLE_AUTHORIZE}?{urlencode(query)}"
     return f"{KAKAO_AUTHORIZE}?{urlencode(query)}"
 
 

@@ -78,6 +78,7 @@ def test_start_sends_to_google_with_pkce_state_and_nonce(providers):
     assert query["client_id"] == [GOOGLE_CLIENT]
     assert query["redirect_uri"] == ["http://localhost:3000/api/v1/auth/google/callback"]
     assert query["scope"] == ["openid email"]
+    assert query["prompt"] == ["select_account"]
     assert query["code_challenge_method"] == ["S256"] and query["nonce"] and query["state"]
     assert "access_type" not in query
     cookie = response.headers["set-cookie"]
@@ -95,7 +96,7 @@ def test_start_ignores_the_host_headers_and_is_secure_outside_local(providers, m
     )
     query = parse_qs(urlsplit(response.headers["location"]).query)
     assert query["redirect_uri"] == ["https://kicktab.app/api/v1/auth/kakao/callback"]
-    assert "scope" not in query
+    assert "scope" not in query and "prompt" not in query
     assert "Secure" in response.headers["set-cookie"]
 
 
