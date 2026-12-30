@@ -78,12 +78,14 @@ function TieCard({ tie, final }: { tie: KnockoutTie; final: boolean }) {
   const rows = legRows(tie, final);
 
   return (
-    <article className="flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
+    <article className="@container flex flex-col gap-3 rounded-card border border-line bg-surface p-4">
       <Badge tone={state.tone} className="self-start">
         {state.label}
       </Badge>
       {home && away && (
-        <p className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 text-body font-bold">
+        // Narrow cards (container = card minus padding) tighten the title so that long names
+        // such as "파나티나이코스" stay whole: ≤280px at 360px phones and 1024px, ≤258px below.
+        <p className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 text-body font-bold [@container_(max-width:280px)]:gap-1.5 [@container_(max-width:258px)]:-mx-2 [@container_(max-width:258px)]:text-small">
           <SlotTitle slot={tie.home} name={home} home />
           <span className="text-small font-normal text-fg-muted">vs</span>
           <SlotTitle slot={tie.away} name={away} />
@@ -118,7 +120,7 @@ function SlotTitle({ slot, name, home = false }: { slot: KnockoutTeamSlot; name:
   return (
     <span
       className={cx(
-        "flex min-w-0 items-center gap-2",
+        "flex min-w-0 items-center gap-2 [@container_(max-width:280px)]:gap-1.5",
         home && "flex-row-reverse text-right",
         !slot.team && "text-fg-secondary",
       )}
@@ -143,7 +145,7 @@ function LegRow({ label, leg, last }: { label: string; leg: KnockoutLeg | undefi
       </p>
       {leg && (
         <p className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 text-small text-fg-secondary">
-          <span className="truncate">{teamName(leg.home)}</span>
+          <span className="min-w-0 break-keep [overflow-wrap:anywhere]">{teamName(leg.home)}</span>
           <span className="text-center font-bold text-action tabular-nums">
             {played && leg.score.home !== null && leg.score.away !== null
               ? `${leg.score.home} : ${leg.score.away}`
@@ -154,7 +156,7 @@ function LegRow({ label, leg, last }: { label: string; leg: KnockoutLeg | undefi
               </span>
             )}
           </span>
-          <span className="truncate text-right">{teamName(leg.away)}</span>
+          <span className="min-w-0 break-keep text-right [overflow-wrap:anywhere]">{teamName(leg.away)}</span>
         </p>
       )}
     </div>
