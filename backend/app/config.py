@@ -164,7 +164,7 @@ class Settings(BaseSettings):
     turnstile_secret_key: SecretStr = SecretStr("")
     # Version recorded in terms_agreements (P-12): the published documents' version
     # (2026-12-03 release). Change it together with the documents' version.
-    terms_version: str = "2026-12-29"
+    terms_version: str = "2026-12-30"
 
     @field_validator("review_rules_start", mode="before")
     @classmethod

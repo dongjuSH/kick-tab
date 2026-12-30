@@ -1,5 +1,5 @@
 """Puts the review terms of 2027-01-16 into the published documents (run once, that day, after
-`social_terms_release.py` put the 2026-12-29 version in): `backend/.venv/Scripts/python
+`social_terms_release.py` put the 2026-12-29 version in and the video change of 2026-12-30): `backend/.venv/Scripts/python
 docs/review_terms_release.py` from `apps`. The texts come from `review-moderation-drafts.md`.
 Every place has to be found exactly once, or nothing is written. Prints what is left to do.
 
@@ -10,7 +10,7 @@ import re
 import sys
 from pathlib import Path
 
-DAY, VERSION, BEFORE = "2027년 1월 16일", "2027-01-16", "2026-12-29"
+DAY, VERSION, BEFORE = "2027년 1월 16일", "2027-01-16", "2026-12-30"
 DRAFTS = (Path(__file__).parent / "review-moderation-drafts.md").read_text(encoding="utf-8")
 
 
@@ -124,7 +124,7 @@ def privacy(path: Path) -> Document:
         "직접 로그아웃하면 즉시 삭제" + coded("**제9조 2항의 초안 설명에 더함:**"),
     )
     d.swap(
-        "이 개인정보 처리방침은 2026년 12월 29일부터 시행합니다.",
+        "이 개인정보 처리방침은 2026년 12월 30일부터 시행합니다.",
         f"이 개인정보 처리방침은 {DAY}부터 시행합니다.",
     )
     row = d.line(f"| {BEFORE} | {BEFORE} |")
