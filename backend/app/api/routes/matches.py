@@ -22,6 +22,7 @@ from app.providers.api_football import view_client
 from app.schemas.match import CompetitionRef
 from app.schemas.match_detail import (
     HeadToHeadResponse,
+    MatchContextResponse,
     MatchInfo,
     MatchInfoResponse,
     MatchRecordsResponse,
@@ -38,6 +39,7 @@ from app.schemas.match_detail import (
 from app.seed.competitions import season_label
 from app.services.fixtures import to_summary
 from app.services.head_to_head import ensure_form, ensure_meetings, read_head_to_head
+from app.services.match_context import read_context
 from app.services.match_detail import BEFORE_KICKOFF, ensure_records, read_records
 from app.services.match_videos import video_tab_open, video_tab_shown
 from app.services.player_season import lineup_team_of, read_player_season
@@ -154,6 +156,13 @@ def read_match_head_to_head(db: Db, fixture_id: FixtureId) -> HeadToHeadResponse
     ensure_form(db, away_id, now, view_client)
     data, fetched_at = read_head_to_head(db, _fixture(db, fixture_id))
     return HeadToHeadResponse(data=data, meta=UpdatedMeta(updated_at=fetched_at))
+
+
+@router.get("/{fixture_id}/context")
+def read_match_context(db: Db, fixture_id: FixtureId) -> MatchContextResponse:
+    """Both teams' recent official results, places in the match's table and next matches, for a
+    match in any state (10 SEO §7.2). Stored data only, never the provider."""
+    return MatchContextResponse(data=read_context(db, _fixture(db, fixture_id)))
 
 
 @router.get("/{fixture_id}/reviews")

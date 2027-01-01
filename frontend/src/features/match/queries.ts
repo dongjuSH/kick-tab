@@ -3,6 +3,7 @@ import { apiFetch } from "@/lib/api/client";
 import { queryKeys } from "@/lib/api/query-keys";
 import type {
   HeadToHead,
+  MatchContext,
   MatchInfo,
   MatchRecords,
   MatchSummary,
@@ -69,6 +70,16 @@ export function headToHeadQuery(id: number) {
     queryKey: queryKeys.matches.headToHead(id),
     queryFn: ({ signal }): Promise<MatchData<HeadToHead>> =>
       apiFetch<HeadToHead, UpdatedMeta>(`/fixtures/${id}/head-to-head`, { signal }),
+    staleTime: 10 * 60_000,
+  });
+}
+
+/** Recent results, table places and next matches of both teams: stored data only, also read by
+ * the server render (10 SEO). */
+export function matchContextQuery(id: number) {
+  return queryOptions({
+    queryKey: queryKeys.matches.context(id),
+    queryFn: ({ signal }) => apiFetch<MatchContext>(`/fixtures/${id}/context`, { signal }),
     staleTime: 10 * 60_000,
   });
 }

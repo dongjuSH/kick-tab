@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { MatchDetail } from "@/features/match/MatchDetail";
 import { matchDescription, matchTitle } from "@/features/match/meta";
-import { matchInfoQuery } from "@/features/match/queries";
+import { matchContextQuery, matchInfoQuery } from "@/features/match/queries";
 import { makeQueryClient, serverPrefetch, serverState } from "@/lib/api/query-client";
 import { ServerData } from "@/lib/api/ServerData";
 import { matchIndexing } from "@/lib/seo/indexing";
@@ -28,12 +28,16 @@ async function Detail({ params }: { params: Promise<{ id: string }> }) {
   // Positive integer ids only; anything else is not a match (never another match instead).
   if (!MATCH_ID.test(id)) notFound();
   const matchId = Number(id);
-  // Server render (SEO D): the basic information only (`GET /fixtures/{id}`, stored data). The
-  // records, head-to-head and reviews are drawn in the browser after hydration — never here —
-  // since their reads may fill gaps from the provider. A match that does not exist never gets
-  // here: the proxy answers 404 first.
+  // Server render (SEO D): the basic information and what surrounds the match (`/context`:
+  // recent results, table, next matches), both stored data. The records, head-to-head and
+  // reviews are drawn in the browser after hydration — never here — since their reads may fill
+  // gaps from the provider. A match that does not exist never gets here: the proxy answers
+  // 404 first.
   const client = makeQueryClient();
-  await serverPrefetch(client, matchInfoQuery(matchId));
+  await Promise.all([
+    serverPrefetch(client, matchInfoQuery(matchId)),
+    serverPrefetch(client, matchContextQuery(matchId)),
+  ]);
   return (
     <ServerData state={serverState(client)}>
       <MatchDetail id={matchId} />

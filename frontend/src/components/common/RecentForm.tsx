@@ -7,7 +7,7 @@ import { MISSING } from "@/lib/format/kst";
 
 /**
  * One finished match of a recent-five row, whatever its source (LEAG-002 rule 4, TEAM-001
- * rule 3, MAT-005 rule 4): a table's stored matches, or a team's official matches.
+ * rule 3): a table's stored matches, or a team's official matches.
  */
 export interface FormItem {
   key: string;
@@ -38,7 +38,7 @@ export function formItem(match: RecentMatch): FormItem {
   };
 }
 
-const TONE: Record<FormItem["result"], string> = {
+export const RESULT_TONE: Record<FormItem["result"], string> = {
   W: "bg-live-bg text-live",
   D: "bg-subtle text-fg-secondary",
   L: "bg-error-bg text-error",
@@ -104,8 +104,7 @@ interface Open {
 
 /**
  * The recent-five row shared by the standings table, the UEFA league-phase table, team
- * detail and the head-to-head card (LEAG-002 rule 4, TEAM-001 rule 3, MAT-005 rule 4; Figma
- * 53:1353, popup 567:7275). Oldest first: the right-most item is the latest and only a border
+ * detail (LEAG-002 rule 4, TEAM-001 rule 3; Figma 53:1353, popup 567:7275). Oldest first: the right-most item is the latest and only a border
  * marks it (the accessible name says "최신 경기"). Each item opens a preview — "date ·
  * competition" over "home – score – away" — on PC hover or keyboard focus and on a mobile tap.
  * It reads the given values only; opening it never calls the provider, and it links nowhere.
@@ -226,7 +225,7 @@ export function RecentForm({ matches, teamName }: { matches: readonly FormItem[]
                   // 24px visual box; the 44px touch target comes from the before: layer.
                   "relative inline-flex size-6 items-center justify-center rounded-badge text-caption font-bold",
                   "before:absolute before:-inset-x-0.5 before:-inset-y-2.5 before:content-['']",
-                  TONE[match.result],
+                  RESULT_TONE[match.result],
                   latest && "ring-1 ring-current ring-inset",
                 )}
                 onPointerDown={(event) => {

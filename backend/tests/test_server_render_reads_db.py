@@ -1,9 +1,10 @@
 """Server render reads never ask the provider (SEO D, Codex design review 3).
 
 The pages the server renders read only these addresses (with `X-KickTab-Stored-Only: 1`):
-the match page `GET /fixtures/{id}`, past results `GET /seasons`, `/competitions`, `/results`,
-and the sitemap list. The attempt itself is counted: every provider call goes through
-`ApiFootballClient.get`, which is replaced here by one that records and refuses — a refusal the
+the match page `GET /fixtures/{id}` and `/fixtures/{id}/context`, past results `GET /seasons`,
+`/competitions`, `/results`, and the sitemap list. The attempt itself is counted:
+every provider call goes through `ApiFootballClient.get`, which is replaced here by one that
+records and refuses — a refusal the
 code swallowed would still be counted, unlike the daily budget table.
 """
 
@@ -70,7 +71,8 @@ def test_server_render_reads_never_try_the_provider(http, attempts):
     ).all()
     ids = [row[0] for row in rows]
     assert ids, "stored matches"
-    addresses = [f"/api/v1/fixtures/{match_id}" for match_id in ids]
+    areas = ("", "/context")
+    addresses = [f"/api/v1/fixtures/{match_id}{area}" for match_id in ids for area in areas]
     addresses += ["/api/v1/seasons", "/api/v1/competitions", "/api/v1/sitemap"]
     for season in (2025, 2026):
         addresses += [

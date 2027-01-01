@@ -491,11 +491,13 @@ test("D: a finished match carries its teams, score and title in the first HTML; 
     assert.ok(decode(result.html).includes(name(match.home)) && decode(result.html).includes(name(match.away)), "both teams");
     assert.ok(result.html.includes(`${match.score.home} : ${match.score.away}`), "the score");
     assert.match(result.html, /불러오는 중/, "records, head-to-head and reviews: a placeholder until the browser");
-    // Only the basic information is read while rendering (records and head-to-head may fill
+    // Only the basic information and what surrounds the match are read while rendering
+    // (records and head-to-head may fill
     // gaps from the provider, so they are never read here — Codex design review 3).
     // (The proxy's own existence check, `/page-status`, comes first — stored data too.)
-    assert.deepEqual([...new Set(readPaths())], ["/api/v1/page-status", `/api/v1/fixtures/${match.id}`]);
-    assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/fixtures/")).length, 1, "metadata and body share one read");
+    assert.deepEqual([...new Set(readPaths())].sort(),
+      [`/api/v1/fixtures/${match.id}`, `/api/v1/fixtures/${match.id}/context`, "/api/v1/page-status"]);
+    assert.equal(seen.filter((r) => r.url.startsWith("/api/v1/fixtures/")).length, 2, "metadata and body share one read");
   }
   const bot = meta((await page(`/matches/${match.id}`, { ua: UA.googlebot })).raw);
   assertIndexed(bot, `/matches/${match.id}`, "match");
@@ -523,6 +525,27 @@ test("D: a scheduled match is titled as a fixture; a failed read keeps the gener
   assert.equal(failed.status, 200);
   assertIndexed(meta(failed.raw), `/matches/${scheduled.match.id}`, "failed read");
   assert.deepEqual(meta(failed.raw).titles, ["경기 상세 | 킥탭"]);
+});
+
+test("B: a match links to its teams' recent matches, table and next matches in the first HTML", async () => {
+  const [match] = (await upstream("/api/v1/results?season=2026")).data.matches.filter((m) => m.competition.id === 39);
+  const context = (await upstream(`/api/v1/fixtures/${match.id}/context`)).data;
+  const wanted = [...context.home.recent, ...context.away.recent]
+    .filter((r) => r.pageAvailable && r.fixtureId !== match.id).map((r) => `/matches/${r.fixtureId}`);
+  for (const next of [context.home.next, context.away.next]) if (next) wanted.push(`/matches/${next.id}`);
+  assert.ok(wanted.length >= 8 && context.table);
+  wanted.push(`/standings?league=39&amp;season=${context.table.season}`);
+  for (const ua of Object.values(UA)) {
+    const { html } = await page(`/matches/${match.id}`, { ua });
+    for (const link of wanted) assert.ok(html.includes(`href="${link}"`), link);
+  }
+  // A failed read stays in its own area; the page, its title and score are still there.
+  fault(/\/context$/, { status: 500 });
+  const failed = await page(`/matches/${match.id}`, { ua: UA.googlebot });
+  assert.equal(failed.status, 200);
+  assert.match(failed.html, /최근 경기와 순위를 불러오지 못했습니다/);
+  assert.ok(failed.html.includes(`${match.score.home} : ${match.score.away}`));
+  assertIndexed(meta(failed.raw), `/matches/${match.id}`, "context failed");
 });
 
 test("D: past results carry the list, match links and real page links in the first HTML", async () => {

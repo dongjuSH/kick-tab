@@ -384,16 +384,20 @@ def upsert_fixture_items(
     return [accepted[fixture_id] for fixture_id in rows if fixture_id in saved]
 
 
+def in_play(now: datetime):
+    """A stored live row that is in progress: kickoff inside the in-play span, or confirmed by
+    the live list within LIVE_CONFIRMED."""
+    return (Fixture.status == "live") & or_(
+        Fixture.kickoff_at.between(now - LIVE_MAX_AGE, now + LIVE_EARLY),
+        Fixture.synced_at >= now - LIVE_CONFIRMED,
+    )
+
+
 def _followed_live(now: datetime):
-    """Matches the live job follows: in progress (kickoff inside the in-play span, or confirmed
-    by the live list within LIVE_CONFIRMED - a stored live row outside both, past or future,
-    is never followed for good), or due to have started."""
+    """Matches the live job follows: in progress (`in_play`: a stored live row outside it, past
+    or future, is never followed for good), or due to have started."""
     return or_(
-        (Fixture.status == "live")
-        & or_(
-            Fixture.kickoff_at.between(now - LIVE_MAX_AGE, now + LIVE_EARLY),
-            Fixture.synced_at >= now - LIVE_CONFIRMED,
-        ),
+        in_play(now),
         Fixture.status.in_(("scheduled", "unknown"))
         & Fixture.kickoff_at.between(now - LIVE_LAG, now),
     )

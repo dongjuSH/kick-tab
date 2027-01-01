@@ -31,7 +31,7 @@ function TeamIdentity({ team, name, linked }: { team: TeamRef; name: string; lin
 
 const IDENTITY = "flex flex-col items-center gap-2 lg:gap-3";
 
-function TeamSide({ team, side }: { team: TeamRef; side: "home" | "away" }) {
+function TeamSide({ team, side, rank }: { team: TeamRef; side: "home" | "away"; rank?: number }) {
   const name = teamName(team);
   return (
     <div className="flex min-w-0 flex-1 flex-col items-center gap-2 text-center lg:gap-3">
@@ -50,7 +50,7 @@ function TeamSide({ team, side }: { team: TeamRef; side: "home" | "away" }) {
           <TeamIdentity team={team} name={name} linked={false} />
         </div>
       )}
-      <span className="text-small text-fg-muted">{side === "home" ? "홈" : "원정"}</span>
+      <span className="text-small text-fg-muted">{`${side === "home" ? "홈" : "원정"}${rank ? ` · ${rank}위` : ""}`}</span>
     </div>
   );
 }
@@ -65,11 +65,14 @@ export function Scoreboard({
   updatedAt,
   checkedAt,
   heading,
+  ranks,
 }: {
   info: MatchInfo;
   updatedAt: string | null;
   checkedAt: number;
   heading: ReactNode;
+  /** Places by team id in the league table this match belongs to (Figma 1083:29). */
+  ranks?: ReadonlyMap<number, number>;
 }) {
   const { match } = info;
   const [clock, setClock] = useState(checkedAt);
@@ -103,14 +106,14 @@ export function Scoreboard({
         <MatchStatusBadge match={match} size="caption" />
       </div>
       <div className="flex items-center gap-3">
-        <TeamSide team={match.home} side="home" />
+        <TeamSide team={match.home} side="home" rank={ranks?.get(match.home.id)} />
         <div className="flex w-24 shrink-0 flex-col items-center lg:w-[217px]">
           <span className="text-heading font-bold whitespace-nowrap text-fg lg:text-[40px] lg:leading-[54px]">
             {scoreText(match)}
           </span>
           {penalty && <span className="text-small text-fg-muted">{penalty}</span>}
         </div>
-        <TeamSide team={match.away} side="away" />
+        <TeamSide team={match.away} side="away" rank={ranks?.get(match.away.id)} />
       </div>
       <p className="text-center text-small whitespace-pre-wrap text-fg-muted">{meta}</p>
       {/* The regular update time sits in the records header (Figma 161:4161); the score

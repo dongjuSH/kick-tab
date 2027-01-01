@@ -44,7 +44,7 @@ apps/
 | --- | --- | --- | --- | --- |
 | 메인 경기 일정 `/` | `features/schedule/`, `features/favorites/`, `features/news/`, `features/standings/MainStandings.tsx` | `routes/schedule.py`, `routes/standings.py` | `services/fixtures.py`, `news.py`, `standings.py` | `sync/fixtures.py`, `news.py`, `standings.py` |
 | TOP 5 띠 | `features/top5/` | `routes/top_matches.py` | `services/top_matches.py`, `top5_selection.py` | `sync/top5.py` |
-| 경기 상세 `/matches/[id]` | `features/match/`(영상 탭 `MatchVideoPanel.tsx`) | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `lineup_facts.py`(교체·출전 판정), `player_season.py`(선수 시즌 기록), `head_to_head.py`, `reviews.py`, `match_videos.py`(영상 매칭 규칙), `video_read.py`(공개 영상 선택) | `sync/fixtures.py`(진행 중·종료 기록, 경기 전 공식 라인업 `prematch_lineups`), `sync/videos.py`(YouTube 공식 영상, 매시 43분), `sync/lineup_records.py`(5대 리그 밖 팀의 선수 기록) |
+| 경기 상세 `/matches/[id]` | `features/match/`(영상 탭 `MatchVideoPanel.tsx`) | `routes/matches.py`, `routes/reviews.py` | `services/match_detail.py`, `lineup_facts.py`(교체·출전 판정), `player_season.py`(선수 시즌 기록), `head_to_head.py`, `match_context.py`, `reviews.py`, `match_videos.py`(영상 매칭 규칙), `video_read.py`(공개 영상 선택) | `sync/fixtures.py`(진행 중·종료 기록, 경기 전 공식 라인업 `prematch_lineups`), `sync/videos.py`(YouTube 공식 영상, 매시 43분), `sync/lineup_records.py`(5대 리그 밖 팀의 선수 기록) |
 | 지난 경기 `/results` | `features/results/` | `routes/results.py` | `services/results.py` | `sync/fixtures.py`(시즌 전체) |
 | 리그 순위 `/standings` | `features/standings/` | `routes/standings.py` | `services/standings.py`, `knockouts.py` | `sync/standings.py` |
 | 팀 탐색 `/teams` | `features/teams/` | `routes/teams.py` | `services/team_browse.py`, `team_search.py` | `sync/reference.py` |
@@ -172,6 +172,7 @@ apps/
 | `match_status.py` | 제공사 경기 상태를 서비스 상태로 변환 |
 | `match_detail.py` | 경기 상세 기록 저장·조회, 요청 시 1회 보충 |
 | `head_to_head.py` | 상대 전적·최근 경기 흐름 조회·보충 |
+| `match_context.py` | 경기 페이지의 두 팀 최근 5경기·순위·다음 경기(저장 데이터만, SEO B안) |
 | `results.py` | 지원 시즌, 시즌 적재 상태, 지난 경기 조회 |
 | `standings.py` | 순위·선수 순위 파싱과 조회, 선방 자체 집계, 순위 구간 |
 | `knockouts.py` | UEFA 토너먼트 단계별 대진 구성 |
@@ -292,7 +293,7 @@ apps/
 | `test_team_detail.py`, `test_team_detail_db.py` | 팀 상세·이적, 서버 렌더링 조회가 공급사를 부르지 않음 |
 | `test_page_status.py`, `test_page_status_db.py` | 페이지 존재 확인(오류 503, 형식 오류, 각 페이지 API와 같은 결과) |
 | `test_sitemap.py`, `test_sitemap_db.py` | 사이트맵 목록(오류 503·partial, 목록과 각 페이지 API 양방향 일치, 경기 집합 비교·지난 경기 첫 쪽) |
-| `test_server_render_reads_db.py` | 서버 렌더가 부르는 조회(경기·지난 경기·시즌·대회·사이트맵)의 공급사 호출 시도 0회(SEO D) |
+| `test_server_render_reads_db.py` | 서버 렌더가 부르는 조회(경기·경기 주변 정보·지난 경기·시즌·대회·사이트맵)의 공급사 호출 시도 0회(SEO D) |
 | `test_top5.py`, `test_top5_db.py` | TOP 5 선정·공개 |
 | `test_auth_rules.py`, `test_auth_db.py`, `test_retention_db.py` | 회원·인증, 보관 기간 정리 |
 | `test_social_rules.py`, `test_social_db.py`, `social_fakes.py` | 카카오·구글 로그인, 탈퇴 단계·웹훅·정리(제공자는 흉내 냄) |
@@ -355,7 +356,7 @@ apps/
 | `MatchCard.tsx`, `MatchStatusBadge.tsx` | 경기 카드, 경기 상태 배지 |
 | `TeamCrest.tsx` | 팀 엠블럼(없으면 회색 원)·선수 사진(없으면 실루엣, 위쪽 기준 원형 자르기) |
 | `ScrollHint.tsx` | 가로로 밀리는 표 위 안내 '↔ 좌우로 밀어 전체 기록 보기'(같은 부모의 `data-scroll-x` 표가 실제로 넘칠 때만 표시 — 리그 순위·UEFA 리그 페이즈·선수단) |
-| `RecentForm.tsx` | 최근 5경기 승무패 |
+| `RecentForm.tsx` | 최근 5경기 승무패(순위표·팀 화면) |
 | `SearchCombobox.tsx` | 공용 검색 입력·후보 목록(팀 검색·선수 검색이 같이 씀) |
 | `TeamSearch.tsx` | 팀 검색 입력(별칭·후보) |
 | `CompetitionFilter.tsx`, `SeasonSelect.tsx` | 대회 선택창, 시즌 선택 |
@@ -386,7 +387,8 @@ apps/
 | `news/` | `MainNews.tsx`, `OriginalRedirect.tsx`, `queries.ts` | 메인 주요 뉴스, 원문 이동, 조회 |
 | `top5/` | `Top5Strip.tsx`, `Top5List.tsx`, `model.ts`, `queries.ts` | 헤더 아래 TOP 5 띠와 펼친 목록 |
 | `match/` | `MatchDetail.tsx`, `Scoreboard.tsx`, `StatusNotice.tsx`, `meta.ts` | 경기 상세 조립(기록·전적·후기는 하이드레이션 뒤), 상단 점수판, 연기·중단 안내, 경기 페이지 제목·설명(SEO D) |
-| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 탭(라인업·타임라인·팀 통계·영상 — 평점은 라인업 안, 타임라인 끝의 승부차기 영역은 순번별 한 줄·'PK' 표기 `model.ts`), 상대 전적(예정 경기 배치 포함), 이벤트 아이콘 |
+| | `MatchContext.tsx` | 최근 5경기·리그 순위·다음 경기 카드와 링크(첫 HTML에 포함), 점수판 순위 |
+| | `MatchRecords.tsx`, `HeadToHeadSection.tsx`, `icons.tsx` | 경기 기록 탭(라인업·타임라인·팀 통계·영상 — 평점은 라인업 안, 타임라인 끝의 승부차기 영역은 순번별 한 줄·'PK' 표기 `model.ts`), 상대 전적, 이벤트 아이콘 |
 | | `LineupPitch.tsx`, `LineupIcon.tsx`, `PlayerRecordDialog.tsx`, `lineup.ts`, `PrematchLineup.tsx` | 라인업 아이콘, 선수 기록 창(이 경기·시즌), 라인업 피치·교체 명단·명단 전환·상태 카드, 피치 규칙(grid 판정·위치·유니폼 색·아이콘·재조회 시각), 예정 경기 공식 발표 라인업 카드 |
 | | `ReviewSection.tsx`, `ReviewComposer.tsx`, `ReviewTextForm.tsx`, `ReviewGuidance.tsx`, `ReviewLoginNotice.tsx`, `ReviewRestriction.tsx`, `heldReview.ts` | 경기 평가 목록·작성·입력 폼·주의사항·로그인 안내·작성 제한, 작성자에게만 보이는 '검토 중' 문구 |
 | | `model.ts`, `queries.ts` | 표기 규칙(타임라인 문장 `eventText`와 종류·사람 나누기 `eventParts` — 이름 줄바꿈 ④), 조회 |

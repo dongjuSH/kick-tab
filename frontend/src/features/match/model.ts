@@ -1,5 +1,4 @@
-import type { FormItem } from "@/components/common/RecentForm";
-import type { FormMatch, MatchEvent, MatchInfo, StatRow } from "@/lib/api/types";
+import type { MatchEvent, MatchInfo, StatRow } from "@/lib/api/types";
 import { MISSING } from "@/lib/format/kst";
 
 /**
@@ -141,7 +140,7 @@ export function isRuling(info: MatchInfo): boolean {
 }
 
 /** Areas of the page by state (MAT-001 table). Before kickoff there is no lineup or
- * review area (MAT-004 rule 4, REV-001): only head-to-head and recent form. */
+ * review area (MAT-004 rule 4, REV-001): only head-to-head. */
 export function areasOf(info: MatchInfo) {
   const status = info.match.status;
   const reviews = info.reviewsAvailable;
@@ -155,28 +154,6 @@ export function areasOf(info: MatchInfo) {
     // (Figma 52:151; user decision 2026-11-22 for live too). Mobile always stacks.
     reviewsBeside: reviews && (status === "live" || status === "finished"),
   };
-}
-
-/**
- * A team's recent official results (MAT-005, newest first from the API) as the shared
- * recent-five row: oldest first, each with its home and away side (06 개선 2026-11-20).
- */
-export function formItems(teamName: string, matches: readonly FormMatch[]): FormItem[] {
-  return matches
-    .map((match, index): FormItem => {
-      const home = match.venue === "home";
-      return {
-        key: `${match.kickoffDateKst}-${index}`,
-        date: match.kickoffDateKst,
-        competition: match.competition,
-        home: home ? teamName : match.opponentName,
-        away: home ? match.opponentName : teamName,
-        goalsHome: home ? match.goalsFor : match.goalsAgainst,
-        goalsAway: home ? match.goalsAgainst : match.goalsFor,
-        result: match.result,
-      };
-    })
-    .reverse();
 }
 
 /** One kick of a shootout: `player` is null when the provider left the name out. */

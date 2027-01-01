@@ -1278,6 +1278,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/fixtures/{fixture_id}/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Match Context
+         * @description Both teams' recent official results, places in the match's table and next matches, for a
+         *     match in any state (10 SEO §7.2). Stored data only, never the provider.
+         */
+        get: operations["read_match_context_api_v1_fixtures__fixture_id__context_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/fixtures/{fixture_id}/reviews": {
         parameters: {
             query?: never;
@@ -1426,6 +1447,39 @@ export interface components {
             meta?: {
                 [key: string]: unknown;
             };
+        };
+        /**
+         * ContextResult
+         * @description One recent official result of a team beside a match (10 SEO §7.2).
+         */
+        ContextResult: {
+            /** Fixtureid */
+            fixtureId: number;
+            /** Pageavailable */
+            pageAvailable: boolean;
+            /**
+             * Kickoffdatekst
+             * Format: date
+             */
+            kickoffDateKst: string;
+            /** Competition */
+            competition: string;
+            /** Opponentname */
+            opponentName: string;
+            /**
+             * Venue
+             * @enum {string}
+             */
+            venue: "home" | "away";
+            /** Goalsfor */
+            goalsFor: number;
+            /** Goalsagainst */
+            goalsAgainst: number;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "W" | "D" | "L";
         };
         /**
          * CreditPlayer
@@ -1917,6 +1971,16 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MatchContext */
+        MatchContext: {
+            home: components["schemas"]["TeamContext"];
+            away: components["schemas"]["TeamContext"];
+            table: components["schemas"]["MatchTable"] | null;
+        };
+        /** MatchContextResponse */
+        MatchContextResponse: {
+            data: components["schemas"]["MatchContext"];
+        };
         /** MatchEvent */
         MatchEvent: {
             /** Elapsed */
@@ -2037,6 +2101,16 @@ export interface components {
             home: components["schemas"]["TeamRef"];
             away: components["schemas"]["TeamRef"];
             score: components["schemas"]["MatchScore"];
+        };
+        /** MatchTable */
+        MatchTable: {
+            league: components["schemas"]["CompetitionRef"];
+            /** Season */
+            season: number;
+            /** Seasonlabel */
+            seasonLabel: string;
+            /** Rows */
+            rows: components["schemas"]["StandingRow"][];
         };
         /**
          * MatchVideo
@@ -3039,6 +3113,12 @@ export interface components {
             points: number | null;
             /** Recent */
             recent: components["schemas"]["RecentMatch"][];
+        };
+        /** TeamContext */
+        TeamContext: {
+            /** Recent */
+            recent: components["schemas"]["ContextResult"][];
+            next: components["schemas"]["MatchSummary"] | null;
         };
         /** TeamFixtures */
         TeamFixtures: {
@@ -6124,6 +6204,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HeadToHeadResponse"];
+                };
+            };
+            /** @description Client error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Server error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_match_context_api_v1_fixtures__fixture_id__context_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Match (fixture) id */
+                fixture_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MatchContextResponse"];
                 };
             };
             /** @description Client error */

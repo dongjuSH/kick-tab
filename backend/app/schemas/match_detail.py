@@ -14,6 +14,7 @@ from pydantic import Field
 
 from app.schemas.common import ApiModel
 from app.schemas.match import CompetitionRef, MatchSummary
+from app.schemas.standings import StandingRow
 
 BlockStatus = Literal["available", "not_provided", "not_yet", "unavailable"]
 Side = Literal["home", "away"]
@@ -277,6 +278,46 @@ class HeadToHead(ApiModel):
 class HeadToHeadResponse(ApiModel):
     data: HeadToHead
     meta: UpdatedMeta
+
+
+class ContextResult(ApiModel):
+    """One recent official result of a team beside a match (10 SEO §7.2)."""
+
+    fixture_id: int
+    # False = the service has no page for it (a competition it does not cover): no link.
+    page_available: bool
+    kickoff_date_kst: date
+    competition: str
+    opponent_name: str
+    venue: Side
+    goals_for: int
+    goals_against: int
+    result: Literal["W", "D", "L"]
+
+
+class TeamContext(ApiModel):
+    # Newest first.
+    recent: list[ContextResult] = Field(max_length=5)
+    next: MatchSummary | None
+
+
+class MatchTable(ApiModel):
+    league: CompetitionRef
+    season: int
+    season_label: str
+    # The match's teams only, by rank.
+    rows: list[StandingRow] = Field(min_length=1, max_length=2)
+
+
+class MatchContext(ApiModel):
+    home: TeamContext
+    away: TeamContext
+    # Null: the competition has no table, or it is not stored.
+    table: MatchTable | None
+
+
+class MatchContextResponse(ApiModel):
+    data: MatchContext
 
 
 class ReviewItem(ApiModel):

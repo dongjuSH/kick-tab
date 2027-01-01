@@ -488,21 +488,6 @@ test("without a lineup the lineup tab keeps the ratings by team, missing as a da
   assert.doesNotMatch(html, /<table/);
 });
 
-test("recent form uses the shared row: oldest first, home and away sides from the venue (MAT-005)", () => {
-  const { formItems } = loader()("@/features/match/model");
-  const items = formItems("도르트문트", [
-    { kickoffDateKst: "2026-11-08", competition: "분데스리가", opponentName: "바이에른", venue: "away", goalsFor: 0, goalsAgainst: 3, result: "L" },
-    { kickoffDateKst: "2026-11-01", competition: "DFB 포칼", opponentName: "라이프치히", venue: "home", goalsFor: 2, goalsAgainst: null, result: "W" },
-  ]);
-  assert.equal(
-    JSON.stringify(items.map((i) => [i.date, i.competition, i.home, i.goalsHome, i.goalsAway, i.away, i.result])),
-    JSON.stringify([
-      ["2026-11-01", "DFB 포칼", "도르트문트", 2, null, "라이프치히", "W"],
-      ["2026-11-08", "분데스리가", "바이에른", 3, 0, "도르트문트", "L"],
-    ]),
-  );
-});
-
 test("match reviews show the count only: no star rating or average", () => {
   const h = hooks();
   const list = { summary: { count: 2 }, items: [
@@ -748,19 +733,86 @@ test("live staleness warning advances with time while cached query timestamp is 
   assert.equal(removed, 3);
 });
 
-test("HTTP 200 unavailable H2H and both team forms have retry buttons", () => {
+const contextView = (context, { status = "scheduled", column = true, id = 1, state = {}, afterRecent } = {}) => {
   const h = hooks();
-  const unavailable = { status: "unavailable", data: null };
   const load = loader({ ...leaves, react: h.react,
-    "@tanstack/react-query": { useQuery: () => ({ data: { data: {
-      meetings: unavailable, homeForm: unavailable, awayForm: unavailable,
-    } }, refetch() {} }) },
-    "./queries": { headToHeadQuery: () => ({}) },
-    "./PrematchLineup": { PrematchLineup: () => null },
+    "@tanstack/react-query": { useQuery: () => ({ data: context && { data: context }, refetch() {}, ...state }) },
+    "./queries": { matchContextQuery: () => ({}) },
   });
-  const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
-  const { html } = h.render(HeadToHeadSection, { info: info("scheduled") });
-  assert.equal((html.match(/다시 확인<\/button>/g) ?? []).length, 3);
+  const value = info(status);
+  const { MatchContextCards } = load("@/features/match/MatchContext");
+  return h.render(MatchContextCards, { info: { ...value, match: { ...value.match, id } }, column, afterRecent }).html;
+};
+const past = (fixtureId, extra = {}) => ({ fixtureId, pageAvailable: true, kickoffDateKst: "2026-12-28",
+  competition: "프리미어리그", opponentName: `상대${fixtureId}`, venue: "home", goalsFor: 2, goalsAgainst: 0, result: "W", ...extra });
+const league = (id, nameKo) => ({ id, nameKo, shortName: nameKo });
+
+test("around the match: results, table rows and next matches link to their pages (10 SEO)", () => {
+  const team = (id) => ({ ...match("scheduled").home, id, nameKo: `팀 ${id}`, detailAvailable: true });
+  const row = (id, rank, goalsDiff) => ({ rank, team: team(id), played: 17, goalsDiff, points: 17 });
+  const next = { ...match("scheduled"), id: 900, kickoffDateKst: "2027-01-02", kickoffAt: "2027-01-02T12:30:00Z",
+    timeConfirmed: true, home: team(7), away: team(50), competition: league(39, "프리미어리그") };
+  const context = {
+    home: { recent: [past(11), past(1), past(12, { pageAvailable: false, venue: "away", goalsFor: 0, goalsAgainst: 1, result: "L" })], next },
+    away: { recent: [], next: null },
+    table: { league: league(39, "프리미어리그"), season: 2026, seasonLabel: "2026-27", rows: [row(42, 3, 12), row(50, 15, -9)] },
+  };
+  const html = contextView(context);
+  const text = html.replace(/<[^>]+>/g, "|");
+  assert.match(html, /href="\/matches\/11"/);
+  assert.doesNotMatch(html, /href="\/matches\/1"|href="\/matches\/12"/); // the open match; no page of ours
+  assert.match(text, /12\.28\|+원정\|+상대12\|+프리미어리그\|+0 : 1\|+패/);
+  assert.match(text, /최근 공식 경기 기록이 없습니다\./);
+  assert.match(html, /href="\/teams\/42"/);
+  assert.match(text, /\+12/);
+  assert.match(html, /href="\/standings\?league=39&amp;season=2026"/);
+  assert.match(text, /프리미어리그 전체 순위 보기/);
+  assert.match(html, /href="\/matches\/900"/);
+  assert.match(text, /팀 7 대 팀 50\|+01\.02 \(토\) 21:30 · 프리미어리그/);
+  assert.match(text, /예정된 경기가 없습니다\./);
+  assert.match(text, /이 경기 이후 가장 가까운 일정/);
+
+  assert.match(contextView(context, { afterRecent: "라인업 자리" }), /최근 5경기.*라인업 자리.*리그 순위.*다음 경기/s);
+
+  const over = contextView({ ...context, table: null, away: { recent: [], next } }, { status: "finished", column: false });
+  assert.doesNotMatch(over, /리그 순위/);
+  assert.equal((over.match(/href="\/matches\/900"/g) ?? []).length, 1); // the next match of both: once
+  assert.match(over, /오늘 이후 가장 가까운 일정/);
+  const unknown = { ...next, timeConfirmed: false };
+  assert.match(contextView({ ...context, home: { recent: [], next: unknown } }), /01\.02 \(토\) 시간 미정/);
+  const uefa = contextView({ ...context, table: { ...context.table, league: league(2, "UEFA 챔피언스리그") } });
+  assert.match(uefa, /UEFA 챔피언스리그 리그 페이즈 · 2026-27/);
+});
+
+test("around the match: a failed read can be tried again and never hides the page (10 SEO)", () => {
+  const html = contextView(null, { state: { isPending: false, isError: true } });
+  assert.match(html, /최근 경기와 순위를 불러오지 못했습니다/);
+  assert.match(html, /<button/);
+  assert.match(contextView(null, { state: { isPending: false, isError: true }, afterRecent: "라인업 자리" }), /라인업 자리/);
+  assert.match(contextView(null, { state: { isPending: true } }), /aria-busy|불러오는 중/);
+});
+
+test("the scoreboard names each team's league place, never a UEFA one (10 SEO)", () => {
+  const ranks = (id) => loader({ "@tanstack/react-query": { useQuery: () => ({ data: { data: {
+    table: { league: { id }, rows: [{ rank: 17, team: { id: 50 } }] } } } }) }, ...leaves, "./queries": { matchContextQuery: () => ({}) },
+  })("@/features/match/MatchContext").useLeagueRanks(1);
+  assert.equal(ranks(39).get(50), 17);
+  assert.equal(ranks(2), undefined);
+  const h = hooks();
+  const { Scoreboard } = loader({ ...leaves, react: h.react })("@/features/match/Scoreboard");
+  const props = { info: info("scheduled"), updatedAt: null, checkedAt: 0, heading: "경기" };
+  assert.match(h.render(Scoreboard, { ...props, ranks: ranks(39) }).html, />홈 · 17위</);
+  assert.match(hooks().render(loader({ ...leaves })("@/features/match/Scoreboard").Scoreboard ?? Scoreboard, props).html, />홈</);
+});
+
+test("HTTP 200 unavailable H2H has a retry button", () => {
+  const h = hooks();
+  const load = loader({ ...leaves, react: h.react,
+    "@tanstack/react-query": { useQuery: () => ({ data: { data: { meetings: { status: "unavailable", data: null } } }, refetch() {} }) },
+    "./queries": { headToHeadQuery: () => ({}) },
+  });
+  const { html } = h.render(load("@/features/match/HeadToHeadSection").HeadToHeadSection, { info: info("scheduled") });
+  assert.equal((html.match(/다시 확인<\/button>/g) ?? []).length, 1);
   assert.match(html, /상대 전적을 불러오지 못했습니다/);
 });
 
@@ -770,12 +822,10 @@ test("head-to-head rows read 'home score away' from this match's home side, chip
     kickoffDateKst: "2026-04-12", competition: "프리미어리그", homeIsCurrentHome,
     scoreHome, scoreAway, penaltyHome: null, penaltyAway: null, ...extra,
   });
-  const form = { status: "available", data: [] };
   const render = (meetings) => {
     const load = loader({ ...leaves, react: h.react,
-      "@tanstack/react-query": { useQuery: () => ({ data: { data: { meetings, homeForm: form, awayForm: form } }, refetch() {} }) },
+      "@tanstack/react-query": { useQuery: () => ({ data: { data: { meetings } }, refetch() {} }) },
       "./queries": { headToHeadQuery: () => ({}) },
-    "./PrematchLineup": { PrematchLineup: () => null },
     });
     const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
     return h.render(HeadToHeadSection, { info: info("scheduled") }).html;
@@ -1367,20 +1417,33 @@ test("before kickoff the lineup shows starters only: no ratings, icons or substi
 });
 
 for (const isPending of [true, false]) {
-  test(`official lineup stays mounted while head-to-head is ${isPending ? "loading" : "failed"}`, () => {
-    const h = hooks();
-    const load = loader({ ...leaves, react: h.react,
-      "@tanstack/react-query": { useQuery: () => ({ data: undefined, isPending, isError: !isPending, refetch() {} }) },
-      "./queries": { headToHeadQuery: () => ({}) },
-      "./PrematchLineup": { PrematchLineup: () => React.createElement("section", null, "independent official lineup") },
-    });
-    const { HeadToHeadSection } = load("@/features/match/HeadToHeadSection");
-    const html = h.render(HeadToHeadSection, { info: info("scheduled") }).html;
-    assert.match(html, /independent official lineup/);
-    assert.match(html, /최근 5경기 흐름/);
+  test(`official lineup and the cards stay mounted while head-to-head is ${isPending ? "loading" : "failed"}`, () => {
+    const view = (status, desktop = true) => {
+      const h = hooks();
+      const load = loader({ ...leaves, react: h.react,
+        "@/lib/hooks/useMediaQuery": { useMediaQuery: () => desktop },
+        "@tanstack/react-query": { useQuery: (o) => o.info ? { data: { data: { ...info(status), headToHeadAvailable: true }, meta: { updatedAt: null } }, dataUpdatedAt: 1 }
+          : { data: undefined, isPending, isError: !isPending, refetch() {} } },
+        "next/navigation": { usePathname: () => "/matches/1", useSearchParams: () => new URLSearchParams(), useRouter: () => ({}) },
+        "@/lib/hooks/useHydrated": { useHydrated: () => true },
+        "./queries": { matchInfoQuery: () => ({ info: true }), headToHeadQuery: () => ({}) },
+        "./Scoreboard": { Scoreboard: () => null },
+        "./MatchRecords": { RECORD_TABS: [], MatchRecords: () => null },
+        "./ReviewSection": { ReviewSection: () => null },
+        "./MatchContext": { MatchContextCards: ({ afterRecent }) => React.createElement("section", null, "around the match", afterRecent), useLeagueRanks: () => undefined },
+        "./PrematchLineup": { PrematchLineup: () => React.createElement("section", null, "independent official lineup") },
+      });
+      return h.render(load("@/features/match/MatchDetail").MatchDetail, { id: 1 }).html;
+    };
+    const html = view("scheduled");
+    // Markup follows the screen: on PC the lineup ends the left column, on phones it comes after
+    // the recent results.
+    assert.match(html, /independent official lineup.*around the match/s);
+    const phone = view("scheduled", false);
+    assert.match(phone, /around the match.*independent official lineup/s);
+    assert.equal(phone.match(/independent official lineup/g).length, 1);
     if (!isPending) assert.match(html, /상대 전적을 불러오지 못했습니다/);
-    const postponed = h.render(HeadToHeadSection, { info: info("postponed") }).html;
-    assert.doesNotMatch(postponed, /independent official lineup/);
+    assert.doesNotMatch(view("postponed"), /independent official lineup/);
   });
 }
 

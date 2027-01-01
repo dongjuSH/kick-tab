@@ -10,11 +10,14 @@ import { DataState, StateMessage } from "@/components/ui/DataState";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { isApiError } from "@/lib/api/errors";
 import { useHydrated } from "@/lib/hooks/useHydrated";
+import { DESKTOP_QUERY, useMediaQuery } from "@/lib/hooks/useMediaQuery";
 import type { ReviewSort } from "@/lib/api/types";
 import { teamName } from "@/lib/format/match";
 import { HeadToHeadSection } from "./HeadToHeadSection";
+import { MatchContextCards, useLeagueRanks } from "./MatchContext";
 import { MatchRecords, RECORD_TABS, type RecordTab } from "./MatchRecords";
 import { areasOf } from "./model";
+import { PrematchLineup } from "./PrematchLineup";
 import { matchInfoQuery } from "./queries";
 import { ReviewSection } from "./ReviewSection";
 import { Scoreboard } from "./Scoreboard";
@@ -45,6 +48,17 @@ function BackLink() {
   );
 }
 
+/** An area drawn only in the browser, before hydration. */
+function Placeholder() {
+  return (
+    <div className="flex flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
+      <Skeleton className="h-6 w-32" />
+      <Skeleton className="h-24 w-full" />
+      <span className="sr-only">불러오는 중</span>
+    </div>
+  );
+}
+
 function isRecordTab(value: string | null): value is RecordTab {
   return RECORD_TABS.some((tab) => tab.value === value);
 }
@@ -64,10 +78,12 @@ export function recordTabOf(value: string | null): RecordTab | null {
  */
 export function MatchDetail({ id }: { id: number }) {
   const query = useQuery(matchInfoQuery(id));
+  const ranks = useLeagueRanks(id);
   // The areas whose reads may fill gaps from the provider (records, head-to-head) and the
   // member-dependent reviews are drawn only in the browser: the server render and the
   // hydrating render show their placeholder (SEO D, Codex design review 3).
   const hydrated = useHydrated();
+  const desktop = useMediaQuery(DESKTOP_QUERY);
   const params = useSearchParams();
   const pathname = usePathname();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -127,12 +143,15 @@ export function MatchDetail({ id }: { id: number }) {
 
   const info = query.data.data;
   const areas = areasOf(info);
+  // A postponed match has no lineup collection (04 8).
+  const lineup = hydrated && info.match.status === "scheduled" ? <PrematchLineup info={info} /> : null;
   const title = `${teamName(info.match.home)} 대 ${teamName(info.match.away)} 경기 상세`;
 
   return (
     <>
       <BackLink />
       <Scoreboard
+        ranks={ranks}
         info={info}
         updatedAt={query.data.meta.updatedAt}
         checkedAt={query.dataUpdatedAt}
@@ -149,14 +168,19 @@ export function MatchDetail({ id }: { id: number }) {
         </div>
       )}
       <StatusNotice info={info} />
-      {!hydrated && (areas.headToHead || areas.records || areas.reviews) && (
-        <div className="flex flex-col gap-3 rounded-card border border-line bg-surface kt-card-pad" aria-busy>
-          <Skeleton className="h-6 w-32" />
-          <Skeleton className="h-24 w-full" />
-          <span className="sr-only">불러오는 중</span>
+      {areas.headToHead && (
+        // PC (Figma 1083:29): head-to-head and the official lineup on the left, recent results,
+        // table and next matches on the right. Mobile (1083:694): head-to-head, recent results,
+        // lineup, table, next matches.
+        <div className="grid items-start kt-section-gap lg:grid-cols-[minmax(0,1fr)_minmax(0,444px)]">
+          <div className="flex min-w-0 flex-col kt-section-gap">
+            {hydrated ? <HeadToHeadSection info={info} /> : <Placeholder />}
+            {desktop && lineup}
+          </div>
+          <MatchContextCards info={info} column afterRecent={!desktop && lineup} />
         </div>
       )}
-      {hydrated && areas.headToHead && <HeadToHeadSection info={info} />}
+      {!hydrated && (areas.records || areas.reviews) && <Placeholder />}
       {/* Live and finished (PC): wide records left, narrow reviews right (384px, Figma 52:151).
           Mobile stacks both. */}
       {hydrated && (areas.records || areas.reviews) && (
@@ -185,6 +209,7 @@ export function MatchDetail({ id }: { id: number }) {
         )}
       </div>
       )}
+      {!areas.headToHead && <MatchContextCards info={info} column={false} />}
     </>
   );
 }
