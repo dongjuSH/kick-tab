@@ -663,6 +663,71 @@ test("team crest and name are one link only for team-browse teams", () => {
   assert.doesNotMatch(html, /팀 상세 미제공/);
 });
 
+test("round names are Korean by competition, a name without a rule stays as it came (Figma 1092:25497)", () => {
+  const { roundText } = loader()("@/lib/format/match");
+  const rules = {
+    // Same in every competition (39 Premier League, 15 Club World Cup, 531 UEFA Super Cup).
+    39: { "Regular Season - 11": "11라운드" },
+    15: {
+      "Group Stage - 3": "조별리그 3차전", "8th Finals": "16강", "Quarter-finals": "8강", "Semi-finals": "4강", Final: "결승",
+    },
+    531: { Final: "결승" },
+    61: { "Regular Season - 34": "34라운드", Final: "승강 플레이오프" },
+    78: { "Regular Season - 1": "1라운드", Final: "승강 플레이오프" },
+    45: {
+      "Extra Preliminary Round": "추가 예비 예선", "Extra Preliminary Round Replays": "추가 예비 예선 재경기",
+      "Preliminary Round": "예비 예선", "Preliminary Round Replays": "예비 예선 재경기",
+      "1st Round Qualifying": "예선 1라운드", "1st Round Qualifying Replays": "예선 1라운드 재경기",
+      "2nd Round Qualifying": "예선 2라운드", "3rd Round Qualifying": "예선 3라운드", "4th Round Qualifying": "예선 4라운드",
+      "1/128-finals": "1라운드", "1/128-finals Replays": "1라운드 재경기", "Round of 128": "2라운드",
+      "Round of 64": "64강", "Round of 32": "32강", "Round of 16": "16강", "Quarter-finals": "8강", "Semi-finals": "4강", Final: "결승",
+    },
+    48: {
+      "Preliminary Round": "예선", "1st Round": "1라운드", "Round of 128": "1라운드", "2nd Round": "2라운드",
+      "Round of 64": "2라운드", "3rd Round": "32강", "Round of 32": "32강", "4th Round": "16강", "Round of 16": "16강", Final: "결승",
+    },
+    66: { "1/128-finals": "7라운드", "Round of 128": "8라운드", "Round of 64": "64강", "Round of 32": "32강", Final: "결승" },
+    81: { "1st Round": "64강", "Round of 64": "64강", "2nd Round": "32강", "Round of 32": "32강", "Round of 16": "16강", Final: "결승" },
+    137: {
+      "Preliminary Round": "예선", "Round of 128": "예선", "1st Round": "1라운드", "Round of 64": "1라운드",
+      "2nd Round": "2라운드", "Round of 32": "2라운드", "3rd Round": "16강", "Round of 16": "16강", "Quarter-finals": "8강", Final: "결승",
+    },
+    143: { "1/128-finals": "예선", "Round of 128": "1라운드", "Round of 64": "2라운드", "Round of 32": "32강", "Round of 16": "16강", Final: "결승" },
+  };
+  for (const id of [2, 3, 848]) {
+    rules[id] = {
+      "1st Qualifying Round": "예선 1라운드", "2nd Qualifying Round": "예선 2라운드", "3rd Qualifying Round": "예선 3라운드",
+      "Play-offs": "예선 플레이오프", "Playoff round": "예선 플레이오프", "League Stage - 4": "리그 페이즈 4차전",
+      "Round of 32": "플레이오프", "Round of 16": "16강", "Quarter-finals": "8강", "Semi-finals": "4강", Final: "결승",
+    };
+  }
+  for (const [id, rounds] of Object.entries(rules)) {
+    for (const [round, korean] of Object.entries(rounds)) assert.equal(roundText(round, Number(id)), korean, `${id} ${round}`);
+  }
+  // No rule, or a rule of another competition only: the provider's words, never a half translation.
+  for (const [round, id] of [["Relegation Round", 61], ["Relegation Round Replays", 45], ["1st Round", 45], ["Play-offs", 39], ["Round of 128", 2]]) {
+    assert.equal(roundText(round, id), round);
+  }
+  assert.equal(roundText(null, 45), null);
+  assert.equal(roundText("", 45), null);
+});
+
+test("scoreboard and search description name the round the same way", () => {
+  const h = hooks();
+  const load = loader({ ...leaves, react: h.react });
+  const { Scoreboard } = load("@/features/match/Scoreboard");
+  const { matchDescription } = load("@/features/match/meta");
+  const base = info("finished");
+  for (const [id, round, korean] of [[45, "Round of 64", "64강"], [48, "Round of 64", "2라운드"], [137, "Round of 64", "1라운드"],
+    [3, "Round of 32", "플레이오프"], [78, "Final", "승강 플레이오프"], [45, "Extra Preliminary Round Replays", "추가 예비 예선 재경기"]]) {
+    const cup = { ...base, round, match: { ...base.match, competition: { ...base.match.competition, id, nameKo: "대회" } } };
+    const { html } = h.render(Scoreboard, { info: cup, updatedAt: null, checkedAt: 0, heading: "경기" });
+    assert.ok(html.includes(`  ·  ${korean}  ·  `), `${id} ${round}: ${html}`);
+    assert.ok(matchDescription(cup).includes(` 대회 ${korean} `), matchDescription(cup));
+    assert.ok(!html.includes(round) && !matchDescription(cup).includes(round));
+  }
+});
+
 test("live to finished fetches final records once and keeps cached records on failure", () => {
   const h = hooks();
   let calls = 0;

@@ -37,7 +37,7 @@ export function matchDescription(info: MatchInfo): string {
   const { match } = info;
   const date = match.kickoffDateKst.replaceAll("-", ".");
   const when = match.timeConfirmed ? `${date} ${formatKstTime(match.kickoffAt)}` : date;
-  const where = [competitionName(match.competition), roundText(info.round)].filter(Boolean).join(" ");
+  const where = [competitionName(match.competition), roundText(info.round, match.competition.id)].filter(Boolean).join(" ");
   const teams = `${searchTeamName(match.home.id, teamName(match.home))} 대 ${searchTeamName(match.away.id, teamName(match.away))}`;
   const { home: h, away: a } = match.score;
   let state: string;

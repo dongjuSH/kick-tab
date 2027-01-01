@@ -6,14 +6,96 @@ import { MISSING, formatKstTime } from "./kst";
  * schedule cards, favourite schedule and TOP 5.
  */
 
-/** "Regular Season - 11" -> "11라운드", "League Stage - 4" -> "리그 페이즈 4차전"; other
- * stages (cup rounds) keep the provider wording. */
-export function roundText(round: string | null): string | null {
+/** Stage names that read the same in every competition. */
+const ROUNDS: Record<string, string> = {
+  "Round of 64": "64강",
+  "Round of 32": "32강",
+  "Round of 16": "16강",
+  "8th Finals": "16강",
+  "Quarter-finals": "8강",
+  "Semi-finals": "4강",
+  Final: "결승",
+};
+
+const UEFA_ROUNDS: Record<string, string> = {
+  "Play-offs": "예선 플레이오프",
+  "Playoff round": "예선 플레이오프",
+  "Round of 32": "플레이오프",
+};
+
+/** Read before `ROUNDS`, by competition id: the provider gives one name to different stages and
+ * renames a stage between seasons (Figma 1092:25497). */
+const COMPETITION_ROUNDS: Record<number, Record<string, string>> = {
+  // Champions League, Europa League, Conference League
+  2: UEFA_ROUNDS,
+  3: UEFA_ROUNDS,
+  848: UEFA_ROUNDS,
+  // Ligue 1, Bundesliga
+  61: { Final: "승강 플레이오프" },
+  78: { Final: "승강 플레이오프" },
+  // FA Cup
+  45: {
+    "Extra Preliminary Round": "추가 예비 예선",
+    "Preliminary Round": "예비 예선",
+    "1/128-finals": "1라운드",
+    "Round of 128": "2라운드",
+  },
+  // EFL Cup
+  48: {
+    "Preliminary Round": "예선",
+    "1st Round": "1라운드",
+    "Round of 128": "1라운드",
+    "2nd Round": "2라운드",
+    "Round of 64": "2라운드",
+    "3rd Round": "32강",
+    "4th Round": "16강",
+  },
+  // Coupe de France
+  66: { "1/128-finals": "7라운드", "Round of 128": "8라운드" },
+  // DFB Pokal
+  81: { "1st Round": "64강", "2nd Round": "32강" },
+  // Coppa Italia
+  137: {
+    "Preliminary Round": "예선",
+    "Round of 128": "예선",
+    "1st Round": "1라운드",
+    "Round of 64": "1라운드",
+    "2nd Round": "2라운드",
+    "Round of 32": "2라운드",
+    "3rd Round": "16강",
+  },
+  // Copa del Rey
+  143: { "1/128-finals": "예선", "Round of 128": "1라운드", "Round of 64": "2라운드" },
+};
+
+const NUMBERED_ROUNDS: [RegExp, (n: string) => string][] = [
+  [/^Regular Season - (\d+)$/, (n) => `${n}라운드`],
+  [/^League Stage - (\d+)$/, (n) => `리그 페이즈 ${n}차전`],
+  [/^Group Stage - (\d+)$/, (n) => `조별리그 ${n}차전`],
+  [/^(\d+)(?:st|nd|rd|th) (?:Qualifying Round|Round Qualifying)$/, (n) => `예선 ${n}라운드`],
+];
+
+const REPLAYS = " Replays";
+
+function koreanRound(round: string, competitionId: number): string | null {
+  const named = COMPETITION_ROUNDS[competitionId]?.[round] ?? ROUNDS[round];
+  if (named) return named;
+  for (const [pattern, text] of NUMBERED_ROUNDS) {
+    const match = pattern.exec(round);
+    if (match) return text(match[1]);
+  }
+  return null;
+}
+
+/** The provider's round name in Korean. A name without a rule is never guessed: it stays as the
+ * provider wrote it, "Replays" included. */
+export function roundText(round: string | null, competitionId: number): string | null {
   if (!round) return null;
-  const regular = /^Regular Season - (\d+)$/.exec(round);
-  if (regular) return `${regular[1]}라운드`;
-  const league = /^League Stage - (\d+)$/.exec(round);
-  return league ? `리그 페이즈 ${league[1]}차전` : round;
+  if (round.endsWith(REPLAYS)) {
+    const replayed = koreanRound(round.slice(0, -REPLAYS.length), competitionId);
+    return replayed ? `${replayed} 재경기` : round;
+  }
+  return koreanRound(round, competitionId) ?? round;
 }
 
 export function teamName(team: TeamRef): string {

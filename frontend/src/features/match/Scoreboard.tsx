@@ -95,7 +95,7 @@ export function Scoreboard({
   const kickoff = match.timeConfirmed
     ? formatKstDateTime(match.kickoffAt)
     : `${match.kickoffDateKst} 시간 미정`;
-  const meta = [info.seasonLabel, roundText(info.round), kickoff].filter(Boolean).join("  ·  ");
+  const meta = [info.seasonLabel, roundText(info.round, match.competition.id), kickoff].filter(Boolean).join("  ·  ");
   const stale = updatedAt !== null && Math.max(clock, checkedAt) - Date.parse(updatedAt) > STALE_LIVE_MS;
 
   return (
